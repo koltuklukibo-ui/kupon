@@ -1,0 +1,42 @@
+name: Kupon
+on:
+  schedule:
+    - cron: "47 8 * * *"    # Türkiye saatiyle 11:47
+    - cron: "17 18 * * *"   # Türkiye saatiyle 21:17
+  workflow_dispatch:        # elle çalıştırma düğmesi
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+concurrency:
+  group: kupon
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.yayin.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Geçmiş kuponları geri yükle
+        uses: actions/cache@v4
+        with:
+          path: ~/KuponUygulamasi
+          key: kupon-veri-${{ github.run_id }}
+          restore-keys: kupon-veri-
+      - name: Kuponu hazırla
+        env:
+          SIFRE: ${{ secrets.SIFRE }}
+          BBS_ANAHTAR: ${{ secrets.BBS_ANAHTAR }}
+        run: python3 yayinla.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: yayin
+        uses: actions/deploy-pages@v4
+      - name: Zamanlanmış çalışma kapanmasın
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable kupon.yml --repo "$GITHUB_REPOSITORY"
