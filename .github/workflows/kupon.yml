@@ -4,6 +4,8 @@ on:
     - cron: "47 8 * * *"    # Türkiye saatiyle 11:47
     - cron: "17 18 * * *"   # Türkiye saatiyle 21:17
   workflow_dispatch:        # elle çalıştırma düğmesi
+  push:                     # dosyalar güncellenince sayfa hemen yenilensin
+    branches: [main]
 permissions:
   contents: read
   pages: write
