@@ -34,6 +34,7 @@ jobs:
           YZ_ANAHTAR: ${{ secrets.YZ_ANAHTAR }}
           KESKIN_ANAHTAR: ${{ secrets.KESKIN_ANAHTAR }}
           GEMINI_ANAHTAR: ${{ secrets.GEMINI_ANAHTAR }}
+          NTFY_KONU: ${{ secrets.NTFY_KONU }}
         run: python3 yayinla.py
       - uses: actions/upload-pages-artifact@v3
         with:
