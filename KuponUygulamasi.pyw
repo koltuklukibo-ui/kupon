@@ -308,7 +308,8 @@ class Detay:
                 ilk, tum = ilk + hh + ha, tum + h + a
             self.skorlar.setdefault((lig, m["HomeTeam"], "ev"), []).append((h, a, hh, ha))
             self.skorlar.setdefault((lig, m["AwayTeam"], "dep"), []).append((h, a, hh, ha))
-        self.ilk_yari[lig] = sinirla(ilk / tum, 0.35, 0.55) if tum > 50 else 0.45
+        # 21 sezonluk sınamada lige ya da takıma özgü ilk yarı payı, sabit %44.5'ten kötü tahmin etti: güçlü çekme
+        self.ilk_yari[lig] = sinirla((ilk + 0.445 * 300) / (tum + 300), 0.38, 0.52)
 
     def son5(self, lig, ad):
         son, at, ye, form = self.gecmis.get((lig, ad), [])[-5:], 0, 0, ""
@@ -2462,7 +2463,10 @@ def kisa_gerekce(detay, m, s):
     else:
         madde.append(f"Oran {o:.2f}, tutma ihtimali %{100 * s[2]:.0f}: her 10 bahisten yaklaşık {round(10 * s[2])} tanesi tutar.")
     sart = ek_sart(ad, ev, dep)
-    return madde[:3] + ([sart] if sart else [])
+    tarz = tarz_gerekcesi(m, ad)
+    if tarz:
+        madde = madde[:2] + [tarz] + madde[2:]
+    return madde[:3 + bool(tarz)] + ([sart] if sart else [])
 
 
 def ek_sart(ad, ev, dep):
@@ -2921,6 +2925,9 @@ def senaryo_yazisi(detay, m):
     en = ", ".join(f"{h}-{a}" for (h, a), _ in skor.most_common(3))
     mot = (detay.baglam.get(mac_no(m), ([], {}))[1] or {}).get("motivasyon") or {}
     ek = (" " + "; ".join(x[1] for x in mot.values()) + ".") if mot else ""
+    if m["Div"] not in AVRUPA and not any(sayi(r.get("HS")) is not None for r in detay.tum.get(m["Div"], [])[:30]):
+        ek += (" Bu ligde şut ve korner verisi yok; yorum skorlara ve oranlara dayanıyor (sınamada isabeti öbür "
+               "liglerle aynı çıktı).")
     return (f"Senaryo: {guclu}; {tempo} bir maç bekleniyor ({kaynak} beklenen skor {l1:.1f}-{l2:.1f}, en olası "
             f"skorlar {en})." + ek)
 
@@ -3487,8 +3494,73 @@ def yz_anahtari(sor):
     return x
 
 
+def gemini_anahtari():
+    """Ücretsiz yapay zeka (Google Gemini, ücretsiz katman): aistudio.google.com/apikey adresinden alınan anahtar."""
+    dosya = veri_klasoru() / "gemini.txt"
+    try:
+        return dosya.read_text(encoding="utf-8").strip() if dosya.exists() else ""
+    except Exception:
+        return ""
+
+
+_GEMINI = {"model": None, "son": 0.0, "kota": False}
+
+
+def gemini_modeli(anahtar):
+    """Ücretsiz katmanda en çok istek hakkı olan güncel “flash-lite” modeli (listeden seçilir, adı değişse de bulunur)."""
+    if _GEMINI["model"]:
+        return _GEMINI["model"]
+    adlar = []
+    try:
+        istek = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                                       headers={"x-goog-api-key": anahtar})
+        with urllib.request.urlopen(istek, timeout=30) as r:
+            for x in json.loads(r.read()).get("models", []):
+                if "generateContent" in x.get("supportedGenerationMethods", []):
+                    adlar.append(x["name"].split("/", 1)[-1])
+    except Exception:
+        pass
+
+    def surum(ad):
+        g = re.search(r"gemini-(\d+(?:\.\d+)?)", ad)
+        return float(g[1]) if g else 0
+
+    lite = [a for a in adlar if "flash-lite" in a and "preview" not in a and "exp" not in a and "tts" not in a
+            and "image" not in a and "live" not in a]
+    _GEMINI["model"] = max(lite, key=surum) if lite else "gemini-2.5-flash-lite"
+    return _GEMINI["model"]
+
+
+def gemini_sor(anahtar, soru):
+    """(cevap metni, []) — ücretsiz katmanın dakikada 15 isteğine uymak için istekler arasında en az 4.5 sn."""
+    if _GEMINI["kota"]:
+        raise RuntimeError("Gemini'nin bugünkü ücretsiz hakkı doldu")
+    bekle = 4.5 - (time.time() - _GEMINI["son"])
+    if bekle > 0:
+        time.sleep(bekle)
+    govde = {"contents": [{"role": "user", "parts": [{"text": soru}]}],
+             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1500, "responseMimeType": "application/json"}}
+    istek = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_modeli(anahtar)}:generateContent",
+        data=json.dumps(govde).encode(), headers={"x-goog-api-key": anahtar, "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(istek, timeout=60) as r:
+            v = json.loads(r.read())
+    except urllib.error.HTTPError as h:
+        if h.code == 429:
+            _GEMINI["kota"] = True
+        raise
+    finally:
+        _GEMINI["son"] = time.time()
+    metin = "".join(p_.get("text", "") for c in v.get("candidates", [])[:1]
+                    for p_ in (c.get("content") or {}).get("parts", []))
+    return metin.strip(), []
+
+
 def yz_sor(anahtar, soru):
     """(cevap metni, [(başlık, adres)])"""
+    if anahtar.startswith("AIza"):  # Google Gemini (ücretsiz)
+        return gemini_sor(anahtar, soru)
     mesajlar = [{"role": "user", "content": soru}]
     metin, kaynaklar = "", {}
     for _ in range(3):  # arama uzarsa (pause_turn) devam et
@@ -3907,6 +3979,121 @@ def uefa_durumu(maclar, lig):
     return v
 
 
+TARZ = {}  # maç -> (açıklık, maçlarındaki şut, lig ortalaması, 2.5 Üst düzeltmesi, ölü maç mı)
+_SUT_ONBELLEK = {}
+BASIT_LIGLER = {"T1": 3, "T2": 3, "E0": 3, "E1": 3, "E2": 4, "E3": 2, "SP1": 3, "I1": 3, "D1": 2, "F1": 2, "N1": 1,
+                "N2": 0, "P1": 2, "PL": 3, "JP": 3}  # tek devreli çift maç düzeni olan ligler: düşen takım sayısı
+
+
+def lig_durumu(maclar, lig):
+    """Ligin son 6 haftasında takımların matematiksel durumu: {takım: (-1, metin)} yalnız hedefi kalmayanlar için
+    (şampiyonluğu garantiledi, küme düştü, ya da ligde kaldı ve üst sıralara çıkamaz). Puan eşitliğinde averaj
+    bilinmediği için ihtiyatlı. 21 sezonluk sınama: oranlar motivasyonu zaten fiyatlıyor; tek istisna iki takımın da
+    hedefi kalmadığı maçlar, bunlar oranların beklediğinden gollü."""
+    if lig not in BASIT_LIGLER:
+        return {}
+    tablo_, sira = _tablo(maclar)
+    n = len(sira)
+    if n < 10:
+        return {}
+    toplam, dus = 2 * (n - 1), BASIT_LIGLER[lig]
+    if max(x[2] for x in tablo_.values()) > toplam:
+        return {}
+    kalan = {t: max(0, toplam - tablo_[t][2]) for t in sira}
+    v = {}
+    for t in sira:
+        p, r = tablo_[t][0], kalan[t]
+        if r > 6:
+            continue
+        kesin_ust = sum(1 for u in sira if u != t and tablo_[u][0] > p + 3 * r)
+        belki_ust = sum(1 for u in sira if u != t and tablo_[u][0] + 3 * kalan[u] >= p)
+        kesin_alt = sum(1 for u in sira if u != t and tablo_[u][0] + 3 * kalan[u] < p)
+        if belki_ust == 0:
+            v[t] = (-1, f"{t} şampiyonluğu garantiledi")
+        elif dus and kesin_ust >= n - dus:
+            v[t] = (-1, f"{t} küme düştü")
+        elif kesin_alt >= dus and kesin_ust >= 6:
+            v[t] = (-1, f"{t} ligde kaldı ve üst sıralara çıkamaz, hedefi kalmadı")
+    return v
+
+
+def aciklik(detay, m):
+    """Oyun tarzı: iki takımın bu sezonki maçlarında atılan toplam şut, lig ortalamasına oranla.
+    Dönüş: (oran, iki takımın maçlarında maç başına şut, lig ortalaması) ya da None."""
+    lig = m["Div"]
+    maclar = detay.tum.get(lig, [])
+    k_ = (lig, len(maclar))
+    if k_ not in _SUT_ONBELLEK:
+        takim, top = {}, []
+        for r in maclar:
+            a, b = sayi(r.get("HS")), sayi(r.get("AS"))
+            if a is None or b is None:
+                continue
+            top.append(a + b)
+            for t in (r["HomeTeam"], r["AwayTeam"]):
+                takim.setdefault(t, []).append(a + b)
+        _SUT_ONBELLEK[k_] = (sum(top) / len(top) if len(top) >= 60 else None, takim)
+    ort, takim = _SUT_ONBELLEK[k_]
+    e, d = takim.get(m["HomeTeam"], []), takim.get(m["AwayTeam"], [])
+    if not ort or len(e) < 6 or len(d) < 6:
+        return None
+    mac = (sum(e) / len(e) + sum(d) / len(d)) / 2
+    return mac / ort, mac, ort
+
+
+def tarz_duzelt(havuz, detay):
+    """Oranların tam fiyatlamadığı, 21 sezonda (214 bin maç) sınanmış iki bilgiyle toplam gol bahislerinin ihtimalini
+    düzeltir: (1) maçlarında çok şut olan takımlar oranların beklediğinden sık 2.5 Üst getiriyor, az şutlular seyrek
+    (eğim 0.22 ±0.03; ihtiyatla 0.165 kullanılır); (2) iki takımın da hedefi kalmadığı sezon sonu maçlarında 2.5 Üst
+    oranların beklediğinden 3.4 ±1.2 puan sık (ihtiyatla 2 puan). Düzeltme 2.5 çizgisinde en fazla 3 puan; öbür
+    çizgilere Poisson eğimiyle taşınır."""
+    TARZ.clear()
+    v = []
+    for m, sec in havuz:
+        a = aciklik(detay, m)
+        mot = (detay.baglam.get(mac_no(m), ([], {}))[1] or {}).get("motivasyon") or {}
+        olu = len(mot) == 2 and all(x[0] < 0 for x in mot.values())
+        d25 = (sinirla(0.165 * (a[0] - 1), -0.03, 0.03) if a else 0.0) + (0.02 if olu else 0.0)
+        pb = piyasa_beklentisi(m) if m.get("oran") else None
+        bek = detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"]))
+        lam = sum(pb) if pb else sum(bek[1]) if bek else None
+        if abs(d25) < 0.004 or not lam:
+            v.append((m, sec))
+            continue
+        TARZ[mac_no(m)] = (a[0] if a else None, a[1] if a else None, a[2] if a else None, d25, olu)
+        dlam = d25 / max(_poisson(2, lam), 0.05)
+        yeni = []
+        for s in sec:
+            g = re.fullmatch(r"(\d)\.5 (Alt|Üst)", s[0])
+            if g and int(g[1]) <= 4:
+                d = _poisson(int(g[1]), lam) * dlam * (1 if g[2] == "Üst" else -1)
+                s = s[:2] + (sinirla(s[2] + d, 0.02, 0.98),) + s[3:]
+            yeni.append(s)
+        v.append((m, yeni))
+    return v
+
+
+def tarz_gerekcesi(m, ad):
+    """Toplam gol bahsinde tarz düzeltmesinin kısa açıklaması."""
+    t = TARZ.get(mac_no(m))
+    g = re.fullmatch(r"(\d)\.5 (Alt|Üst)", ad)
+    if not t or not g:
+        return None
+    a, mac, ort, d25, olu = t
+    yon = (d25 > 0) == (g[2] == "Üst")
+    parca = []
+    if a is not None and abs(a - 1) >= 0.03:
+        parca.append(f"bu iki takımın maçlarında maç başına {mac:.0f} şut atılıyor (lig ortalaması {ort:.0f}); "
+                     f"böyle {'açık' if a > 1 else 'kapalı'} maçlarda gol, oranların beklediğinden "
+                     f"{'sık' if a > 1 else 'seyrek'} çıkıyor")
+    if olu:
+        parca.append("iki takımın da ligde hedefi kalmadı; böyle maçlar oranların beklediğinden gollü geçiyor")
+    if not parca:
+        return None
+    return ("Oyun tarzı: " + "; ".join(parca) + f" (21 sezonluk sınama). Bu, bahsin ihtimalini "
+            + ("artırdı." if yon else "azalttı."))
+
+
 def baglam_kur(havuz, detay, ham, takvim, yurtici=None, ham_ek=None):
     """Her maç için düz cümlelerle durum yorumu ve mantık işaretleri."""
     yurtici, ham_ek = yurtici or {}, ham_ek or {}
@@ -4002,6 +4189,13 @@ def baglam_kur(havuz, detay, ham, takvim, yurtici=None, ham_ek=None):
                                  "oyuncularını dinlendirebilir.")
                     if ad in (LIGLER[k] for k in AVRUPA):
                         b["rotasyon"][i] = f"{(g - gun).days} gün sonra {ad} maçı var"
+            durum_ = lig_durumu(detay.tum.get(lig, []), lig)
+            mot_ = {i: durum_[t] for i, t in enumerate((ev, dep)) if t in durum_}
+            if mot_:
+                b["motivasyon"] = mot_
+                yorum.append("Motivasyon: " + "; ".join(x[1] for x in mot_.values()) + ". Oranlar bunu genelde "
+                             "zaten hesaba katar" + ("; ama iki takımın da hedefi kalmadığı maçlar oranların "
+                                                     "beklediğinden gollü geçer." if len(mot_) == 2 else "."))
             if SEHIRLER.get(ev) and SEHIRLER.get(ev) == SEHIRLER.get(dep):
                 b["derbi"] = True
                 yorum.append(f"Bu bir {SEHIRLER[ev]} derbisi: bu maçlarda gerginlik ve kart artar, "
@@ -4166,11 +4360,6 @@ def kaynak_uyumu(detay, m, s):
             destek.append("oran hareketi (piyasa bu tarafa kaydı)")
         elif k.get(yan, 1) >= 1.05 or k.get(diger, 1) <= 1 / 1.05:
             karsi.append("oran hareketi (piyasa bu taraftan uzaklaştı)")
-        mot = b.get("motivasyon") or {}
-        if mot.get(yan, (0,))[0] < 0 and mot.get(diger, (0,))[0] >= 0:
-            karsi.append(f"motivasyon ({mot[yan][1]})")
-        elif mot.get(diger, (0,))[0] < 0 and mot.get(yan, (0,))[0] >= 0:
-            destek.append(f"motivasyon ({mot[diger][1]})")
         r = b.get("rotasyon", {})
         if yan in r:
             karsi.append(f"takvim ({takim[yan]} {r[yan]})")
@@ -4277,8 +4466,8 @@ def mantik_kontrolu(detay, m, s):
     takim = (m["HomeTeam"], m["AwayTeam"])
     cikar, uyari = False, []
     if taraf is not None and taraf in b["rotasyon"]:
-        cikar = True
-        uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}; rotasyon riski. Bu taraf bahsi kuponlara alınmadı.")
+        uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}; rotasyon riski. Oranlar yorgunluğu genelde fazlasıyla "
+                     "hesaba katıyor (21 sezonluk sınama), bu yüzden bahis çıkarılmadı, geri sıraya alındı.")
     if not s[7] and s[1] * s[2] < 0.93:
         cikar = True
         uyari.append("Bu bahiste bahis şirketinin payı yüksek (%7'den fazla); kuponlara alınmadı.")
@@ -4295,9 +4484,8 @@ def mantik_kontrolu(detay, m, s):
     mot = b.get("motivasyon") or {}
     gol_bahsi = re.fullmatch(r"(Ev sahibi|Deplasman) (\d+\.5 Üst|.*gol atar.*)", s[0])
     yan_ = taraf if taraf is not None else (0 if gol_bahsi.group(1) == "Ev sahibi" else 1) if gol_bahsi else None
-    if yan_ in (0, 1) and mot.get(yan_, (0,))[0] < 0 and mot.get(1 - yan_, (0,))[0] >= 0:
-        uyari.append(f"Motivasyon: {mot[yan_][1]}"
-                     + (f"; {mot[1 - yan_][1]}" if 1 - yan_ in mot else "") + ". Bu bahis bu yüzden geri sıraya alındı.")
+    # motivasyon farkı bilgi olarak senaryoda gösterilir; 21 sezonluk sınamada oranlar bunu zaten fiyatladığı için
+    # bahis seçimini etkilemez (yan_ yalnız açıklama için hesaplanır)
     uyari += istihbarat_uyarilari(m, s)
     ip = IDDAA_P.get((mac_no(m), s[0]))
     kp = KESKIN_P.get((mac_no(m), s[0]))
@@ -4473,7 +4661,14 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     rot = sum(1 for _, b in detay.baglam.values() if b.get("rotasyon"))
     derbi = sum(1 for _, b in detay.baglam.values() if b.get("derbi"))
     if rot:
-        yazi.append(f"{rot} maçta takımlardan biri Avrupa maçı arasında (3 gün içinde); kadro değişikliği olabilir.")
+        yazi.append(f"{rot} maçta takımlardan biri Avrupa maçı arasında (3 gün içinde); kadro değişikliği olabilir. "
+                    "Oranlar bunu genelde hesaba kattığı için bu takımların taraf bahisleri çıkarılmadı, geri sıraya alındı.")
+    if TARZ:
+        acik_ = sum(1 for t in TARZ.values() if t[0] and t[0] > 1.03)
+        kapali_ = sum(1 for t in TARZ.values() if t[0] and t[0] < 0.97)
+        yazi.append(f"Oyun tarzı: {acik_} maçta iki takımın maçları bol şutlu (açık), {kapali_} maçta az şutlu (kapalı). "
+                    "21 sezonluk sınamada böyle maçlarda gol, oranların beklediğinden sırasıyla sık ve seyrek çıktığı "
+                    "için bu maçların alt/üst ihtimalleri biraz düzeltildi.")
     if derbi:
         yazi.append(f"{derbi} derbi var; derbilerde taraf bahisleri geri sıraya kondu.")
     if ozet["pay"]:
@@ -4999,6 +5194,52 @@ def yz_istihbarat(havuz, anahtar, simdi, sinir=12):
         anahtar_ = eski[0] if eski else f"{simdi:%Y-%m-%d}|{m['HomeTeam']}|{m['AwayTeam']}|{m['Date']}"
         adaylar_ = sorted({s[0] for s in sec if 1.2 <= s[1] <= 3.5 and onayli(s)},
                           key=lambda a: -max(x[2] for x in sec if x[0] == a))[:8]
+        ucretsiz = anahtar.startswith("AIza")
+        basliklar = sorted({(g, b, u) for g, b, u in HABERLER.get((m["HomeTeam"], m["AwayTeam"]), [])
+                            if any(_takim_gecer(t, _sade(b)) for t in (m["HomeTeam"], m["AwayTeam"]))},
+                           reverse=True)[:15] if ucretsiz else []
+        if ucretsiz and anahtar_ not in onbellek:
+            if bugun_sorulan >= sinir or bas - simdi > timedelta(hours=10) or not basliklar:
+                continue
+            bugun_sorulan += 1
+            if True:
+                liste = "\n".join(f"[{i}] {g:%d.%m %H:%M} {b}" for i, (g, b, _) in enumerate(basliklar, 1))
+                soru = (f"{m['Date']} {m['Time']} (Türkiye saati) {m['HomeTeam']} - {m['AwayTeam']} ({LIGLER[m['Div']]}) "
+                        "futbol maçı için toplanan son haber başlıkları aşağıda. YALNIZCA bu başlıklarda yazanı kullan, "
+                        "tahmin yürütme, başlıkta olmayan bilgi ekleme. Sakat/cezalı oyuncu, sakatlıktan dönüş, teknik "
+                        "direktör değişikliği, kulüpte kriz, rotasyon, motivasyon bilgilerini çıkar; her bulguda hangi "
+                        "başlık(lar)a dayandığını numarasıyla yaz. Sonra şu bahisleri değerlendir: " + "; ".join(adaylar_)
+                        + ". ÇIKAR kararını yalnızca bir başlık bahsi açıkça zayıflatıyorsa ver ve o başlığın numarasını "
+                        "yaz.\nBaşlıklar:\n" + liste + "\nCevabı YALNIZCA şu JSON biçiminde ver: "
+                        '{"bulgular":[{"takim":"ev|dep|ikisi","tur":"sakatlık|ceza|dönüş|hoca|kriz|rotasyon|motivasyon|diğer",'
+                        '"etki":"ev_zayif|dep_zayif|ev_guclu|dep_guclu|gol_artar|gol_azalir|belirsiz","guven":"yüksek|orta|düşük",'
+                        '"ozet":"tek cümle Türkçe","kaynak":[başlık numaraları]}],"kararlar":[{"bahis":"bahis adı aynen",'
+                        '"karar":"KALSIN|ÇIKAR|EMİN DEĞİLİM","neden":"kısa Türkçe gerekçe","kaynak":[başlık numaraları]}]} . '
+                        "İlgili bilgi yoksa bulgular boş liste, kararlar EMİN DEĞİLİM olsun.")
+                try:
+                    onbellek[anahtar_] = list(yz_sor(anahtar, soru)) + [[[b, u] for _, b, u in basliklar]]
+                except Exception as h:
+                    UYARILAR.append(f"Ücretsiz yapay zeka (Gemini) haberleri okuyamadı: {h}")
+                    break
+        if ucretsiz:
+            if anahtar_ not in onbellek:
+                continue
+            metin, _, liste_ = (list(onbellek[anahtar_]) + [[]])[:3]
+            try:
+                j = json.loads(metin[metin.index("{"):metin.rindex("}") + 1])
+            except (ValueError, TypeError):
+                continue
+            gecerli = lambda x: [int(i) for i in (x.get("kaynak") or []) if str(i).isdigit() and 1 <= int(i) <= len(liste_)]
+            bulgular = [dict(b, kaynak=gecerli(b)) for b in j.get("bulgular") or [] if isinstance(b, dict) and gecerli(b)]
+            kaynaklar = [tuple(liste_[i - 1]) for i in sorted({i for b in bulgular for i in b["kaynak"]})][:5]
+            YZ_BULGU[mac_no(m)] = (bulgular[:8], kaynaklar)
+            for k in j.get("kararlar") or []:
+                if isinstance(k, dict) and k.get("bahis") in adaylar_:
+                    karar = str(k.get("karar", "")).upper()
+                    if karar.startswith("ÇIKAR") and not gecerli(k):  # dayanağı gösterilmeyen çıkarma kararı geçersiz
+                        karar = "EMİN DEĞİLİM"
+                    YZ_KARAR[(mac_no(m), k["bahis"])] = (karar, str(k.get("neden", "")))
+            continue
         if anahtar_ not in onbellek:
             if bugun_sorulan >= sinir or bas - simdi > timedelta(hours=10):
                 continue
@@ -5216,10 +5457,17 @@ def calistir(a):
     except Exception as h:
         UYARILAR.append(f"Kupa ve Avrupa maç takvimi alınamadı, yorgunluk/rotasyon yorumu yapılmadı: {h}")
     baglam_kur(havuz, detay, ham, takvim, yurtici, ham_ek)
+    havuz = tarz_duzelt(havuz, detay)
     if not a.klasor or os.environ.get("KUPON_YZ_TEST"):
-        yz = yz_anahtari(False)
+        yz = gemini_anahtari() or yz_anahtari(False)  # önce ücretsiz Gemini
         if yz:
-            yz_istihbarat(havuz, yz, simdi)
+            yz_istihbarat(havuz, yz, simdi, sinir=40 if yz.startswith("AIza") else 12)
+            if yz.startswith("AIza"):
+                print(f"Ücretsiz yapay zeka (Gemini {_GEMINI['model'] or 'sorulmadı'}): {len(YZ_BULGU)} maçın haberi "
+                      f"okundu, {sum(1 for v in YZ_KARAR.values() if v[0].startswith('ÇIKAR'))} bahis çıkarıldı"
+                      + ("; bugünkü ücretsiz hak doldu" if _GEMINI["kota"] else ""))
+        if not a.klasor:
+            print(f"Sakat listesi anahtarı (BBS): {'var' if sakat_anahtari(False) else 'yok'}")
     CEZA.clear()
     GORUSLER.clear()
     OGRENILEN.clear()
