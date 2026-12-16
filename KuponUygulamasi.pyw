@@ -801,18 +801,25 @@ def elo_yukle(adlar, klasor):
     else:
         onbellek = veri_klasoru() / "elo.csv"
         bugun = datetime.now(TR).date()
-        try:
-            with urllib.request.urlopen(urllib.request.Request(
-                    f"http://api.clubelo.com/{bugun.isoformat()}", headers={"User-Agent": "kupon-uygulamasi/1.0"}),
-                    timeout=20) as r:
-                satirlar = r.read().decode("utf-8", errors="replace")
-            if satirlar.count("\n") > 100:
-                onbellek.write_text(satirlar, encoding="utf-8")
-                ELO_BILGI.update(tarih=bugun.isoformat(), kaynak="ClubElo")
-            else:
-                satirlar = None
-        except Exception:
-            satirlar = None
+        hatalar = []
+        for gun_ in (bugun, bugun - timedelta(days=1)):
+            for adres in (f"http://api.clubelo.com/{gun_.isoformat()}", f"https://api.clubelo.com/{gun_.isoformat()}"):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(
+                            adres, headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi)"}), timeout=20) as r:
+                        satirlar = r.read().decode("utf-8", errors="replace")
+                    if satirlar.count("\n") > 100:
+                        onbellek.write_text(satirlar, encoding="utf-8")
+                        ELO_BILGI.update(tarih=gun_.isoformat(), kaynak="ClubElo")
+                        break
+                    hatalar.append(f"{adres}: {satirlar.count(chr(10))} satır")
+                    satirlar = None
+                except Exception as h:
+                    hatalar.append(f"{adres}: {h}")
+                    satirlar = None
+            if satirlar:
+                break
+        ELO_BILGI["hata"] = "; ".join(hatalar[:2]) if not satirlar else ""
         if satirlar is None and onbellek.exists() and \
                 (time.time() - onbellek.stat().st_mtime) < 7 * 86400:
             satirlar = onbellek.read_text(encoding="utf-8")
@@ -5357,8 +5364,8 @@ def iddaa_pay_farki(ad):
 
 def iddaa_pay_tablosu():
     """İddaa'nın bahis türlerine göre kestiği pay (o gün eşleşen maçlardan): oyuncu payı düşük türü seçebilsin."""
-    v = sorted(((statistics.median(x) - 1, IDDAA_PAZAR_AD.get(k, k), len(x)) for k, x in IDDAA_PAY.items()
-                if len(x) >= 5))
+    v = sorted(((statistics.median(x) - 1, IDDAA_PAZAR_AD[k], len(x)) for k, x in IDDAA_PAY.items()
+                if len(x) >= 5 and k in IDDAA_PAZAR_AD))
     if not v:
         return ""
     e = html.escape
@@ -5944,7 +5951,8 @@ def calistir(a):
         elo_yukle(adlar_, a.klasor)
         avr_ = {t for m in gelecek if m["Div"] in AVRUPA for t in (m["HomeTeam"], m["AwayTeam"])}
         if not a.klasor:
-            print(f"Güç puanı (Elo, {ELO_BILGI['kaynak'] or 'alınamadı'} {ELO_BILGI['tarih']}): {len(ELO)} takım; "
+            print(f"Güç puanı (Elo, {ELO_BILGI['kaynak'] or 'alınamadı: ' + ELO_BILGI.get('hata', '')[:200]} "
+                  f"{ELO_BILGI['tarih']}): {len(ELO)} takım; "
                   f"Avrupa maçlarındaki {len(avr_)} takımın {sum(1 for t in avr_ if t in ELO)} tanesi eşlendi"
                   + (f" (eşlenemeyenler: {', '.join(sorted(t for t in avr_ if t not in ELO)[:8])})"
                      if any(t not in ELO for t in avr_) else ""))
