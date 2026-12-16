@@ -1957,13 +1957,31 @@ def hakem_anahtari(ad):
     return f"{w[0][0]} {w[-1]}" if len(w) >= 2 else (w[0] if w else "")
 
 
-def _ayni_takim(a, b):
-    """Aynı lig ve aynı gün içinde iki kaynağın takım adı aynı takımı mı gösteriyor."""
+def _ayni_takim(a, b, kesin=False):
+    """İki kaynağın takım adı aynı takımı mı gösteriyor: sade anahtar aynı ya da birinin sözcükleri ötekinde var
+    (ör. “RC Celta de Vigo” / “Celta”). “Atlético de Madrid” / “Real Madrid” gibi yalnız şehir adı ortak olanlar aynı
+    sayılmaz. kesin: yalnız sade anahtar aynıysa."""
     ka, kb = ad_anahtari(a, True), ad_anahtari(b, True)
     if ka == kb:
         return True
-    sec = lambda k: {w for w in k.split() if len(w) >= 4 and w not in _GENEL}
-    return bool(sec(ka) & sec(kb))
+    if kesin:
+        return False
+    wa, wb = set(ka.split()), set(kb.split())
+    kucuk, buyuk = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    return kucuk <= buyuk and any(len(w) >= 4 and w not in _GENEL for w in kucuk)
+
+
+def _mac_bul(adaylar, ev, dep, g, al):
+    """Aynı ligde aynı maçın öteki kaynaktaki kaydı: önce aynı gün (±1) iki takımı da tutan; yoksa yalnız bir takımı
+    tutan tek kayıt (bir takım ±1 gün içinde ligde iki maç oynamaz; ör. “R. Racing Club” / “Real Racing Club de
+    Santander” gibi adı hiç benzemeyen taraf için)."""
+    yakin = [x for x in adaylar if al(x)[0] and abs((al(x)[0] - g).days) <= 1]
+    iki = [x for x in yakin if _ayni_takim(al(x)[1], ev) and _ayni_takim(al(x)[2], dep)]
+    if iki:
+        return max(iki, key=lambda x: (_ayni_takim(al(x)[1], ev, True) + _ayni_takim(al(x)[2], dep, True),
+                                       -abs((al(x)[0] - g).days)))
+    tek = [x for x in yakin if _ayni_takim(al(x)[1], ev, True) or _ayni_takim(al(x)[2], dep, True)]
+    return tek[0] if len(tek) == 1 else None
 
 
 def _hakem_indir(url, klasor, dosya, baslik=None):
@@ -2008,11 +2026,12 @@ def _kart_ekle(v, rs):
     for r in rs or []:
         if tarih(r["Date"]):
             gun.setdefault(tarih(r["Date"]), []).append(r)
+    al = lambda r: (tarih(r["Date"]), r["HomeTeam"], r["AwayTeam"])
     for k in v:
         if not k["oynandi"] or k["sari"] is not None:
             continue
-        r = next((r for d in (0, -1, 1) for r in gun.get(k["tarih"] + timedelta(days=d), [])
-                  if _ayni_takim(r["HomeTeam"], k["ev"]) and _ayni_takim(r["AwayTeam"], k["dep"])), None)
+        r = _mac_bul([r for d in (-1, 0, 1) for r in gun.get(k["tarih"] + timedelta(days=d), [])],
+                     k["ev"], k["dep"], k["tarih"], al)
         if r and sayi(r.get("HY")) is not None and sayi(r.get("AY")) is not None:
             k["sari"] = sayi(r["HY"]) + sayi(r["AY"])
     return v
@@ -2203,11 +2222,9 @@ def hakem_ekle(gelecek, ham, kod, klasor):
         l, g = m["Div"], tarih(m["Date"])
         if l == "T1" or l not in kayit or not g:
             continue
-        aday = [k for k in kayit[l] if abs((k["tarih"] - g).days) <= 1
-                and _ayni_takim(k["ev"], m["HomeTeam"]) and _ayni_takim(k["dep"], m["AwayTeam"])]
-        if not aday:
+        k = _mac_bul(kayit[l], m["HomeTeam"], m["AwayTeam"], g, lambda k: (k["tarih"], k["ev"], k["dep"]))
+        if not k:
             continue
-        k = min(aday, key=lambda k: abs((k["tarih"] - g).days))
         v = gecmis.get(hakem_anahtari(k["hakem"]), [])
         m["hakem"] = k["hakem"]
         bulunan += 1
@@ -4290,7 +4307,8 @@ _TAKMA = {"atleti": "atletico madrid", "psg": "paris saint germain", "paris sg":
           "inter": "internazionale",
           "bayern munchen": "bayern munich", "b dortmund": "borussia dortmund", "olympique lyonnais": "lyon",
           "olympique marseille": "marseille", "crvena zvezda": "red star belgrade", "man utd": "manchester united",
-          "man city": "manchester city", "man united": "manchester united", "leverkusen": "bayer leverkusen", "m gladbach": "borussia monchengladbach",
+          "man city": "manchester city", "man united": "manchester united", "sheffield weds": "sheffield wednesday",
+          "leverkusen": "bayer leverkusen", "m gladbach": "borussia monchengladbach",
           "nott m forest": "nottingham forest", "spurs": "tottenham", "tottenham hotspur": "tottenham",
           "wolves": "wolverhampton", "copenhagen": "kobenhavn", "f c kobenhavn": "kobenhavn", "az alkmaar": "az",
           "union sg": "union st gilloise", "s bratislava": "slovan bratislava", "sheff utd": "sheffield united",
@@ -5354,15 +5372,17 @@ def bildirimler(kayit, havuz, simdi, klasor):
             a_ = (b["ev"], b["dep"], b["ad"])
             if a_ in gordum or a_ not in simdiki:
                 continue
-            gordum.add(a_)
             m, x = simdiki[a_]
             karar = YZ_KARAR.get((mac_no(m), b["ad"]))
             if karar and karar[0].startswith("ÇIKAR"):
+                gordum.add(a_)
                 degisen.append(("yz§" + "§".join(a_), f"{b['ev']} - {b['dep']}, {b['ad']}: haber nedeniyle önerilmiyor "
                                                       f"({karar[1][:120]})"))
-            elif x[2] - b["p"] <= -0.05:
-                degisen.append(("dus§" + "§".join(a_), f"{b['ev']} - {b['dep']}, {b['ad']}: tutma ihtimali "
-                                                       f"%{100 * b['p']:.0f} → %{100 * x[2]:.0f}"))
+            elif b.get("p") is not None:  # 16.12 13.50'den önceki kayıtlarda ihtimal yazılı değil
+                gordum.add(a_)
+                if x[2] - b["p"] <= -0.05:
+                    degisen.append(("dus§" + "§".join(a_), f"{b['ev']} - {b['dep']}, {b['ad']}: tutma ihtimali "
+                                                           f"%{100 * b['p']:.0f} → %{100 * x[2]:.0f}"))
     yeni_ = [(i, t) for i, t in degisen if i not in gonderilen][:4]
     if yeni_:
         mesajlar.append(([i for i, _ in yeni_], "Kupondaki bir bahis zayıfladı",
