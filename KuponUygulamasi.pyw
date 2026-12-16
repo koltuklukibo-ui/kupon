@@ -5438,6 +5438,10 @@ def calistir(a):
         anahtar = "test" if a.klasor else sakat_anahtari(not a.oto and not a.acma)
         if anahtar:
             detay.bbs(diger, anahtar, a.klasor)
+            if not a.klasor:
+                n_ = sum(1 for k in detay.kadro if k[0] in ("SP1", "I1", "D1", "F1"))
+                hata_ = [x for x in UYARILAR if "Sakat servis" in x]
+                print(f"Sakat listesi (BBS): {n_} takımın listesi alındı" + (f"; {hata_[0][:150]}" if hata_ else ""))
     ucretli = "test" if a.klasor else api_anahtari(False)
     if ucretli and (not a.klasor or (Path(a.klasor) / "api_injuries.json").exists()):
         detay.apisports(gelecek, ucretli, a.klasor)
