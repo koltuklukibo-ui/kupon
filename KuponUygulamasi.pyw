@@ -1096,10 +1096,10 @@ def haber(m):
     """Maçın güncel sakat/cezalı ve ilk 11 haberlerine arama bağlantısı."""
     q = urllib.parse.quote_plus(f"{m['HomeTeam']} {m['AwayTeam']} sakat cezalı muhtemel 11 {m['Date']}")
     basliklar = "".join(
-        f"<br>• {g:%d.%m %H:%M} <a style='color:#eaf4ee' target='_blank' rel='noopener' href='{html.escape(u)}'>"
+        f"<br>• {g:%d.%m %H:%M} <a style='color:var(--yazi)' target='_blank' rel='noopener' href='{html.escape(u)}'>"
         f"{html.escape(b)}</a>" for g, b, u in HABERLER.get((m["HomeTeam"], m["AwayTeam"]), []))
     ust = ("<b>Son haberler</b> (tahmine katılmadı):" + basliklar + "<br>") if basliklar else ""
-    return (ust + f"<a style='color:#ffd166' target='_blank' rel='noopener' href='https://www.google.com/search?q={q}'>"
+    return (ust + f"<a style='color:var(--vurgu)' target='_blank' rel='noopener' href='https://www.google.com/search?q={q}'>"
             "Güncel kadro haberlerine bak</a>")
 
 
@@ -1670,7 +1670,23 @@ def mac_dosyasi(detay, m):
         eksik.append("hava durumu")
     if eksik:
         notlar.append("Ücretsiz kaynak bulunamayanlar: " + ", ".join(eksik) + ".")
-    return ("<details><summary>Maçın tüm verileri</summary><div style='overflow-x:auto'><table>"
+    kars = ""
+    for ad, gorunen in (("Maç başına puan", "Puan"), ("Attığı gol", "Attığı gol"), ("Yediği gol", "Yediği gol"),
+                        ("2.5 üst biten", "2.5 üst biten"), ("Karşılıklı gol olan", "Karşılıklı gol"),
+                        ("Gol yemediği maç", "Gol yemediği"), ("İsabetli şut", "İsabetli şut"), ("Korner", "Korner"),
+                        ("Sarı kart", "Sarı kart")):
+        a_, b_ = sutunlar[0].get(ad, "-"), sutunlar[1].get(ad, "-")
+        try:
+            x, y = float(a_.replace("%", "")), float(b_.replace("%", ""))
+        except ValueError:
+            continue
+        pay = 50 if x + y == 0 else 100 * x / (x + y)
+        kars += (f"<div class='kars-s'><b>{e(a_)}</b><div><span>{gorunen}</span><div class='kars-c'>"
+                 f"<i style='width:{pay:.0f}%'></i><i style='width:{100 - pay:.0f}%'></i></div></div><b>{e(b_)}</b></div>")
+    if kars:
+        kars = (f"<p><small>{e(ev)} iç sahada (yeşil) - {e(dep)} deplasmanda (sarı), bu sezon maç başına</small></p>"
+                f"<div class='kars'>{kars}</div>")
+    return ("<details><summary>Maçın tüm verileri</summary>" + kars + "<div style='overflow-x:auto'><table>"
             f"<tr><th>Veri (maç başına)</th><th>{e(ev)}<br><small>iç saha</small></th>"
             f"<th>{e(dep)}<br><small>deplasman</small></th><th>{e(ev)}<br><small>tümü</small></th>"
             f"<th>{e(dep)}<br><small>tümü</small></th></tr>{satir}</table></div><p><small>"
@@ -1743,17 +1759,16 @@ def mantik_bolumu(havuz, ham, detay):
     for m, r, sayi_ in secimler:
         ilk = r[0]
         digerleri = "".join(f"<li>{e(x[0])} · oran {oran(x)} · ihtimal %{100 * x[2]:.0f}</li>" for x in r[1:4])
-        neden = (anlati(detay, m, ilk) + f" Bu maçta {sayi_} seçenek tarandı; oranı 1.40-2.20 arasında olup "
-                 "geçmişin de desteklediği bahisler içinde beklenen kaybı en düşük olan bu.")
-        satirlar += (f"<tr><td>{e(m['Date'])} {e(m['Time'])}<br>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td>"
-                     f"<td><b>{e(ilk[0])}</b></td><td>{oran(ilk)}<br><small>değer sınırı {1 / ilk[2]:.2f}</small></td>"
-                     f"<td>{risk(ilk[2])}</td></tr>"
-                     f"<tr><td colspan='4'><p class='neden'><b>Neden bu bahis:</b> {e(neden)}</p>{yorum_html(detay, m, ilk)}"
-                     f"<p class='neden'><b>Kadro ve sakatlık:</b><br>{'<br>'.join(map(e, detay.kadro_yazisi(m)))}<br>{haber(m)}</p>"
-                     f"<p class='neden'><b>Bu bahisle ilgisi:</b> {e(detay.ilgi(m, ilk[0]))}</p>"
-                     f"{mac_dosyasi(detay, m)}<details><summary>Sıradaki seçenekler</summary><ul>{digerleri}</ul></details></td></tr>")
-    return ("<section><h2>Her maçın en mantıklı bahsi</h2>"
-            "<table><tr><th>Maç</th><th>Seçim</th><th>Oran</th><th>Risk</th></tr>" + satirlar +
+        satirlar += (f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
+                     f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{e(ilk[0])}</b></td>"
+                     f"<td class='oran'>{oran(ilk)}<br><small>değer sınırı {1 / ilk[2]:.2f}</small></td>"
+                     f"<td class='risk'>{risk(ilk[2])}</td></tr>"
+                     f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, ilk)}"
+                     f"<p class='neden'><small>Bu maçta {sayi_} seçenek tarandı; oranı 1.40-2.20 arasında olup geçmişin de "
+                     f"desteklediği bahisler içinde beklenen kaybı en düşük olan bu.</small></p>"
+                     f"<details><summary>Sıradaki seçenekler</summary><ul>{digerleri}</ul></details></td></tr>")
+    return ("<section><h2>Her maçın en mantıklı bahsi</h2><p><small>Kupon değil: her maç için tek başına en az kayıp "
+            "beklenen bahis.</small></p><table class='bacaklar'>" + satirlar +
             "</table><p><small>≈ işaretli oranlar tahminidir; İddaa'daki oranla karşılaştır. En mantıklı bahis de "
             "kazanç garantisi değildir.</small></p></section>")
 
@@ -1924,39 +1939,95 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True):
     return sum(math.log(s[2]) for _, s in sec), oran, sec  # gösterilen risk cezasız gerçek ihtimal
 
 
-def risk(p):
+def risk_sinifi(p):
     r = (1 - p) * 100
-    renk = "#4ade80" if r < 45 else "#fbbf24" if r < 70 else "#f87171"
-    return f"<span style='color:{renk}'>%{r:.1f}</span>"
+    return "r1" if r < 45 else "r2" if r < 70 else "r3"
+
+
+def risk(p):
+    return f"<span class='r {risk_sinifi(p)}'>%{(1 - p) * 100:.1f}</span>"
+
+
+def form_rozeti(detay, lig, takim):
+    v = takim_maclari(detay.tum.get(lig, []), takim)[-5:]
+    if not v:
+        return ""
+    harf = ["G" if f > a else "B" if f == a else "M" for _, f, a, _ in v]
+    return ("<span class='form' title='Son 5 maç: G galibiyet, B beraberlik, M mağlubiyet; sağdaki en yeni'>"
+            + "".join(f"<i class='{h}'>{h}</i>" for h in harf) + "</span>")
+
+
+def bacak_ayrinti(detay, m, s):
+    """Bir bahsin altındaki her şey: kısa gerekçe görünür, uzun kısımlar açılır kapanır."""
+    e = html.escape
+    yorum, _ = detay.baglam.get(mac_no(m), ([], {}))
+    _, uyari = mantik_kontrolu(detay, m, s)
+    g = gorus(detay, m, s)
+    anl = anlati(detay, m, s)
+    parca = anl.split(". ")
+    kisa, uzun = ". ".join(parca[:2]).rstrip(".") + ".", ". ".join(parca[2:])
+    cip = [f"<span class='etiket e-orta'>⚠ {len(uyari)} mantık uyarısı</span>" if uyari
+           else "<span class='etiket e-iyi'>✔ Mantık kontrolü</span>"]
+    if g:
+        cip.append({1: "<span class='etiket e-iyi'>Bence daha olası</span>",
+                    -1: "<span class='etiket e-kotu'>Bence göründüğünden zor</span>",
+                    0: "<span class='etiket e-soluk'>Görüşüm oranlarla aynı</span>"}[g[0]])
+    if s[7]:
+        cip.append("<span class='etiket e-orta'>≈ Oran tahmini</span>")
+    rozet = "".join(f"<span>{e(t)} {form_rozeti(detay, m['Div'], t)}</span>" for t in (m["HomeTeam"], m["AwayTeam"]))
+    metin = (f"<div class='rozetler'>{rozet}</div><div class='rozetler bahse'>{''.join(cip)}</div>"
+             f"<p class='neden'><b>Neden bu bahis:</b> {e(kisa)}</p>")
+    if g and g[0]:
+        metin += f"<div class='gorus bahse g{g[0]}'><b>Sistemin görüşü:</b> {e(g[1])}</div>"
+    mantik = ("<br>".join("⚠ " + e(u) for u in uyari) if uyari else
+              "✔ Takvim, puan durumu, form ve piyasa hareketinde bu bahse ters düşen bir durum yok.")
+    metin += (f"<details class='bahse'><summary>Bütün gerekçe ve kontroller</summary>"
+              + (f"<p class='neden'>{e(uzun)}</p>" if uzun else "")
+              + (f"<p class='neden'><b>Sistemin görüşü:</b> {e(g[1])}</p>" if g and not g[0] else "")
+              + f"<p class='neden'><b>Mantık kontrolü:</b><br>{mantik}</p>"
+              f"<p class='neden'><b>Sistemin kontrolleri:</b><br>{'<br>'.join(map(e, secim_nedeni(detay, m, s)))}</p>"
+              f"<p class='neden'><b>Sayılar:</b> {e(s[4])}</p>"
+              f"<p class='neden'><b>Kadronun bu bahse etkisi:</b> {e(detay.ilgi(m, s[0]))}</p></details>")
+    if yorum:
+        metin += ("<details><summary>Maç yorumu: form, puan durumu, takvim</summary>"
+                  + "".join(f"<p class='yorum'>{e(y)}</p>" for y in yorum) + "</details>")
+    metin += (f"<details><summary>Kadro ve sakatlık</summary><p class='yorum'>"
+              f"{'<br>'.join(map(e, detay.kadro_yazisi(m)))}<br>{haber(m)}</p></details>")
+    return metin + mac_dosyasi(detay, m)
 
 
 def tablo(baslik, kupon, detay):
-    if not kupon:
-        return f"<section><h2>{baslik}</h2><p>Bu maçlarla bu oran aralığında kupon kurulamadı.</p></section>"
-    lp, oran, sec = kupon
     e = html.escape
+    if not kupon:
+        return (f"<section class='fis'><div class='fis-ust'><h2>{baslik}</h2></div>"
+                "<p class='fis-bos'>Bu maçlarla bu oran aralığında kupon kurulamadı.</p></section>")
+    lp, oran, sec = kupon
+    p = math.exp(lp)
     satir = "".join(
-        f"<tr data-mac='{mac_no(m)}' data-oran='{s[1]}' data-p='{s[2]:.4f}' data-tah='{int(s[7])}'>"
+        f"<tr class='bacak' data-mac='{mac_no(m)}' data-oran='{s[1]}' data-p='{s[2]:.4f}' data-tah='{int(s[7])}'>"
         f"<td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
         f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b></td>"
-        f"<td class='oran'>{'≈' if s[7] else ''}{s[1]:.2f}<br><small>değer sınırı {1 / s[2]:.2f}</small></td><td class='risk'>{risk(s[2])}</td></tr>"
-        f"<tr><td colspan='5'><p class='neden'><b>Neden bu bahis:</b> {e(anlati(detay, m, s))}</p>{yorum_html(detay, m, s)}"
-        f"<p class='neden'><b>Sistemin kontrolleri:</b><br>"
-        f"{'<br>'.join(map(e, secim_nedeni(detay, m, s)))}</p><p class='neden'><b>Sayılar:</b> {e(s[4])}</p>"
-        f"<p class='neden'><b>Kadro ve sakatlık:</b><br>{'<br>'.join(map(e, detay.kadro_yazisi(m)))}<br>{haber(m)}</p>"
-        f"{mac_dosyasi(detay, m)}<button onclick='secenekler(this)'>Bahsi değiştir</button><div class='liste'></div></td></tr>"
+        f"<td class='oran'>{'≈' if s[7] else ''}{s[1]:.2f}<br><small>değer sınırı {1 / s[2]:.2f}</small></td>"
+        f"<td class='risk'>{risk(s[2])}</td></tr>"
+        f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}"
+        f"<button onclick='secenekler(this)'>Bahsi değiştir</button><div class='liste'></div></td></tr>"
         for m, s in sec)
     ayrinti = "".join(
         "<p><small>" + "<br>".join(e(x) for x in detay.aciklama[(m["Div"], m["HomeTeam"], m["AwayTeam"])])
         + "</small></p>" for m, _ in sec)
-    return (f"<section><h2>{baslik}</h2><p>Toplam oran <b class='toplam'>{'≈' if any(s[7] for _, s in sec) else ''}{oran:.2f}</b></p>"
-            f"<p style='font-size:22px'>Kupon riski: <b class='kriski'>{risk(math.exp(lp))}</b></p>"
-            f"<p><small>Değer kuralı: İddaa oranı <b>değer sınırının</b> üstünde değilse o bahis uzun vadede kaybettirir. "
-            f"Bu kuponun toplam değer sınırı: <b class='sinir'>{math.exp(-lp):.2f}</b>.</small></p>"
-            f"<p><button onclick='kuponAl(this)'>Bu kuponu kuponuma al</button></p>"
-            f"<table><tr><th>Tarih (Türkiye saati)</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>"
-            f"{satir}</table><details><summary>Maç ayrıntıları (G: galibiyet, B: beraberlik, M: mağlubiyet)"
-            f"</summary>{ayrinti}</details></section>")
+    return (f"<section class='fis'><div class='fis-ust'><div><h2>{baslik}</h2>"
+            f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
+            f"<div class='fis-oran'><span>Toplam oran</span><b class='toplam'>{'≈' if any(s[7] for _, s in sec) else ''}"
+            f"{oran:.2f}</b></div></div>"
+            f"<div class='fis-risk'><p>Kupon riski <b class='kriski'>{risk(p)}</b></p>"
+            f"<div class='cubuk'><i class='{risk_sinifi(p)}' style='width:{100 * (1 - p):.0f}%'></i></div></div>"
+            f"<div class='delik'></div><table class='bacaklar'>"
+            f"<tr class='baslik'><th>Tarih</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>{satir}</table>"
+            f"<div class='fis-alt-kisim'><p><small>Değer kuralı: İddaa oranı <b>değer sınırının</b> üstünde değilse o bahis "
+            f"uzun vadede kaybettirir. Bu kuponun toplam değer sınırı: <b class='sinir'>{1 / p:.2f}</b>.</small></p>"
+            f"<button class='ana' onclick='kuponAl(this)'>Bu kuponu kuponuma al</button>"
+            f"<details><summary>Maçların sonuç geçmişi (G: galibiyet, B: beraberlik, M: mağlubiyet)</summary>{ayrinti}"
+            f"</details></div></section>")
 
 
 def mac_no(m):
@@ -1964,8 +2035,8 @@ def mac_no(m):
 
 
 BETIK = """
-function renk(p){var r=(1-p)*100,c=r<45?'#4ade80':r<70?'#fbbf24':'#f87171';
- return "<span style='color:"+c+"'>%"+r.toFixed(1)+"</span>"}
+function sinif(p){var r=(1-p)*100;return r<45?'r1':r<70?'r2':'r3'}
+function renk(p){return "<span class='r "+sinif(p)+"'>%"+((1-p)*100).toFixed(1)+"</span>"}
 function secenekler(dugme){
  var kutu=dugme.nextElementSibling; if(kutu.innerHTML){kutu.innerHTML='';return}
  var satir=dugme.closest('tr').previousElementSibling, liste=VERI[satir.dataset.mac].slice();
@@ -1981,6 +2052,7 @@ function secenekler(dugme){
    satir.dataset.tah=s[4];
    satir.querySelector('.oran').innerHTML=(s[4]?'≈':'')+s[1].toFixed(2)+'<br><small>değer sınırı '+(1/s[2]).toFixed(2)+'</small>';
    satir.querySelector('.risk').innerHTML=renk(s[2]);
+   dugme.parentNode.querySelectorAll('.bahse').forEach(function(x){x.remove()});
    dugme.parentNode.querySelectorAll('.neden').forEach(function(x,i){if(i)x.remove()});
    var n=dugme.parentNode.querySelector('.neden'); n.innerHTML='<b>Senin seçimin (sistem seçmedi):</b> ';
    n.appendChild(document.createTextNode(s[3]));
@@ -1989,6 +2061,7 @@ function secenekler(dugme){
    kart.querySelector('.toplam').textContent=(yak?'≈':'')+o.toFixed(2);
    kart.querySelector('.kriski').innerHTML=renk(p);
    kart.querySelector('.sinir').textContent=(1/p).toFixed(2);
+   var cb=kart.querySelector('.cubuk i'); if(cb){cb.className=sinif(p);cb.style.width=((1-p)*100).toFixed(0)+'%'}
    kutu.innerHTML='';
   };
   d.appendChild(b); kutu.appendChild(d);
@@ -2054,7 +2127,7 @@ KENDI_BETIK = """
   if(tam) kutu.appendChild(el('p','İddaa toplam oranı '+yaz.toFixed(2)+': '+(yaz>=1/p?'sınırın üstünde.':'sınırın altında; bu kupon uzun vadede kaybettirir.')));
   if(tam){
    var don=100*p*yaz, d_=el('p','Bu kupona 100 TL yatırırsan, yüzdeler doğruysa uzun vadede ortalama '+don.toFixed(0)+' TL geri döner.');
-   d_.style.fontSize='18px'; d_.style.color=don<100?'#f87171':'#4ade80'; kutu.appendChild(d_);
+   d_.style.fontSize='18px'; d_.style.color=don<100?'var(--kotu)':'var(--iyi)'; kutu.appendChild(d_);
    var kotu=k.slice().sort(function(a,b){return sepet[a].p*sayiya(sepet[a].iddaa)-sepet[b].p*sayiya(sepet[b].iddaa)})[0];
    var v_=sepet[kotu].p*sayiya(sepet[kotu].iddaa);
    if(k.length>1&&v_<1) kutu.appendChild(el('p','En zayıf seçim: '+sepet[kotu].mac.split(' (')[0]+', '+sepet[kotu].ad+'. Onu çıkarırsan 100 TL için ortalama dönüş '+(don/v_).toFixed(0)+' TL olur.'));
@@ -2107,12 +2180,12 @@ KENDI_BETIK = """
   });
   if(!kayit.length){ozet.appendChild(el('p','Henüz takibe aldığın kupon yok.'))} else {
    var net=don-yat, p=el('p'); p.style.fontSize='20px';
-   p.innerHTML='Sonuçlanan: <b>'+yat.toFixed(0)+' TL</b> yatırdın, <b>'+don.toFixed(0)+' TL</b> döndü. Net: <b style="color:'+(net<0?'#f87171':'#4ade80')+'">'+(net>0?'+':'')+net.toFixed(0)+' TL</b>';
+   p.innerHTML='Sonuçlanan: <b>'+yat.toFixed(0)+' TL</b> yatırdın, <b>'+don.toFixed(0)+' TL</b> döndü. Net: <b style="color:'+(net<0?'var(--kotu)':'var(--iyi)')+'">'+(net>0?'+':'')+net.toFixed(0)+' TL</b>';
    ozet.appendChild(p); if(bekleyen) ozet.appendChild(el('p','Sonuç bekleyen: '+bekleyen.toFixed(0)+' TL'));
    Object.keys(grup).forEach(function(g){var v=grup[g]; ozet.appendChild(el('div',GRUP[g]+': '+v[0]+' seçimin '+v[1]+' tanesi tuttu (beklenen '+v[2].toFixed(1)+')'))});
   }
   var sinir=sayiya(oku('sinir',''));
-  if(sinir>0){var u=el('p','Bu ay yatırdığın: '+ay.toFixed(0)+' / '+sinir.toFixed(0)+' TL'); if(ay>=sinir){u.style.color='#f87171'; u.textContent+=' · Sınırına ulaştın, bu ay oynama. Yeşilay danışma hattı: 115'} ozet.appendChild(u)}
+  if(sinir>0){var u=el('p','Bu ay yatırdığın: '+ay.toFixed(0)+' / '+sinir.toFixed(0)+' TL'); if(ay>=sinir){u.style.color='var(--kotu)'; u.textContent+=' · Sınırına ulaştın, bu ay oynama. Yeşilay danışma hattı: 115'} ozet.appendChild(u)}
  }
  function listele(){
   liste.innerHTML=''; var k=mac.value; if(!k) return;
@@ -2142,9 +2215,21 @@ SEKMELER = (("kupon", "Kuponlar"), ("tahmin", "Tüm tahminler"), ("kuponum", "Ku
             ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
 SEKME_BETIK = """
+var SECLIG='';
 function tabloAra(){
  var q=document.getElementById('tara').value.toLocaleLowerCase('tr').trim();
- document.querySelectorAll('#ttablo tr[data-gun]').forEach(function(t){t.hidden=t.cells[1].textContent.toLocaleLowerCase('tr').indexOf(q)<0});
+ document.querySelectorAll('#ttablo tr[data-gun]').forEach(function(t){
+  t.hidden=t.cells[1].textContent.toLocaleLowerCase('tr').indexOf(q)<0||(SECLIG&&t.dataset.lig!==SECLIG)});
+}
+function ligSec(b,lig){
+ SECLIG=lig; b.parentNode.querySelectorAll('button').forEach(function(x){x.classList.toggle('secili',x===b)}); tabloAra();
+}
+function siralaT(th){
+ var tablo=th.closest('table'), k=[].indexOf.call(th.parentNode.children,th);
+ var v=[].slice.call(tablo.querySelectorAll('tr[data-t]')), yon=th.dataset.yon=th.dataset.yon==='1'?'-1':'1';
+ var d=function(t){var c=t.cells[k];return c.dataset.v!==undefined?parseFloat(c.dataset.v):c.textContent};
+ v.sort(function(a,b){var x=d(a),y=d(b);return (typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'tr'))*(+yon)});
+ v.forEach(function(t){t.parentNode.appendChild(t)});
 }
 var siraYon={};
 function sirala(k){
@@ -2262,7 +2347,7 @@ def seriler(maclar, takim, en_az=4):
 
 def tahmin_sekmesi(havuz, stats, detay):
     """Tahmin sitelerindeki gibi tüm maçların yüzde tablosu ve öne çıkan seriler."""
-    e, satirlar, seri_listesi = html.escape, "", []
+    e, satirlar, seri_listesi, ligler_ = html.escape, "", [], {}
     for m, _ in sorted(havuz, key=lambda x: (tarih(x[0]["Date"]), x[0]["Time"])):
         ev, dep = m["HomeTeam"], m["AwayTeam"]
         beklenti = piyasa_beklentisi(m) or beklenen_goller(stats[m["Div"]], detay, m)
@@ -2279,9 +2364,13 @@ def tahmin_sekmesi(havuz, stats, detay):
         en = max(range(3), key=lambda k: yuzdeler[k])
         hucre = "".join(f"<td data-v='{v:.4f}'>{'<b>' if k == en else ''}{100 * v:.0f}{'</b>' if k == en else ''}</td>"
                         for k, v in enumerate(yuzdeler))
-        satirlar += (f"<tr data-gun='{e(m['Date'])}'><td data-v='{tarih(m['Date']):%Y%m%d}{e(m['Time'])}'>"
+        cubuk = "".join(f"<i style='width:{100 * v:.0f}%'></i>" for v in yuzdeler[:3])
+        satirlar += (f"<tr data-gun='{e(m['Date'])}' data-lig='{e(LIGLER[m['Div']])}'><td data-v='{tarih(m['Date']):%Y%m%d}{e(m['Time'])}'>"
                      f"{e(m['Date'][:5])}<br>{e(m['Time'])}</td><td>{e(ev)} - {e(dep)}<br><small>{e(LIGLER[m['Div']])}"
-                     f"</small></td>{hucre}<td>{i}-{j}</td><td data-v='{sum(beklenti):.3f}'>{sum(beklenti):.1f}</td></tr>")
+                     f"</small><div class='olas' title='1 / X / 2 ihtimali'>{cubuk}</div></td>{hucre}<td>{i}-{j}</td>"
+                     f"<td data-v='{sum(beklenti):.3f}'>{sum(beklenti):.1f}</td></tr>")
+        ligler_.setdefault(LIGLER[m["Div"]], 0)
+        ligler_[LIGLER[m["Div"]]] += 1
         for t in (ev, dep):
             for yazi in seriler(detay.tum.get(m["Div"], []), t, 5):
                 seri_listesi.append((int(yazi.split()[0]), t, yazi, f"{ev} - {dep}"))
@@ -2295,7 +2384,9 @@ def tahmin_sekmesi(havuz, stats, detay):
             "<section><h2>Tüm maç tahminleri</h2><p><small>Yüzdeler bahis oranlarından hesaplandı (oran yoksa "
             "modelden). Sütun başlığına basınca sıralanır. Skor, en olası tek skordur ve çoğu zaman tutmaz. 769 maçlık sınamada yüzdeler gerçeğe yakın çıktı; "
             "skor yaklaşık 9 maçta 1 tuttu."
-            "</small></p><input id='tara' placeholder='Takım veya lig ara' oninput='tabloAra()'>"
+            "</small></p><div class='cipler'><button class='secili' onclick=\"ligSec(this,'')\">Hepsi</button>"
+            + "".join(f"<button onclick=\"ligSec(this,'{e(l)}')\">{e(l)} ({n})</button>" for l, n in ligler_.items())
+            + "</div><input id='tara' placeholder='Takım ara' oninput='tabloAra()'>"
             "<div style='overflow-x:auto'><table id='ttablo'><tr>"
             + "".join(f"<th onclick='sirala({k})' style='cursor:pointer'>{b}</th>" for k, b in enumerate(basliklar))
             + f"</tr>{satirlar}</table></div></section>")
@@ -2310,6 +2401,38 @@ def lig_ozeti(maclar):
     return (f"{len(v)} maç · maç başına {sum(h + a for h, a in v) / len(v):.2f} gol · ev {y(lambda h, a: h > a)}, "
             f"beraberlik {y(lambda h, a: h == a)}, deplasman {y(lambda h, a: h < a)} · 2.5 üst "
             f"{y(lambda h, a: h + a > 2)} · karşılıklı gol {y(lambda h, a: h > 0 and a > 0)}")
+
+
+def istatistik_tablosu(lig, maclar):
+    """Ligdeki tüm takımlar için gol, karşılıklı gol, korner, kart yüzdeleri; başlığa basınca sıralanır."""
+    e = html.escape
+    sutun = (("Maçta gol", None), ("2.5 üst biten", "%"), ("Karşılıklı gol olan", "%"), ("Gol yemediği maç", "%"),
+             ("Gol atamadığı maç", "%"), ("Korner", None), ("Sarı kart", None), ("İlk yarıda attığı", None))
+    kisa = ("Maçta gol", "2.5Ü", "KG", "Gol yemedi", "Gol atamadı", "Korner", "Sarı", "İY gol")
+    satir = ""
+    takimlar = sorted({r[k] for r in maclar for k in ("HomeTeam", "AwayTeam")})
+    for t in takimlar:
+        d = takim_dosyasi(maclar, t, None)
+        if not d:
+            continue
+        try:
+            d["Maçta gol"] = f"{float(d['Attığı gol']) + float(d['Yediği gol']):.1f}"
+        except ValueError:
+            d["Maçta gol"] = "-"
+        hucre = ""
+        for ad, _ in sutun:
+            x = d.get(ad, "-")
+            v = x.replace("%", "") if x != "-" else "-1"
+            hucre += f"<td data-v='{v}'>{e(x)}</td>"
+        satir += f"<tr data-t='1'><td>{e(t)}</td><td data-v='{d['Maç sayısı']}'>{d['Maç sayısı']}</td>{hucre}</tr>"
+    if not satir:
+        return ""
+    return ("<details><summary>" + e(LIGLER[lig]) + ": takım istatistikleri</summary><p><small>Başlığa basınca "
+            "sıralanır. Korner ve sarı kart takımın kendi ortalaması; İY gol ilk yarıda attığı gol ortalaması.</small></p>"
+            "<div class='kaydir'><table><tr><th data-sirala onclick='siralaT(this)'>Takım</th>"
+            "<th data-sirala onclick='siralaT(this)'>O</th>"
+            + "".join(f"<th data-sirala onclick='siralaT(this)'>{k}</th>" for k in kisa)
+            + "</tr>" + satir + "</table></div></details>")
 
 
 def puan_sekmesi(ham):
@@ -2337,7 +2460,7 @@ def puan_sekmesi(ham):
                   + "".join(f"<tr><td>{i}</td><td>{e(x[3])}</td><td>{x[4]}</td><td>{x[5]}</td><td>{x[6]}</td>"
                             f"<td>{x[7]}</td><td>{x[2]:.0f}-{x[8]:.0f}</td><td><b>{x[0]}</b></td><td>{x[10]}</td>"
                             f"<td>{x[11]}</td><td>{x[9]}</td></tr>" for i, x in enumerate(satirlar, 1))
-                  + "</table></div></details>")
+                  + "</table></div></details>" + istatistik_tablosu(lig, maclar))
     return ("<section><h2>Puan durumu</h2><p><small>Bu sezonun sonuçlarından hesaplandı; puan silme cezaları "
             "ve averaj kuralları resmi tabloda farklı olabilir. Son 5: soldan sağa eskiden yeniye.</small></p>"
             + (govde or "<p>Gösterilecek lig yok.</p>") + "</section>")
@@ -2418,36 +2541,146 @@ def sonuc_verisi(ham, bugun):
 
 
 STIL = """
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Dancing+Script:wght@700&display=swap');
+:root{--zemin:#0F2B21;--yuzey:#173C2E;--yuzey2:#1D4636;--cizgi:rgba(238,243,236,.13);--yazi:#EEF3EC;--soluk:#9DB8AA;
+ --vurgu:#FFC94A;--iyi:#5BD59A;--orta:#F2B33D;--kotu:#FF7A6E;--kagit:#F7F8F3;--murekkep:#14281F;
+ --govde:'Barlow','Segoe UI',system-ui,sans-serif;--dar:'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:820px;padding:52px 16px 48px;font-family:'Poppins','Segoe UI',system-ui,sans-serif;color:#eaf4ee;
- min-height:100vh;background:#07150f radial-gradient(ellipse at top,#14503a 0,#0b261b 45%,#07150f 80%) fixed}
-h1{margin:0 0 4px;font-size:32px;text-align:center}
-.imza{position:absolute;top:10px;right:16px;font-family:'Dancing Script','Segoe Script',cursive;font-weight:700;font-size:24px;color:#ffd166}
-h1::before{content:"\\26BD  "}
-body>p{text-align:center;color:#9fbfae}
-section{margin:20px 0;padding:18px;border-radius:16px;background:rgba(255,255,255,.06);
- border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 30px rgba(0,0,0,.35)}
-h2{margin:0 0 8px;font-size:19px;color:#ffd166}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:var(--govde);font-size:16px;line-height:1.5;color:var(--yazi);min-height:100vh;
+ background:var(--zemin) linear-gradient(180deg,#123528 0,var(--zemin) 420px) no-repeat}
+main,.ust-ic,nav .nav-ic,footer{max-width:780px;margin:0 auto;padding:0 16px}
+a{color:var(--vurgu)}
+:focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
+/* başlık ve sekmeler */
+.ust{position:sticky;top:0;z-index:5;background:rgba(15,43,33,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--cizgi)}
+.ust-ic{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;padding-bottom:6px}
+h1{margin:0;font-family:var(--dar);font-weight:700;font-size:28px;line-height:1;letter-spacing:.01em}
+h1 small{display:block;font-family:var(--govde);font-size:12px;font-weight:500;color:var(--soluk);margin-top:4px;letter-spacing:0}
+.imza{font-family:'Dancing Script','Segoe Script',cursive;font-weight:700;font-size:25px;color:var(--vurgu);white-space:nowrap}
+nav{border-top:1px solid var(--cizgi)}
+nav .nav-ic{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding-top:6px;padding-bottom:6px}
+nav .nav-ic::-webkit-scrollbar{display:none}
+nav button{flex:none;font:600 15px var(--dar);letter-spacing:.02em;color:var(--soluk);background:none;border:0;border-radius:999px;padding:7px 14px;cursor:pointer}
+nav button:hover{color:var(--yazi)}
+nav button.secili{background:var(--vurgu);color:var(--murekkep)}
+.duyuru{margin:14px 0 0;padding:10px 14px;border-left:3px solid var(--orta);background:rgba(242,179,61,.08);font-size:14px;color:#F6D9A0}
+.hata-notu{margin:8px 0 0;padding:8px 14px;border-left:3px solid var(--kotu);background:rgba(255,122,110,.08);font-size:14px}
+/* genel bölümler */
+section{margin:18px 0;padding:18px;border-radius:14px;background:var(--yuzey);border:1px solid var(--cizgi)}
+h2{margin:0 0 8px;font-family:var(--dar);font-weight:700;font-size:22px;line-height:1.15;color:var(--yazi)}
+h3{margin:40px 0 4px;font-family:var(--dar);font-weight:700;font-size:30px;line-height:1.1;color:var(--vurgu)}
+h3+p{margin-top:2px}
 section p{margin:6px 0}
-table{width:100%;border-collapse:collapse;margin-top:10px}
-th{font-size:12px;text-transform:uppercase;color:#8fb3a0}
-td,th{padding:10px 6px;border-bottom:1px solid rgba(255,255,255,.1);text-align:left}
-small{color:#9fbfae}
-h3{margin:36px 0 0;font-size:24px;text-align:center;border-bottom:2px solid #ffd166;padding-bottom:8px}
-select,input{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #ffffff30;background:#10251c;color:inherit;margin:4px 8px 4px 0;max-width:100%}
-button{font:inherit;font-size:12px;cursor:pointer;background:#ffd166;color:#10241a;border:0;border-radius:8px;padding:5px 12px}
-.neden{font-size:13px;color:#c5ddd0}
+small{color:var(--soluk);font-size:13px}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-variant-numeric:tabular-nums}
+th{font:600 13px var(--dar);letter-spacing:.03em;color:var(--soluk);text-align:left}
+td,th{padding:9px 6px;border-bottom:1px solid var(--cizgi);text-align:left;vertical-align:top}
+select,input{font:inherit;font-size:16px;padding:9px 12px;border-radius:10px;border:1px solid var(--cizgi);background:var(--zemin);color:inherit;margin:4px 8px 4px 0;max-width:100%}
+button{font:600 14px var(--govde);cursor:pointer;background:var(--yuzey2);color:var(--yazi);border:1px solid var(--cizgi);border-radius:999px;padding:6px 14px}
+button:hover{border-color:var(--vurgu)}
+button.ana{background:var(--vurgu);color:var(--murekkep);border:0;padding:9px 18px}
+summary{cursor:pointer;margin-top:10px;font-weight:600;color:var(--yazi)}
+summary::marker{color:var(--vurgu)}
+details[open]>summary{margin-bottom:6px}
+.neden,.yorum{font-size:14px;line-height:1.55;color:#CFE0D6}
 .liste{max-height:420px;overflow:auto}
-.secenek{padding:10px;margin-top:8px;border-radius:10px;background:rgba(0,0,0,.25)}
-nav{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0}
-nav button{font-size:14px;padding:9px 14px;background:rgba(255,255,255,.08);color:#eaf4ee;border:1px solid #ffffff30}
-nav button.secili{background:#ffd166;color:#10241a}
-[hidden]{display:none}
-td details{max-width:calc(100vw - 84px)}
-summary{cursor:pointer;margin-top:12px;color:#8fd3b0}
-footer{margin-top:28px;text-align:center;color:#7d9c8c;font-size:12px}
-@media(max-width:520px){td,th{padding:8px 3px;font-size:13px}}
+.secenek{padding:10px 12px;margin-top:8px;border-radius:10px;background:rgba(0,0,0,.2)}
+[hidden]{display:none!important}
+.r{font-family:var(--dar);font-weight:700}
+.r1{color:var(--iyi)}.r2{color:var(--orta)}.r3{color:var(--kotu)}
+/* Günün yorumu: stadyum tabelası */
+.tabela{background:#0B2119;border:1px solid rgba(255,201,74,.35);padding:0;overflow:hidden}
+.tabela h2{margin:0;padding:12px 18px;background:rgba(255,201,74,.1);color:var(--vurgu);border-bottom:1px solid rgba(255,201,74,.25)}
+.tabela-sayi{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--cizgi)}
+.tabela-sayi div{padding:12px 14px;border-right:1px solid var(--cizgi)}
+.tabela-sayi div:last-child{border-right:0}
+.tabela-sayi b{display:block;font:700 34px/1 var(--dar);color:var(--vurgu);font-variant-numeric:tabular-nums}
+.tabela-sayi span{display:block;margin-top:4px;font-size:12px;line-height:1.3;color:var(--soluk)}
+.tabela ul{margin:0;padding:12px 18px 14px 34px}
+.tabela li{margin:5px 0;font-size:15px}
+/* Kupon fişi */
+.fis{background:var(--kagit);color:var(--murekkep);border:0;padding:0;overflow:hidden;
+ --yazi:#14281F;--soluk:#5B6F64;--cizgi:rgba(20,40,31,.12);--iyi:#1E8A55;--orta:#B7770A;--kotu:#C2412F;--vurgu:#14281F}
+.fis small{color:var(--soluk)}
+.fis-ust{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:16px 18px 10px}
+.fis h2{color:var(--murekkep);margin:0}
+.fis-alt{font-size:13px;color:var(--soluk);margin:4px 0 0}
+.fis-oran{text-align:right;flex:none}
+.fis-oran span{display:block;font-size:12px;color:var(--soluk)}
+.fis-oran b{font:700 38px/1 var(--dar);font-variant-numeric:tabular-nums}
+.fis-risk{padding:0 18px 12px}
+.fis-risk p{margin:0 0 6px;font-size:15px}
+.fis-risk .kriski .r{font-size:20px}
+.cubuk{height:8px;border-radius:99px;background:rgba(20,40,31,.1);overflow:hidden}
+.cubuk i{display:block;height:100%;border-radius:99px;background:currentColor}
+.delik{position:relative;height:0;border-top:2px dashed rgba(20,40,31,.22);margin:0 14px}
+.delik::before,.delik::after{content:"";position:absolute;top:-11px;width:20px;height:20px;border-radius:50%;background:var(--zemin)}
+.delik::before{left:-25px}.delik::after{right:-25px}
+.bacaklar,.bacaklar tbody{display:block}
+.bacaklar{margin:0}
+.fis .bacaklar{padding:0 18px}
+.bacaklar tr.baslik{display:none}
+.bacaklar tr.bacak{display:grid;grid-template-columns:1fr auto auto;column-gap:14px;align-items:end;padding:14px 0 6px}
+.bacaklar tr.bacak td{border:0;padding:0}
+.bacaklar tr.bacak td:nth-child(1){grid-column:1/4;font-size:12px;color:var(--soluk)}
+.bacaklar tr.bacak td:nth-child(1) br{display:none}
+.bacaklar tr.bacak td:nth-child(1) small::before{content:" · "}
+.bacaklar tr.bacak td:nth-child(2){grid-column:1/4;font-weight:700;font-size:17px;line-height:1.3;margin:2px 0 6px}
+.bacaklar tr.bacak td.ad{font-size:15px}
+.bacaklar tr.bacak td.ad b{display:inline-block;background:rgba(127,127,127,.14);border-radius:8px;padding:4px 10px;font-weight:600}
+.bacaklar tr.bacak td.oran{text-align:right;font:700 22px/1 var(--dar)}
+.bacaklar tr.bacak td.oran small{display:block;font:500 11px var(--govde);margin-top:3px}
+.bacaklar tr.bacak td.oran br{display:none}
+.bacaklar tr.bacak td.risk{text-align:right;font-size:20px;min-width:62px}
+.bacaklar tr.ayrinti td{display:block;border-bottom:1px solid var(--cizgi);padding:0 0 14px}
+.bacaklar tr.ayrinti:last-child td{border-bottom:0}
+.fis .neden,.fis .yorum{color:#33473D}
+.fis summary{color:var(--murekkep);font-size:14px}
+.fis summary::marker{color:#B7770A}
+.fis .secenek{background:rgba(20,40,31,.06)}
+.fis button{background:#fff;color:var(--murekkep);border-color:rgba(20,40,31,.2)}
+.fis button.ana{background:var(--murekkep);color:var(--kagit)}
+.fis-alt-kisim{padding:12px 18px 16px;border-top:1px solid var(--cizgi)}
+.fis-bos{padding:16px 18px}
+.rozetler{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:4px 0 6px;font-size:13px}
+.form{display:inline-flex;align-items:center;gap:3px}
+.form i{width:18px;height:18px;border-radius:5px;display:inline-grid;place-items:center;font:700 11px var(--govde);font-style:normal;color:#fff}
+.form .G{background:#1E9A5C}.form .B{background:#8A968F}.form .M{background:#D2493A}
+.etiket{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;border:1px solid currentColor}
+.e-iyi{color:var(--iyi)}.e-orta{color:var(--orta)}.e-kotu{color:var(--kotu)}.e-soluk{color:var(--soluk)}
+.gorus{margin:8px 0;padding:8px 12px;border-radius:10px;font-size:14px;line-height:1.5;background:rgba(127,127,127,.08);border-left:3px solid var(--soluk)}
+.gorus.g1{border-color:var(--iyi)}.gorus.g-1{border-color:var(--kotu)}
+/* karşılaştırma çubukları */
+.kars{margin:10px 0;display:grid;gap:7px}
+.kars-s{display:grid;grid-template-columns:44px 1fr 44px;gap:8px;align-items:center;font-size:13px}
+.kars-s b{font:700 15px var(--dar);font-variant-numeric:tabular-nums}
+.kars-s b:last-child{text-align:right}
+.kars-s span{display:block;text-align:center;color:var(--soluk);font-size:12px;margin-bottom:2px}
+.kars-c{display:flex;height:6px;border-radius:99px;overflow:hidden;background:rgba(127,127,127,.18)}
+.kars-c i:first-child{background:#2E7D5B}.kars-c i:last-child{background:#C99A2E}
+/* olasılık çubuğu */
+.olas{display:flex;height:5px;border-radius:99px;overflow:hidden;margin-top:5px;max-width:220px}
+.olas i:nth-child(1){background:#5BD59A}.olas i:nth-child(2){background:#8A968F}.olas i:nth-child(3){background:#FFC94A}
+.cipler{display:flex;gap:6px;overflow-x:auto;padding:4px 0;scrollbar-width:none}
+.cipler button{flex:none;font-size:13px;padding:5px 12px}
+.cipler button.secili{background:var(--vurgu);color:var(--murekkep);border-color:var(--vurgu)}
+.kaydir{overflow-x:auto}
+th[data-sirala]{cursor:pointer}
+footer{margin-top:32px;padding-bottom:40px;color:var(--soluk);font-size:12px}
+td details{max-width:calc(100vw - 72px)}
+@media(max-width:560px){
+ body{font-size:15px}
+ h3{font-size:26px}
+ .imza{font-size:21px}
+ section{padding:14px;border-radius:12px}
+ .fis,.tabela{padding:0}
+ .fis-ust{padding:14px 14px 8px}.fis-risk{padding:0 14px 10px}.fis .bacaklar{padding:0 14px}.fis-alt-kisim{padding:12px 14px 14px}
+ .delik::before{left:-21px}.delik::after{right:-21px}
+ .tabela-sayi b{font-size:28px}
+ td,th{padding:8px 4px;font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 """
 
 
@@ -2618,7 +2851,7 @@ def yz_bolumu(kayit, anahtar, simdi):
                 UYARILAR.append(f"Yapay zeka kontrolü yapılamadı: {h}")
                 break
         metin, kaynaklar = onbellek[anahtar_]
-        bag = " · ".join(f"<a style='color:#ffd166' target='_blank' rel='noopener' href='{e(u)}'>{e(b)}</a>"
+        bag = " · ".join(f"<a style='color:var(--vurgu)' target='_blank' rel='noopener' href='{e(u)}'>{e(b)}</a>"
                          for b, u in kaynaklar)
         kartlar += (f"<p><b>{e(gun)} {e(ev)} - {e(dep)}</b><br>{e(metin).replace(chr(10), '<br>')}<br>"
                     f"<small>Kaynaklar: {bag or 'yok'}</small></p>")
@@ -3072,23 +3305,6 @@ def gorus_karnesi(ham, sezon, klasor, simdi):
             "“benim beklediğim”e oranlarınkinden daha yakınsa görüşlerim işe yarıyor demektir.</small></p></section>")
 
 
-def yorum_html(detay, m, s):
-    yorum, _ = detay.baglam.get(mac_no(m), ([], {}))
-    cikar, uyari = mantik_kontrolu(detay, m, s)
-    e = html.escape
-    metin = (f"<p class='neden'><b>Durum yorumu:</b><br>{'<br>'.join(map(e, yorum))}</p>" if yorum else "")
-    g = gorus(detay, m, s)
-    if g:
-        renk = {1: "#4ade80", -1: "#f87171", 0: "#cbd5e1"}[g[0]]
-        metin += f"<p class='neden' style='color:{renk}'><b>Sistemin görüşü:</b> {e(g[1])}</p>"
-    if uyari:
-        metin += "<p class='neden' style='color:#fbbf24'><b>Mantık kontrolü:</b> " + "<br>".join("⚠ " + e(u) for u in uyari) + "</p>"
-    elif yorum:
-        metin += ("<p class='neden' style='color:#4ade80'><b>Mantık kontrolü:</b> ✔ Takvim, puan durumu, form ve "
-                  "piyasa hareketinde bu bahse ters düşen bir durum yok.</p>")
-    return metin
-
-
 def mantik_kontrolu(detay, m, s):
     """(kupondan çıkar mı, uyarılar). Çıkarma yalnızca geçmiş maçlarla sınanıp ters çıkmayan kurallarda."""
     yorum, b = detay.baglam.get(mac_no(m), ([], {}))
@@ -3151,8 +3367,8 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         o = [m["oran"].get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
         if all(o):
             paylar.setdefault(m["Div"] in BUYUK, []).append(sum(1 / x for x in o) - 1)
+    tum = [x for v in paylar.values() for x in v]
     if paylar:
-        tum = [x for v in paylar.values() for x in v]
         yazi.append(f"Bu maçlarda bahis şirketlerinin ortalama payı %{100 * sum(tum) / len(tum):.1f}"
                     + (f" (büyük liglerde %{100 * sum(paylar[True]) / len(paylar[True]):.1f})" if paylar.get(True) else "")
                     + ". Pay ne kadar yüksekse uzun vadede kayıp o kadar büyük olur.")
@@ -3179,12 +3395,18 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     yazi.append("Kuponlarda oranı tahmini (≈) olan en fazla 1 bahis var; o bahsi İddaa'da bulamazsan ya da oranı "
                 "değer sınırının altındaysa kuponu oynama.")
     tek = next((k for b, k in kayit if b.endswith("Az kayıplı: tek maç") and k), None)
+    en_az = "-"
     if tek:
         m, s = tek[2][0]
+        en_az = f"%{100 * (1 - s[2]):.0f}"
         yazi.append(f"Bugünün en az riskli tek seçimi: {m['HomeTeam']} - {m['AwayTeam']}, {s[0]} "
                     f"(oran {s[1]:.2f}, tutma ihtimali %{100 * s[2]:.0f}).")
-    return ("<section style='border:1px solid #ffd166'><h2>Günün yorumu</h2>"
-            + "".join(f"<p>{e(x)}</p>" for x in yazi) + "</section>")
+    pay_ = f"%{100 * sum(tum) / len(tum):.1f}" if paylar else "-"
+    sayilar = ((str(len(havuz)), "maç incelendi"), (pay_, "bahis şirketinin ortalama payı"),
+               (en_az, "en az riskli seçimin riski"))
+    return ("<section class='tabela'><h2>Günün yorumu</h2><div class='tabela-sayi'>"
+            + "".join(f"<div><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in sayilar)
+            + "</div><ul>" + "".join(f"<li>{e(x)}</li>" for x in yazi) + "</ul></section>")
 
 
 def avrupa_istatistik(bolum, ham):
@@ -3358,16 +3580,21 @@ def calistir(a):
                        for k, _ in SEKMELER)
     betik_ek = js("KIMLIK", kimlik) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
     betik = betik_ek + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK
-    uyari = "".join(f"<p style='color:#f87171'>{html.escape(u)}</p>" for u in UYARILAR)
-    ust = f"<p><small>Son yenileme: {simdi:%d.%m.%Y %H:%M}. {html.escape(kurulum)}</small></p>"
+    uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Günlük kupon</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
+<meta name="theme-color" content="#0F2B21"><link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>{STIL}</style>
-<div class='imza'>M.TahaUludag</div>
-<h1>Kupon - {bugun:%d.%m.%Y}</h1>{ust}<nav>{menu}</nav><p style='color:#fbbf24'><b>Uyarı:</b> 20.11-13.12.2026 sınamasında bu uygulamanın kuponları zarar etti. Güncel sınama için Sinama.pyw dosyasını çalıştır.</p>{uyari}{sekmeler}<script>{betik}</script>
+<header class='ust'><div class='ust-ic'><h1>Kupon<small>{bugun:%d.%m.%Y} günü · son yenileme {simdi:%d.%m %H:%M}</small></h1>
+<div class='imza'>M.TahaUludag</div></div><nav aria-label='Sekmeler'><div class='nav-ic'>{menu}</div></nav></header>
+<main><p class='duyuru'><b>Uyarı:</b> 20.11-13.12.2026 sınamasında bu uygulamanın kuponları zarar etti. Güncel sınama için
+Sinama.pyw dosyasını çalıştır.{(' ' + html.escape(kurulum)) if kurulum else ''}</p>{uyari}{sekmeler}</main>
 <footer>Veri: github.com/oladeeayo/open-matchday, yalnızca {kod[:2]}/{kod[2:]} sezonu. Oranlar yabancı bahis şirketlerinin orta değeridir;
 İddaa oranları farklı olur. Risk, tahminin tutmama ihtimalidir; model tahminidir, gerçekte daha yüksek olabilir.
-Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alamayacağınız parayla oynamayın.</footer></html>"""
+Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alamayacağınız parayla oynamayın.</footer>
+<script>{betik}</script></html>"""
     dizin = Path.cwd() if a.acma else Path.home()
     cikti = dizin / f"kupon-{bugun}.html"
     kaydet_ve_ac(cikti, sayfa, not a.acma)
