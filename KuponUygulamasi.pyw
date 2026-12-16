@@ -3503,7 +3503,7 @@ def gemini_anahtari():
         return ""
 
 
-_GEMINI = {"model": None, "son": 0.0, "kota": False}
+_GEMINI = {"model": None, "son": 0.0, "kota": False, "hata": ""}
 
 
 def gemini_modeli(anahtar):
@@ -3518,8 +3518,14 @@ def gemini_modeli(anahtar):
             for x in json.loads(r.read()).get("models", []):
                 if "generateContent" in x.get("supportedGenerationMethods", []):
                     adlar.append(x["name"].split("/", 1)[-1])
-    except Exception:
-        pass
+    except Exception as h:
+        ayrinti = ""
+        if isinstance(h, urllib.error.HTTPError):
+            try:
+                ayrinti = json.loads(h.read()).get("error", {}).get("message", "")[:160]
+            except Exception:
+                pass
+        _GEMINI["hata"] = f"{h} {ayrinti}".strip()
 
     def surum(ad):
         g = re.search(r"gemini-(\d+(?:\.\d+)?)", ad)
@@ -5468,6 +5474,9 @@ def calistir(a):
         # yalnız ücretsiz yapay zeka (Gemini); ücretli yol kullanıcının isteğiyle kullanılmıyor
         yz = gemini_anahtari()
         if yz:
+            if not a.klasor:  # ücretsiz hakkı harcamadan anahtarı denetle (model listesi)
+                model_ = gemini_modeli(yz)
+                print(f"Gemini anahtarı: {'çalışmıyor: ' + _GEMINI['hata'] if _GEMINI['hata'] else 'çalışıyor, model ' + model_}")
             yz_istihbarat(havuz, yz, simdi, sinir=40, ucretsiz=True)
             print(f"Ücretsiz yapay zeka (Gemini {_GEMINI['model'] or 'sorulmadı'}): {len(YZ_BULGU)} maçın haberi "
                   f"okundu, {sum(1 for v in YZ_KARAR.values() if v[0].startswith('ÇIKAR'))} bahis çıkarıldı"
