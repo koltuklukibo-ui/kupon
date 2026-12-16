@@ -1204,7 +1204,9 @@ def ozel_surpriz(havuz, stats, detay, ham):
         def ekle(ad, p, taban, neden, oran=None):
             if taban > 0 and p / taban >= 1.15:
                 o = oran or round(0.90 / p, 2)
-                secim.append((p / taban, (ad, o, p, "özel", neden, 3, p, oran is None)))
+                aday = (ad, o, p, "özel", neden, 3, p, oran is None)
+                if not senaryo_karsiti(detay, m, aday):  # maçın okunuşuna ters sürpriz alınmaz
+                    secim.append((p / taban, aday))
 
         v = [iki(*x) for ad, yer in ((ev, "ev"), (dep, "dep")) for x in detay.skorlar.get((lig, ad, yer), [])]
         v = [x for x in v if x is not None]
@@ -5088,6 +5090,64 @@ def bilesenler(ad):
     return []
 
 
+# Maçın senaryosundaki güçlü beklentiler (skor dağılımına göre ihtimali %65+ olanlar). Senaryo bir takımı “açık ara
+# daha güçlü” sayıyorsa o takımın kazanması / yarıları önde bitirmesi %50+, “daha güçlü” sayıyorsa maçı kazanması %45+
+# olunca da beklentidir. Üçüncü öğe: olay hangi takımın üstünlüğü (0 ev, 1 deplasman; None: gol olayları)
+_SENARYO_OLAYLARI = (
+    ("{ev} kazanır", lambda h, a, x, y: h > a, 0), ("{dep} kazanır", lambda h, a, x, y: a > h, 1),
+    ("ilk yarıyı {ev} önde bitirir", lambda h, a, x, y: x > y, 0),
+    ("ilk yarıyı {dep} önde bitirir", lambda h, a, x, y: y > x, 1),
+    ("ikinci yarıyı {ev} kazanır", lambda h, a, x, y: h - x > a - y, 0),
+    ("ikinci yarıyı {dep} kazanır", lambda h, a, x, y: a - y > h - x, 1),
+    ("{ev} gol atar", lambda h, a, x, y: h > 0, None), ("{dep} gol atar", lambda h, a, x, y: a > 0, None),
+    ("{ev} gol yemez", lambda h, a, x, y: a == 0, None), ("{dep} gol yemez", lambda h, a, x, y: h == 0, None),
+    ("{ev} en fazla 1 gol atar", lambda h, a, x, y: h <= 1, None),
+    ("{dep} en fazla 1 gol atar", lambda h, a, x, y: a <= 1, None),
+    ("{ev} en az 2 gol atar", lambda h, a, x, y: h >= 2, None), ("{dep} en az 2 gol atar", lambda h, a, x, y: a >= 2, None),
+    ("maçta en az 2 gol olur", lambda h, a, x, y: h + a >= 2, None), ("maçta en az 3 gol olur", lambda h, a, x, y: h + a >= 3, None),
+    ("maçta en fazla 2 gol olur", lambda h, a, x, y: h + a <= 2, None), ("maçta en fazla 1 gol olur", lambda h, a, x, y: h + a <= 1, None),
+    ("ilk yarıda gol olur", lambda h, a, x, y: x + y >= 1, None), ("ilk yarıda en fazla 1 gol olur", lambda h, a, x, y: x + y <= 1, None),
+    ("iki takım da gol atar", lambda h, a, x, y: h > 0 and a > 0, None),
+    ("takımlardan biri gol atamaz", lambda h, a, x, y: h == 0 or a == 0, None),
+)
+
+
+def senaryo_karsiti(detay, m, s):
+    """Bahis, sistemin kendi senaryosuna ters mi: tutma ihtimali yarıdan azken, ancak senaryodaki güçlü bir beklenti
+    (ihtimali %65+) büyük ölçüde boşa çıkarsa tutuyor (ör. Nordsjælland açık ara güçlüyken “İlk yarı çifte şans X2”:
+    tutması için ev sahibinin ilk yarıyı önde bitirmemesi gerekir). Böyle bahis yalnız oranı yükseltmek için seçilir;
+    gerekçesi maçın okunuşuyla çelişir."""
+    if s[2] >= 0.5:
+        return None
+    d = mac_dagilimi(detay, m)
+    kosul = bahis_kosulu(s[0]) or ((lambda h, a, x, y: x > 0 and y > 0 and h > x and a > y) if s[0] == IKI_YARI else None)
+    if not d or not kosul:
+        return None
+    ev, dep = m["HomeTeam"], m["AwayTeam"]
+    try:
+        pb = sum(w for (h, a, x, y), w in d[1].items() if kosul(h, a, x, y))
+        if pb <= 0:
+            return None
+        l1, l2 = d[0]
+        guclu = 0 if l1 - l2 >= 0.35 else 1 if l2 - l1 >= 0.35 else None  # senaryodaki “daha güçlü” takım
+        acik = guclu is not None and abs(l1 - l2) >= 0.9  # “açık ara daha güçlü”
+        for i, (ad, olay, yan) in enumerate(_SENARYO_OLAYLARI):
+            pe = sum(w for (h, a, x, y), w in d[1].items() if olay(h, a, x, y))
+            esik = (0.5 if acik else 0.45 if i < 2 else 0.65) if yan is not None and yan == guclu else 0.65
+            if pe < esik:
+                continue
+            birlikte = sum(w for (h, a, x, y), w in d[1].items() if olay(h, a, x, y) and kosul(h, a, x, y))
+            if birlikte / pb < 0.5 * pe:
+                ad = ad.format(ev=ev, dep=dep)
+                return (f"Senaryoya ters: maçın beklenen akışında {ad} (%{100 * pe:.0f}); bu bahis ise tutması için bunun "
+                        f"büyük ölçüde olmamasını istiyor (bahis tutarsa bu yalnız %{100 * birlikte / pb:.0f} ihtimalle "
+                        f"olur) ve kendi ihtimali %{100 * s[2]:.0f}. Yalnız oranı yükseltmek için seçilecekti; "
+                        "gerekçesi maçın okunuşuyla çeliştiği için kuponlara alınmadı.")
+    except Exception:
+        return None
+    return None
+
+
 def mantik_sarti(detay, m, s):
     """Mantık şartı: bahsin kendisi (bileşikse her parçası) bu takımların maçlarında gösterdiği ihtimale yakın
     sıklıkta olmuş olmalı. 61 bin bahislik sınamada geçmişi ihtimalinin 10 puandan fazla altında kalan bahisler
@@ -5164,7 +5224,7 @@ def mantik_kontrolu(detay, m, s):
         cikar = True
         uyari.insert(0, "Veriler birbirini desteklemiyor: " + ", ".join(karsi) + " bu bahse karşı"
                      + (", destekleyen yalnızca " + ", ".join(destek) if destek else "") + ". Kuponlara alınmadı.")
-    ms = mantik_sarti(detay, m, s)
+    ms = mantik_sarti(detay, m, s) or senaryo_karsiti(detay, m, s)
     if ms:
         cikar = True
         uyari.insert(0, ms)
@@ -5199,6 +5259,7 @@ def mantik_suzgeci(havuz, detay):
             if cikar:
                 sayac["yz" if uyari[0].startswith("Yapay zeka") else "uyum" if uyari[0].startswith("Veriler")
                       else "mantik" if uyari[0].startswith("Mantık:")
+                      else "senaryo" if uyari[0].startswith("Senaryoya ters")
                       else "iddaa" if uyari[0].startswith("İddaa'nın güncel")
                       else "keskin" if uyari[0].startswith("Maça yakın keskin")
                       else "rotasyon" if "rotasyon" in uyari[0]
@@ -5470,6 +5531,10 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"İddaa'nın güncel oranları {ozet['iddaa']} bahiste bizim oranlardan belirgin düşük ihtimal verdi "
                     "(normalde en fazla 2 puan fark olur); oranlarımız eskimiş ya da yeni haber gelmiş olabileceği için "
                     "bu bahisler kuponlara alınmadı.")
+    if ozet["senaryo"]:
+        yazi.append(f"{ozet['senaryo']} bahis seçeneği maçın senaryosuna ters olduğu için kuponlara alınmadı: tutma "
+                    "ihtimali yarıdan azken ancak sistemin güçlü beklentisi (ör. favorinin kazanması, bol gol) boşa "
+                    "çıkarsa tutuyorlardı; yalnız oranı yükseltmek için seçilirlerdi.")
     if ozet["mantik"] or ozet["uyum"]:
         yazi.append(f"Mantık kontrolü {ozet['mantik'] + ozet['uyum']} bahis seçeneğini kuponların dışında tuttu: bu "
                     "takımların maçlarında yeterince olmamış (bileşik bahislerde parçalarından biri bile) ya da verilerin "
