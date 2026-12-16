@@ -177,6 +177,7 @@ class Detay:
         self.xg, self.ilk11, self.xg_kaynak = {}, {}, {}
         self.oyuncu = {}
         self.oyuncu_aday, self.hakemler, self.lig_sari = {}, [], 0
+        self.baglam = {}
 
     def ekle(self, lig, maclar):
         gol = sut = 0
@@ -1747,7 +1748,7 @@ def mantik_bolumu(havuz, ham, detay):
         satirlar += (f"<tr><td>{e(m['Date'])} {e(m['Time'])}<br>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td>"
                      f"<td><b>{e(ilk[0])}</b></td><td>{oran(ilk)}<br><small>değer sınırı {1 / ilk[2]:.2f}</small></td>"
                      f"<td>{risk(ilk[2])}</td></tr>"
-                     f"<tr><td colspan='4'><p class='neden'><b>Neden bu bahis:</b> {e(neden)}</p>"
+                     f"<tr><td colspan='4'><p class='neden'><b>Neden bu bahis:</b> {e(neden)}</p>{yorum_html(detay, m, ilk)}"
                      f"<p class='neden'><b>Kadro ve sakatlık:</b><br>{'<br>'.join(map(e, detay.kadro_yazisi(m)))}<br>{haber(m)}</p>"
                      f"<p class='neden'><b>Bu bahisle ilgisi:</b> {e(detay.ilgi(m, ilk[0]))}</p>"
                      f"{mac_dosyasi(detay, m)}<details><summary>Sıradaki seçenekler</summary><ul>{digerleri}</ul></details></td></tr>")
@@ -1892,10 +1893,11 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True):
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
     Aynı türden en fazla 2 (büyük kuponda 3) bahis; 3+ maçta mümkünse bir kart bahsi."""
     sinir = 2 if max_mac <= 6 else 3
+    tah_sinir = 1 if ust <= 60 else 2  # oranı tahmini (İddaa'da farklı olabilecek) bahis sayısı sınırı
     min_mac = max(2, min(min_mac, len(havuz)))  # maçın az olduğu günlerde kupon boş kalmasın
     # hız için en umutlu 16 maç
     havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:16]
-    durum = {(0, 0, (0, 0, 0, 0, 0)): (0.0, 1.0, [])}
+    durum = {(0, 0, (0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
     for m, secenekler in havuz:
         uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max])
         yeni = dict(durum)
@@ -1905,18 +1907,21 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True):
             for secenek in uygun:
                 o, p, c = secenek[1], secenek[2], secenek[5]
                 t = oran * o
-                if t > ust or sayac[c] >= sinir:
+                if t > ust or sayac[c] >= sinir or (secenek[7] and sayac[5] >= tah_sinir):
                     continue
-                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:]
+                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(secenek[7]),)
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
-                skor = lp + math.log(p)
+                skor = lp + math.log(p) - CEZA.get((mac_no(m), secenek[0]), 0)
                 if anahtar not in yeni or skor > yeni[anahtar][0]:
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
     sonuc = [(c, v) for (k, _, c), v in durum.items() if k >= min_mac and alt <= v[1] <= ust]
     if max_mac >= 3:
         sonuc = [x for x in sonuc if x[0][KART]] or sonuc
-    return max((v for _, v in sonuc), key=lambda v: v[0]) if sonuc else None
+    if not sonuc:
+        return None
+    _, oran, sec = max((v for _, v in sonuc), key=lambda v: v[0])
+    return sum(math.log(s[2]) for _, s in sec), oran, sec  # gösterilen risk cezasız gerçek ihtimal
 
 
 def risk(p):
@@ -1935,7 +1940,7 @@ def tablo(baslik, kupon, detay):
         f"<td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
         f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b></td>"
         f"<td class='oran'>{'≈' if s[7] else ''}{s[1]:.2f}<br><small>değer sınırı {1 / s[2]:.2f}</small></td><td class='risk'>{risk(s[2])}</td></tr>"
-        f"<tr><td colspan='5'><p class='neden'><b>Neden bu bahis:</b> {e(anlati(detay, m, s))}</p>"
+        f"<tr><td colspan='5'><p class='neden'><b>Neden bu bahis:</b> {e(anlati(detay, m, s))}</p>{yorum_html(detay, m, s)}"
         f"<p class='neden'><b>Sistemin kontrolleri:</b><br>"
         f"{'<br>'.join(map(e, secim_nedeni(detay, m, s)))}</p><p class='neden'><b>Sayılar:</b> {e(s[4])}</p>"
         f"<p class='neden'><b>Kadro ve sakatlık:</b><br>{'<br>'.join(map(e, detay.kadro_yazisi(m)))}<br>{haber(m)}</p>"
@@ -2167,10 +2172,11 @@ def saglam_kupon(havuz, adet=5):
             adaylar_.append((m, sorted(uygun, key=lambda s: -s[2])))
     sec, sayac = [], {}
     for m, uygun in sorted(adaylar_, key=lambda x: -x[1][0][2]):
-        s = next((s for s in uygun if sayac.get(s[5], 0) < 2), None)
+        s = next((s for s in uygun if sayac.get(s[5], 0) < 2 and not (s[7] and sayac.get("tah", 0) >= 1)), None)
         if s:
             sec.append((m, s))
             sayac[s[5]] = sayac.get(s[5], 0) + 1
+            sayac["tah"] = sayac.get("tah", 0) + bool(s[7])
         if len(sec) == adet:
             break
     oran = math.prod(s[1] for _, s in sec)
@@ -2627,6 +2633,334 @@ def yz_bolumu(kayit, anahtar, simdi):
             + kartlar + "</section>")
 
 
+# ---------- Takvim ve durum yorumu: istatistiğin göremediği bağlam ----------
+KUPALAR = {"ENG_CUP_efl-cup": "İngiltere Lig Kupası", "ENG_CUP_fa-cup": "FA Cup", "ESP_CUP_copa-del-rey": "İspanya Kral Kupası",
+           "ITA_CUP_coppa-italia": "İtalya Kupası", "GER_CUP_dfb-pokal": "Almanya Kupası",
+           "FRA_CUP_coupe-de-france": "Fransa Kupası", "NED_CUP_knvb-beker": "Hollanda Kupası",
+           "POR_CUP_taca-de-portugal": "Portekiz Kupası", "SCO_CUP_league-cup": "İskoçya Lig Kupası",
+           "SCO_CUP_scottish-cup": "İskoçya Kupası", "SUI_CUP_swiss-cup": "İsviçre Kupası"}
+LIG_KUPALARI = {"E0": ("ENG_CUP_efl-cup", "ENG_CUP_fa-cup"), "E1": ("ENG_CUP_efl-cup", "ENG_CUP_fa-cup"),
+                "E2": ("ENG_CUP_efl-cup", "ENG_CUP_fa-cup"), "E3": ("ENG_CUP_efl-cup", "ENG_CUP_fa-cup"),
+                "SP1": ("ESP_CUP_copa-del-rey",), "I1": ("ITA_CUP_coppa-italia",), "D1": ("GER_CUP_dfb-pokal",),
+                "F1": ("FRA_CUP_coupe-de-france",), "N1": ("NED_CUP_knvb-beker",), "N2": ("NED_CUP_knvb-beker",),
+                "P1": ("POR_CUP_taca-de-portugal",), "SC0": ("SCO_CUP_league-cup", "SCO_CUP_scottish-cup"),
+                "CH": ("SUI_CUP_swiss-cup",)}
+_DUR = set("fc cf sc ac as afc rc rcd sv vfb vfl losc rb cd ud sd ss us de del la club calcio bk fk sk ogc stade tsg clube "
+           "ca sl nk gnk hnk kv krc kaa rsc cp bv bsc fsv ssc acf aj hsc cfc sad jk if ik aik bc sp sco 29 04 05 07 1899 "
+           "1909 1846 1860 1907 1913 1900 1".split())
+_GENEL = set("united city town athletic atletico rovers wanderers county real sporting olympique dynamo dinamo deportivo "
+             "vitoria racing union inter borussia eintracht hamburger red star saint st new royal sparta slavia".split())
+_EK = set("city united town rotterdam vigo viseu athletic albion rovers county hotspur wanderers".split())
+_TAKMA = {"atleti": "atletico madrid", "psg": "paris saint germain", "inter": "internazionale",
+          "bayern munchen": "bayern munich", "b dortmund": "borussia dortmund", "olympique lyonnais": "lyon",
+          "olympique marseille": "marseille", "crvena zvezda": "red star belgrade", "man utd": "manchester united",
+          "man city": "manchester city", "leverkusen": "bayer leverkusen", "m gladbach": "borussia monchengladbach",
+          "nott m forest": "nottingham forest", "spurs": "tottenham", "tottenham hotspur": "tottenham",
+          "wolves": "wolverhampton", "copenhagen": "kobenhavn", "f c kobenhavn": "kobenhavn", "az alkmaar": "az",
+          "union sg": "union st gilloise", "s bratislava": "slovan bratislava", "sheff utd": "sheffield united",
+          "sheff wed": "sheffield wednesday", "qpr": "queens park rangers"}
+
+
+def ad_anahtari(ad, avrupa=False):
+    """Aynı takımın farklı turnuvalardaki yazımlarını eşlemek için sade anahtar."""
+    s = unicodedata.normalize("NFKD", ad).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", s)).strip()
+    if avrupa and s == "paris":
+        s = "paris saint germain"
+    s = _TAKMA.get(s, s)
+    s = " ".join(w for w in s.split() if w not in _DUR) or s
+    return _TAKMA.get(s, s)
+
+
+def ad_esle(lig_adlari, diger_adlar, avrupa=False):
+    """Lig takımı -> diğer turnuvadaki adları. Önce birebir; yoksa tek ve belirgin bir eşleşme."""
+    kl = {t: ad_anahtari(t) for t in lig_adlari}
+    kd = {}
+    for n in diger_adlar:
+        kd.setdefault(ad_anahtari(n, avrupa), []).append(n)
+    lig_k, cikti = set(kl.values()), {}
+    for t, k in kl.items():
+        if k in kd:
+            cikti[t] = kd[k]
+            continue
+        a, aday = set(k.split()), []
+        for k2, adlar in kd.items():
+            if k2 in lig_k:
+                continue
+            b = set(k2.split())
+            kucuk, buyuk = (a, b) if len(a) <= len(b) else (b, a)
+            ek = buyuk - kucuk
+            if (kucuk <= buyuk and len(ek) <= 1 and all(len(w) >= 4 and w not in _GENEL for w in kucuk)
+                    and (kucuk is b or ek <= _EK)):
+                aday.append(adlar)
+        if len(aday) == 1:
+            cikti[t] = aday[0]
+    return cikti
+
+
+def takvim_kur(gelecek, ham, kod, klasor):
+    """(lig, takım) -> [(tarih, turnuva)]: lig, kupa ve Avrupa maçları birlikte (oynanan ve oynanacak)."""
+    def oku_(klasor_adi, dosya):
+        try:
+            v = indir(f"{SITE}/{klasor_adi}/{dosya}_{kod}.csv", klasor)
+            return list(csv.DictReader(io.StringIO(v.decode("utf-8-sig"))))
+        except Exception:
+            return []
+
+    def maclar_(klasor_adi):
+        v = []
+        for dosya in ("results", "fixtures"):
+            for x in oku_(klasor_adi, dosya):
+                try:
+                    v.append((date.fromisoformat(x["date"][:10]), x["home"], x["away"]))
+                except (KeyError, ValueError):
+                    pass
+        return v
+
+    ligler = {m["Div"] for m in gelecek if m["Div"] not in AVRUPA}
+    if not ligler:
+        return {}
+    isler = [(KLASORLER[k], LIGLER[k]) for k in AVRUPA]
+    isler += [(c, KUPALAR[c]) for c in dict.fromkeys(c for l in ligler for c in LIG_KUPALARI.get(l, ()))]
+    with ThreadPoolExecutor(6) as h:
+        turnuvalar = list(zip(isler, h.map(lambda x: maclar_(x[0]), isler)))
+    takvim = {}
+    for lig in ligler:
+        adlar = {m[k] for m in gelecek if m["Div"] == lig for k in ("HomeTeam", "AwayTeam")}
+        adlar |= {r[k] for r in ham.get(lig, []) for k in ("HomeTeam", "AwayTeam")}
+        for r in ham.get(lig, []):
+            for k in ("HomeTeam", "AwayTeam"):
+                if tarih(r["Date"]):
+                    takvim.setdefault((lig, r[k]), []).append((tarih(r["Date"]), "lig"))
+        for (klasor_adi, ad), maclar in turnuvalar:
+            if klasor_adi in KUPALAR and klasor_adi not in LIG_KUPALARI.get(lig, ()):
+                continue
+            es = ad_esle(adlar, {x for _, a, b in maclar for x in (a, b)}, klasor_adi not in KUPALAR)
+            for t, karsilik in es.items():
+                for g, a, b in maclar:
+                    if a in karsilik or b in karsilik:
+                        takvim.setdefault((lig, t), []).append((g, ad))
+    return {k: sorted(set(v)) for k, v in takvim.items()}
+
+
+def bahis_tarafi(ad):
+    """Taraf bahsi hangi takımı destekliyor: 0 ev sahibi, 1 deplasman, None ikisi de değil."""
+    if ad.startswith("Ev sahibi") or ad.endswith((" 1", "1X")) or "sonucu 1" in ad:
+        return 0
+    if ad.startswith("Deplasman") or ad.endswith((" 2", "X2")) or "sonucu 2" in ad:
+        return 1
+    return None
+
+
+def puan_tablosu(maclar):
+    tablo_ = {}
+    for r in maclar:
+        h, a = sayi(r.get("FTHG")), sayi(r.get("FTAG"))
+        if h is None or a is None:
+            continue
+        for t, f, y in ((r["HomeTeam"], h, a), (r["AwayTeam"], a, h)):
+            x = tablo_.setdefault(t, [0, 0, 0])
+            x[0] += 3 if f > y else 1 if f == y else 0
+            x[1] += f - y
+            x[2] += 1
+    sira = sorted(tablo_, key=lambda t: (-tablo_[t][0], -tablo_[t][1]))
+    return tablo_, sira
+
+
+def baglam_kur(havuz, detay, ham, takvim):
+    """Her maç için düz cümlelerle durum yorumu ve mantık işaretleri."""
+    for m, _ in havuz:
+        ev, dep, lig = m["HomeTeam"], m["AwayTeam"], m["Div"]
+        gun = tarih(m["Date"])
+        yorum, b = [], {"rotasyon": {}, "form": None, "derbi": False, "kayma": {}}
+        maclar = ham.get(lig, [])
+        if lig in AVRUPA and maclar:  # lig aşaması tek tablo: 1-8 son 16, 9-24 play-off, 25+ elenir
+            tablo_, sira = puan_tablosu(maclar)
+            if ev in tablo_ and dep in tablo_ and len(sira) >= 30:
+                parca = []
+                for t in (ev, dep):
+                    p, s_ = tablo_[t][0], sira.index(t) + 1
+                    bolge = ("ilk 8'de (doğrudan son 16)" if s_ <= 8 else "play-off bölgesinde" if s_ <= 24
+                             else "elenme bölgesinde")
+                    sinir_ = " ve sınırda, bu maçın puanı çok önemli" if s_ in (7, 8, 9, 10, 23, 24, 25, 26) else ""
+                    parca.append(f"{t} {s_}. sırada ({p} puan, {tablo_[t][2]} maç), {bolge}{sinir_}")
+                yorum.append(f"{LIGLER[lig]} tablosunda " + "; ".join(parca) + ".")
+                toplam_mac = 6 if lig == "UECL" else 8
+                if max(tablo_[ev][2], tablo_[dep][2]) == toplam_mac - 1:
+                    yorum.append("Bu, lig aşamasının son maçı: tur durumu belli olan takım rotasyon yapabilir, "
+                                 "sınırdaki takım ise kazanmak için risk alır.")
+        if lig not in AVRUPA and maclar:
+            tablo_, sira = puan_tablosu(maclar)
+            if ev in tablo_ and dep in tablo_:
+                n = len(sira)
+                lider, ucuncu_son = tablo_[sira[0]][0], tablo_[sira[-3]][0] if n >= 6 else None
+                parca = []
+                for t in (ev, dep):
+                    p, s = tablo_[t][0], sira.index(t) + 1
+                    durum = ""
+                    if s <= 2 or lider - p <= 3:
+                        durum = ", zirve yarışında"
+                    elif ucuncu_son is not None and (s > n - 3 or p - ucuncu_son <= 3):
+                        durum = ", alt sıralarda; puana çok ihtiyacı var"
+                    parca.append(f"{t} {s}. sırada ({p} puan{durum})")
+                yorum.append("Ligde " + ", ".join(parca) + ".")
+            form = []
+            for t, yer in ((ev, True), (dep, False)):
+                v = takim_maclari(maclar, t)
+                if len(v) >= 5:
+                    son5 = v[-5:]
+                    puan_ = sum(3 if f > a else 1 if f == a else 0 for _, f, a, _ in son5)
+                    harf = "".join("G" if f > a else "B" if f == a else "M" for _, f, a, _ in son5)
+                    yer_v = [x for x in v if x[3] == yer]
+                    yer_p = (sum(3 if f > a else 1 if f == a else 0 for _, f, a, _ in yer_v) / len(yer_v)) if yer_v else None
+                    form.append((t, puan_, harf, yer_p, "evinde" if yer else "deplasmanda"))
+            if len(form) == 2:
+                yorum.append("Son 5 maç: " + ", ".join(f"{t} {h} ({p} puan)" for t, p, h, _, _ in form) + ". "
+                             + ", ".join(f"{t} {y} maç başına {yp:.1f} puan alıyor" for t, _, _, yp, y in form if yp is not None)
+                             + ".")
+                b["form"] = (form[0][1], form[1][1])
+        if lig not in AVRUPA:
+            for i, t in enumerate((ev, dep)):
+                olaylar = takvim.get((lig, t), [])
+                once = [(g, ad) for g, ad in olaylar if g < gun]
+                sonra = [(g, ad) for g, ad in olaylar if g > gun]
+                if once and (gun - once[-1][0]).days <= (2 if once[-1][1] == "lig" else 3):
+                    g, ad = once[-1]
+                    yorum.append(f"{t} {(gun - g).days} gün önce {'lig' if ad == 'lig' else ad} maçı oynadı; "
+                                 "yorgunluk olabilir.")
+                    if ad in (LIGLER[k] for k in AVRUPA):
+                        b["rotasyon"][i] = f"{(gun - g).days} gün önce {ad} maçı oynadı"
+                if sonra and (sonra[0][0] - gun).days <= 3 and sonra[0][1] != "lig":
+                    g, ad = sonra[0]
+                    yorum.append(f"{t} {(g - gun).days} gün sonra {ad} maçına çıkacak; bu maçta bazı "
+                                 "oyuncularını dinlendirebilir.")
+                    if ad in (LIGLER[k] for k in AVRUPA):
+                        b["rotasyon"][i] = f"{(g - gun).days} gün sonra {ad} maçı var"
+            if SEHIRLER.get(ev) and SEHIRLER.get(ev) == SEHIRLER.get(dep):
+                b["derbi"] = True
+                yorum.append(f"Bu bir {SEHIRLER[ev]} derbisi: bu maçlarda gerginlik ve kart artar, "
+                             "favorinin üstünlüğü kağıt üstündeki kadar olmayabilir.")
+        for i, (t, secim) in enumerate(((ev, "home"), (dep, "away"))):
+            k = ("home_draw_away", "full_time", None, secim)
+            ilk, simdi_ = m.get("acilis", {}).get(k), m.get("oran", {}).get(k)
+            if ilk and simdi_ and abs(math.log(simdi_ / ilk)) >= math.log(1.05):
+                b["kayma"][i] = simdi_ / ilk
+                yon = ("daha çok kazanır görüyor" if simdi_ < ilk else "daha az kazanır görüyor")
+                yorum.append(f"{t} kazanır oranı açılıştan beri {ilk:.2f} → {simdi_:.2f}: piyasa {t} takımını {yon}.")
+        detay.baglam[mac_no(m)] = (yorum, b)
+
+
+def yorum_html(detay, m, s):
+    yorum, _ = detay.baglam.get(mac_no(m), ([], {}))
+    cikar, uyari = mantik_kontrolu(detay, m, s)
+    e = html.escape
+    metin = (f"<p class='neden'><b>Durum yorumu:</b> {e(' '.join(yorum))}</p>" if yorum else "")
+    if uyari:
+        metin += "<p class='neden' style='color:#fbbf24'><b>Mantık kontrolü:</b> " + "<br>".join("⚠ " + e(u) for u in uyari) + "</p>"
+    elif yorum:
+        metin += ("<p class='neden' style='color:#4ade80'><b>Mantık kontrolü:</b> ✔ Takvim, puan durumu, form ve "
+                  "piyasa hareketinde bu bahse ters düşen bir durum yok.</p>")
+    return metin
+
+
+def mantik_kontrolu(detay, m, s):
+    """(kupondan çıkar mı, uyarılar). Çıkarma yalnızca geçmiş maçlarla sınanıp ters çıkmayan kurallarda."""
+    yorum, b = detay.baglam.get(mac_no(m), ([], {}))
+    if not b:
+        return False, []
+    taraf = bahis_tarafi(s[0]) if s[5] == 0 else None
+    takim = (m["HomeTeam"], m["AwayTeam"])
+    cikar, uyari = False, []
+    if taraf is not None and taraf in b["rotasyon"]:
+        cikar = True
+        uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}; rotasyon riski. Bu taraf bahsi kuponlara alınmadı.")
+    if not s[7] and s[1] * s[2] < 0.93:
+        cikar = True
+        uyari.append("Bu bahiste bahis şirketinin payı yüksek (%7'den fazla); kuponlara alınmadı.")
+    if taraf is not None and b["form"]:
+        kendi, rakip = b["form"][taraf], b["form"][1 - taraf]
+        if kendi <= 4 and rakip >= 10:
+            uyari.append(f"Oranlar {takim[taraf]} takımını öne koyuyor ama son 5 maçta rakibi çok daha iyi "
+                         f"({kendi} puana karşı {rakip}). Piyasa bunu çoğu zaman hesaba katar, yine de dikkat.")
+    if taraf is not None and b["derbi"]:
+        uyari.append("Derbide taraf bahsi: sürpriz ihtimali normalden yüksek olabilir.")
+    if taraf is not None and b["kayma"].get(taraf, 1) >= 1.10:
+        uyari.append(f"Piyasa {takim[taraf]} takımından uzaklaşıyor (oran %{100 * (b['kayma'][taraf] - 1):.0f} yükseldi); "
+                     "sakatlık ya da kadro haberi olabilir.")
+    return cikar, uyari
+
+
+def mantik_suzgeci(havuz, detay):
+    """Kupon kurmadan önce: mantık kuralına takılan bahisler çıkar, uyarılı olanlar geri sıraya düşer."""
+    cikti, sayac = [], Counter()
+    for m, sec in havuz:
+        kalan = []
+        for s in sec:
+            cikar, uyari = mantik_kontrolu(detay, m, s)
+            if cikar:
+                sayac["rotasyon" if "rotasyon" in uyari[0] else "pay"] += 1
+                continue
+            if uyari:
+                CEZA[(mac_no(m), s[0])] = 0.05 * len(uyari)
+            kalan.append(s)
+        if kalan:
+            cikti.append((m, kalan))
+    return cikti, sayac
+
+
+CEZA = {}  # (maç, bahis) -> kupon seçiminde küçük öncelik cezası; gösterilen ihtimali değiştirmez
+
+
+def gunun_yorumu(havuz, ozet, kayit, detay):
+    """Sayfanın başında: bugün nasıl bir gün, ne kadar güvenilir, mantık kuralları ne yaptı."""
+    if not havuz:
+        return "<section><h2>Günün yorumu</h2><p>Bugün kupon kurulacak maç yok.</p></section>"
+    e = html.escape
+    gunler = sorted({tarih(m["Date"]) for m, _ in havuz})
+    buyuk, avrupa, diger = (ozet["Süper Lig + 5 Büyük Lig"], ozet["Avrupa Kupaları"], ozet["Diğer Ligler"])
+    yazi = [f"{' ve '.join(f'{g:%d.%m}' for g in gunler)} için {len(havuz)} maç incelendi: büyük liglerde {buyuk}, "
+            f"Avrupa kupalarında {avrupa}, diğer liglerde {diger}."]
+    paylar = {}
+    for m, _ in havuz:
+        o = [m["oran"].get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
+        if all(o):
+            paylar.setdefault(m["Div"] in BUYUK, []).append(sum(1 / x for x in o) - 1)
+    if paylar:
+        tum = [x for v in paylar.values() for x in v]
+        yazi.append(f"Bu maçlarda bahis şirketlerinin ortalama payı %{100 * sum(tum) / len(tum):.1f}"
+                    + (f" (büyük liglerde %{100 * sum(paylar[True]) / len(paylar[True]):.1f})" if paylar.get(True) else "")
+                    + ". Pay ne kadar yüksekse uzun vadede kayıp o kadar büyük olur.")
+    if not buyuk:
+        yazi.append("Bugün büyük liglerde maç yok. "
+                    + ("Avrupa kupalarında korner, kart ve şut verisi yok; takımlar 5-6 maç oynadığı için istatistik "
+                       "zayıf. " if avrupa else "")
+                    + ("Diğer liglerde veri daha az, bahis şirketi payı daha yüksek ve sürpriz daha sık. " if diger else "")
+                    + "Bugün az oynamak ya da hiç oynamamak mantıklı.")
+    rot = sum(1 for _, b in detay.baglam.values() if b.get("rotasyon"))
+    derbi = sum(1 for _, b in detay.baglam.values() if b.get("derbi"))
+    if rot:
+        yazi.append(f"{rot} maçta takımlardan biri Avrupa maçı arasında (3 gün içinde); kadro değişikliği olabilir.")
+    if derbi:
+        yazi.append(f"{derbi} derbi var; derbilerde taraf bahisleri geri sıraya kondu.")
+    if ozet["pay"]:
+        toplam = sum(len(sec) for _, sec in havuz)
+        yazi.append(f"Bahis şirketi payı %7'den yüksek olan seçenekler kuponlara alınmadı (bugünkü seçeneklerin "
+                    f"%{100 * ozet['pay'] / max(1, toplam):.0f}'i).")
+    if ozet["rotasyon"]:
+        yazi.append(f"Avrupa maçı arasındaki takımların lehine {ozet['rotasyon']} taraf bahsi kuponlara alınmadı.")
+    if ozet["eski oran"]:
+        yazi.append(f"{ozet['eski oran']} maçın oranı 36 saattir güncellenmediği için kupona alınmadı.")
+    yazi.append("Kuponlarda oranı tahmini (≈) olan en fazla 1 bahis var; o bahsi İddaa'da bulamazsan ya da oranı "
+                "değer sınırının altındaysa kuponu oynama.")
+    tek = next((k for b, k in kayit if b.endswith("Az kayıplı: tek maç") and k), None)
+    if tek:
+        m, s = tek[2][0]
+        yazi.append(f"Bugünün en az riskli tek seçimi: {m['HomeTeam']} - {m['AwayTeam']}, {s[0]} "
+                    f"(oran {s[1]:.2f}, tutma ihtimali %{100 * s[2]:.0f}).")
+    return ("<section style='border:1px solid #ffd166'><h2>Günün yorumu</h2>"
+            + "".join(f"<p>{e(x)}</p>" for x in yazi) + "</section>")
+
+
 def avrupa_istatistik(bolum, ham):
     """Avrupa kupalarında açık kaynakta yalnızca skor ve gol dakikaları var: takım başına gol istatistikleri."""
     satir = ""
@@ -2742,24 +3076,39 @@ def calistir(a):
         hava_durumu(havuz)
         if sakat_anahtari(False):
             bbs_kadrolar(havuz, sakat_anahtari(False))
-    govde, kayit = "", []
+    takvim = {}
+    try:
+        takvim = takvim_kur(gelecek, ham, kod, a.klasor)
+    except Exception as h:
+        UYARILAR.append(f"Kupa ve Avrupa maç takvimi alınamadı, yorgunluk/rotasyon yorumu yapılmadı: {h}")
+    baglam_kur(havuz, detay, ham, takvim)
+    CEZA.clear()
+    govde, kayit, ozet = "", [], Counter()
     for baslik, ligler in (("Süper Lig + 5 Büyük Lig", BUYUK), ("Avrupa Kupaları", AVRUPA), ("Diğer Ligler", None)):
         bolum = [x for x in havuz if (x[0]["Div"] in ligler if ligler else x[0]["Div"] not in BUYUK + AVRUPA)]
+        ozet[baslik] = len(bolum)
         govde += f"<h3>{baslik}</h3>"
         if not bolum:
             govde += "<p>Şu an bu bölümde kupon kurulacak maç yok.</p>"
             continue
+        bolum_k, sayac = mantik_suzgeci(bolum, detay)
+        ozet.update(sayac)
+        if not a.tarih:  # oranı uzun süredir güncellenmeyen maç kupona girmez: geç gelen haber fiyata yansımamış olabilir
+            eski = [x for x in bolum_k if simdi - datetime.fromisoformat(x[0]["guncelleme"].replace("Z", "+00:00")) > timedelta(hours=36)]
+            ozet["eski oran"] += len(eski)
+            bolum_k = [x for x in bolum_k if x not in eski]
         if ligler == AVRUPA:
             govde += ("<p><small>Avrupa kupalarında takım başına yalnızca 5-6 maçlık veri var; kart ve şut "
                       "verisi yok; bahisler oranlara ve gol verisine dayanır. Liglere göre daha az güvenilir.</small></p>")
         govde += ("<p><small><b>Az kayıplı</b> kuponlar en düşük kayıp beklenen seçimlerdir. Altındaki 5+ oranlı ve "
                   "sürpriz kuponlarda kayıp çok daha yüksektir.</small></p>")
-        govde += kuponlar(bolum, detay, baslik, kayit)
+        govde += kuponlar(bolum_k, detay, baslik, kayit)
         if ligler == BUYUK:
-            govde += tablo("Özel sürpriz (2-3 maç)", ozel_surpriz(bolum, stats, detay, ham), detay)
+            govde += tablo("Özel sürpriz (2-3 maç)", ozel_surpriz(bolum_k, stats, detay, ham), detay)
         if ligler == AVRUPA:
             govde += avrupa_istatistik(bolum, ham)
         govde += mantik_bolumu(bolum, ham, detay)
+    govde = gunun_yorumu(havuz, ozet, kayit, detay) + govde
     gecmis_html = "<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi) + "</details>"
     if not a.klasor:
         yz = yz_anahtari(False)
