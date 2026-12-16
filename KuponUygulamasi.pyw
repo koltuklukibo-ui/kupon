@@ -3504,6 +3504,7 @@ def gemini_anahtari():
 
 
 _GEMINI = {"model": None, "son": 0.0, "kota": False, "hata": ""}
+HABER_SAYAC = Counter()  # yapay zekaya giden haberler: tamamı okunan / yalnız başlığı olan
 
 
 def gemini_modeli(anahtar):
@@ -5180,6 +5181,110 @@ def istihbarat_html(m):
             + satir + "</details>")
 
 
+def bing_haberleri(sorgu, dil="tr"):
+    """Bing Haberler RSS (ücretsiz, anahtarsız): haberin yayıncıdaki asıl adresiyle (Google Haberler bağlantıları
+    yönlendirme olduğu için haberin tamamını okumak için bu kullanılır). [(zaman, başlık, adres, özet)]"""
+    p = {"q": sorgu, "format": "rss", "setlang": "tr-TR" if dil == "tr" else "en-GB",
+         "cc": "TR" if dil == "tr" else "GB"}
+    istek = urllib.request.Request("https://www.bing.com/news/search?" + urllib.parse.urlencode(p),
+                                   headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi)"})
+    with urllib.request.urlopen(istek, timeout=15) as r:
+        veri_ = r.read()
+    v = []
+    for x in ElementTree.fromstring(veri_).iter("item"):
+        baslik, adres = x.findtext("title") or "", x.findtext("link") or ""
+        gercek = urllib.parse.parse_qs(urllib.parse.urlsplit(adres).query).get("url", [""])[0]
+        try:
+            gun = parsedate_to_datetime(x.findtext("pubDate") or "").astimezone(TR)
+        except (TypeError, ValueError):
+            continue
+        if gercek.startswith(("https://", "http://")):
+            v.append((gun, baslik, gercek, html.unescape(x.findtext("description") or "")))
+    return v
+
+
+_METIN_ONBELLEK = {}
+_HABER_KELIME = ("sakat", "ceza", "kadro", "ilk 11", "11'", "forma", "dönüyor", "donuyor", "teknik direktör", "hoca",
+                 "antrenman", "eksik", "yok", "kriz", "rotasyon", "dinlen", "injur", "suspend", "doubt", "fitness",
+                 "line-up", "lineup", "starting", "manager", "coach", "return", "absent", "miss", "available")
+
+
+def haber_metni(adres, takimlar):
+    """Haberin tamamı: sayfanın paragrafları (betik, menü, alt bilgi atılır); takımların ya da kadro, sakatlık,
+    ceza, hoca kelimelerinin geçtiği paragraflar önce. En fazla 3000 karakter; okunamazsa boş."""
+    if adres in _METIN_ONBELLEK:
+        return _METIN_ONBELLEK[adres]
+    metin = ""
+    try:
+        istek = urllib.request.Request(adres, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                                       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
+                                                       "Accept-Language": "tr,en;q=0.8"})
+        with urllib.request.urlopen(istek, timeout=12) as r:
+            ham = r.read(1_500_000)
+            kod = r.headers.get_content_charset() or ""
+        if not kod:
+            g = re.search(rb"charset=[\"']?([A-Za-z0-9_-]+)", ham[:4000])
+            kod = g[1].decode() if g else "utf-8"
+        sayfa = ham.decode(kod, errors="replace")
+        metin = sayfa_metni(sayfa, takimlar)
+    except Exception:
+        metin = ""
+    _METIN_ONBELLEK[adres] = metin
+    return metin
+
+
+def sayfa_metni(sayfa, takimlar):
+    sayfa = re.sub(r"(?is)<(script|style|noscript|svg|header|footer|nav|aside|form|figure)[^>]*>.*?</\1>", " ", sayfa)
+    govde = max(re.findall(r"(?is)<article[^>]*>(.*?)</article>", sayfa), key=len, default="")
+    if len(govde) < 500:
+        govde = sayfa
+    paragraflar = []
+    for x in re.findall(r"(?is)<(?:p|h2|h3|li)[^>]*>(.*?)</(?:p|h2|h3|li)>", govde):
+        t = re.sub(r"\s+", " ", html.unescape(re.sub(r"(?s)<[^>]+>", " ", x))).strip()
+        if len(t) >= 40 and t not in paragraflar and not re.search(r"(?i)çerez|cookie|abone ol|subscribe|©", t):
+            paragraflar.append(t)
+    if sum(len(t) for t in paragraflar) < 200:
+        return ""
+    if sum(len(t) + 1 for t in paragraflar) <= 3000:
+        return "\n".join(paragraflar)
+    # uzun sayfada önce takımların ya da kadro/sakatlık/ceza/hoca kelimelerinin geçtiği paragraflar, sıra korunur
+    sade_ = [_sade(t) for t in paragraflar]
+    onemli = {i for i, d in enumerate(sade_) if any(_takim_gecer(k, d) for k in takimlar)
+              or any(w in d for w in _HABER_KELIME)}
+    secilen, boy = set(), 0
+    for i in sorted(range(len(paragraflar)), key=lambda i: (i not in onemli, i)):
+        if boy + len(paragraflar[i]) > 3000:
+            continue
+        secilen.add(i)
+        boy += len(paragraflar[i]) + 1
+    return "\n".join(paragraflar[i] for i in sorted(secilen))
+
+
+def mac_haberleri(m, en_fazla=6):
+    """Bir maç için okunacak haberler: Bing'den yayıncı adresli son haberler (Türkçe; yabancı liglerde İngilizce de),
+    başlığında takımlardan biri geçen, son 5 günün. [(zaman, başlık, adres, metin)] — metni okunamayanlar başlıkla."""
+    ev, dep = m["HomeTeam"], m["AwayTeam"]
+    sinir = datetime.now(TR) - timedelta(days=5)
+    adaylar_, gordum = [], set()
+    sorgular = [(f"{ev} {dep}", "tr")]
+    if m["Div"] not in ("T1", "T2"):
+        sorgular.append((f"{ev} {dep} team news", "en"))
+    for q, dil in sorgular:
+        try:
+            for gun, baslik, adres, ozet in bing_haberleri(q, dil):
+                if gun < sinir or adres in gordum:
+                    continue
+                if any(_takim_gecer(t, _sade(baslik + " " + ozet)) for t in (ev, dep)):
+                    gordum.add(adres)
+                    adaylar_.append((gun, baslik, adres, ozet))
+        except Exception:
+            continue
+    adaylar_ = sorted(adaylar_, reverse=True)[:en_fazla]
+    with ThreadPoolExecutor(max_workers=6) as ha:
+        metinler = list(ha.map(lambda x: haber_metni(x[2], (ev, dep)), adaylar_))
+    return [(g, b, a, mt or oz) for (g, b, a, oz), mt in zip(adaylar_, metinler)]
+
+
 def yz_istihbarat(havuz, anahtar, simdi, sinir=12, ucretsiz=False):
     """Ücretli ve isteğe bağlı: önemli maçları yapay zekaya web aramasıyla araştırtır, bulguları ve bahis kararlarını
     kupon kurulmadan önce sisteme katar. Her maç bir kez, maça 10 saatten az kala sorulur (haberler daha güncel olur);
@@ -5200,29 +5305,40 @@ def yz_istihbarat(havuz, anahtar, simdi, sinir=12, ucretsiz=False):
         anahtar_ = eski[0] if eski else f"{simdi:%Y-%m-%d}|{m['HomeTeam']}|{m['AwayTeam']}|{m['Date']}"
         adaylar_ = sorted({s[0] for s in sec if 1.2 <= s[1] <= 3.5 and onayli(s)},
                           key=lambda a: -max(x[2] for x in sec if x[0] == a))[:8]
-        basliklar = sorted({(g, b, u) for g, b, u in HABERLER.get((m["HomeTeam"], m["AwayTeam"]), [])
-                            if any(_takim_gecer(t, _sade(b)) for t in (m["HomeTeam"], m["AwayTeam"]))},
-                           reverse=True)[:15] if ucretsiz else []
         if ucretsiz and anahtar_ not in onbellek:
-            if bugun_sorulan >= sinir or bas - simdi > timedelta(hours=10) or not basliklar:
+            if bugun_sorulan >= sinir or bas - simdi > timedelta(hours=10):
+                continue
+            # haberlerin tamamı (Bing'den yayıncı adresli); ayrıca Google Haberler başlıkları
+            okunan = mac_haberleri(m)
+            g_basliklar = sorted({(g, b, u) for g, b, u in HABERLER.get((m["HomeTeam"], m["AwayTeam"]), [])
+                                  if any(_takim_gecer(t, _sade(b)) for t in (m["HomeTeam"], m["AwayTeam"]))},
+                                 reverse=True)[:8]
+            basliklar = [(g, b, u, mt) for g, b, u, mt in okunan] + [
+                (g, b, u, "") for g, b, u in g_basliklar if not any(_sade(b)[:40] == _sade(x[1])[:40] for x in okunan)]
+            HABER_SAYAC["metin"] += sum(1 for x in okunan if len(x[3]) >= 200)
+            HABER_SAYAC["baslik"] += len(basliklar) - sum(1 for x in okunan if len(x[3]) >= 200)
+            if not basliklar:
                 continue
             bugun_sorulan += 1
             if True:
-                liste = "\n".join(f"[{i}] {g:%d.%m %H:%M} {b}" for i, (g, b, _) in enumerate(basliklar, 1))
+                liste = "\n\n".join(f"[{i}] {g:%d.%m %H:%M} {b}" + (f"\n{mt}" if mt else " (yalnız başlık)")
+                                     for i, (g, b, _, mt) in enumerate(basliklar, 1))
                 soru = (f"{m['Date']} {m['Time']} (Türkiye saati) {m['HomeTeam']} - {m['AwayTeam']} ({LIGLER[m['Div']]}) "
-                        "futbol maçı için toplanan son haber başlıkları aşağıda. YALNIZCA bu başlıklarda yazanı kullan, "
-                        "tahmin yürütme, başlıkta olmayan bilgi ekleme. Sakat/cezalı oyuncu, sakatlıktan dönüş, teknik "
-                        "direktör değişikliği, kulüpte kriz, rotasyon, motivasyon bilgilerini çıkar; her bulguda hangi "
-                        "başlık(lar)a dayandığını numarasıyla yaz. Sonra şu bahisleri değerlendir: " + "; ".join(adaylar_)
-                        + ". ÇIKAR kararını yalnızca bir başlık bahsi açıkça zayıflatıyorsa ver ve o başlığın numarasını "
-                        "yaz.\nBaşlıklar:\n" + liste + "\nCevabı YALNIZCA şu JSON biçiminde ver: "
+                        "futbol maçı için toplanan son haberler aşağıda: her birinin başlığı ve okunabildiyse metni. "
+                        "YALNIZCA bu haberlerde yazanı kullan, tahmin yürütme, haberde olmayan bilgi ekleme; eski sezona "
+                        "ya da başka maça ait bilgiyi alma. Sakat/cezalı oyuncu (kim, ne kadar önemli), sakatlıktan dönüş, "
+                        "muhtemel 11, teknik direktör değişikliği ya da açıklaması, kulüpte kriz, rotasyon, motivasyon "
+                        "bilgilerini çıkar; her bulguda hangi haber(ler)e dayandığını numarasıyla yaz. Sonra şu bahisleri "
+                        "değerlendir: " + "; ".join(adaylar_)
+                        + ". ÇIKAR kararını yalnızca bir haber bahsi açıkça zayıflatıyorsa ver ve o haberin numarasını "
+                        "yaz.\nHaberler:\n" + liste + "\nCevabı YALNIZCA şu JSON biçiminde ver: "
                         '{"bulgular":[{"takim":"ev|dep|ikisi","tur":"sakatlık|ceza|dönüş|hoca|kriz|rotasyon|motivasyon|diğer",'
                         '"etki":"ev_zayif|dep_zayif|ev_guclu|dep_guclu|gol_artar|gol_azalir|belirsiz","guven":"yüksek|orta|düşük",'
                         '"ozet":"tek cümle Türkçe","kaynak":[başlık numaraları]}],"kararlar":[{"bahis":"bahis adı aynen",'
                         '"karar":"KALSIN|ÇIKAR|EMİN DEĞİLİM","neden":"kısa Türkçe gerekçe","kaynak":[başlık numaraları]}]} . '
                         "İlgili bilgi yoksa bulgular boş liste, kararlar EMİN DEĞİLİM olsun.")
                 try:
-                    onbellek[anahtar_] = list(yz_sor(anahtar, soru, True)) + [[[b, u] for _, b, u in basliklar]]
+                    onbellek[anahtar_] = list(yz_sor(anahtar, soru, True)) + [[[b, u] for _, b, u, _ in basliklar]]
                 except Exception as h:
                     ayrinti = ""
                     if isinstance(h, urllib.error.HTTPError):
@@ -5483,8 +5599,21 @@ def calistir(a):
                 print(f"Gemini anahtarı: {'çalışmıyor: ' + _GEMINI['hata'] if _GEMINI['hata'] else 'çalışıyor, model ' + model_}")
             yz_istihbarat(havuz, yz, simdi, sinir=40, ucretsiz=True)
             print(f"Ücretsiz yapay zeka (Gemini {_GEMINI['model'] or 'sorulmadı'}): {len(YZ_BULGU)} maçın haberi "
-                  f"okundu, {sum(1 for v in YZ_KARAR.values() if v[0].startswith('ÇIKAR'))} bahis çıkarıldı"
+                  f"okundu ({HABER_SAYAC['metin']} haberin tamamı, {HABER_SAYAC['baslik']} yalnız başlık), "
+                  f"{sum(1 for v in YZ_KARAR.values() if v[0].startswith('ÇIKAR'))} bahis çıkarıldı"
                   + ("; bugünkü ücretsiz hak doldu" if _GEMINI["kota"] else ""))
+            if not a.klasor and not HABER_SAYAC:  # bu çalışmada soru sorulmadıysa haber okumayı hak harcamadan dene
+                try:
+                    ilk = min((x[0] for x in havuz if x[0]["Div"] in BUYUK + AVRUPA),
+                              key=lambda m: (tarih(m["Date"]), m["Time"]), default=None)
+                    if ilk:
+                        h_ = mac_haberleri(ilk)
+                        tam = [x for x in h_ if len(x[3]) >= 200]
+                        print(f"Haber okuma denemesi ({ilk['HomeTeam']} - {ilk['AwayTeam']}): {len(h_)} haber bulundu, "
+                              f"{len(tam)} tanesinin tamamı okundu"
+                              + (f" (ör. {urllib.parse.urlsplit(tam[0][2]).netloc}, {len(tam[0][3])} karakter)" if tam else ""))
+                except Exception as h:
+                    print(f"Haber okuma denemesi yapılamadı: {h}")
         elif not a.klasor:
             print("Ücretsiz yapay zeka (Gemini): anahtar yok")
         if not a.klasor:
