@@ -1,8 +1,8 @@
 name: Kupon
 on:
   schedule:
-    - cron: "47 8 * * *"    # Türkiye saatiyle 11:47
-    - cron: "17 18 * * *"   # Türkiye saatiyle 21:17
+    - cron: "47 8-18/2 * * *"   # Türkiye saatiyle 11:47, 13:47, 15:47, 17:47, 19:47, 21:47
+                                # (maça yakın oranlar ve açıklanan ilk 11'ler daha isabetli)
   workflow_dispatch:        # elle çalıştırma düğmesi
   push:                     # dosyalar güncellenince sayfa hemen yenilensin
     branches: [main]

@@ -1008,7 +1008,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
         if anahtar not in gecmis:
             gecmis[anahtar] = {"oran": k[1], "maclar": [
                 {"lig": m["Div"], "ev": m["HomeTeam"], "dep": m["AwayTeam"], "tarih": m["Date"],
-                 "ad": x[0], "oran": x[1], "sonuc": None} for m, x in k[2]]}
+                 "ad": x[0], "oran": x[1], "p": round(x[2], 4), "sonuc": None} for m, x in k[2]]}
     sonuc_onbellek = dict(ham)
     for k in gecmis.values():
         for b in k["maclar"]:
@@ -2297,6 +2297,7 @@ def kupon_listesi(havuz):
         return [a for a in havuz if a[0]["HomeTeam"] not in kullanilan]
 
     return az_kayip(havuz) + [("Ana kupon (en az 5 oran)", ana),
+            ("Az maçlı kupon: 2-3 maç (en az 5 oran)", kupon_kur(havuz, 5, 60, 1.25, 3.2, 2, 3)),
             ("İkinci kupon, farklı maçlar (en az 5 oran)", kupon_kur(haric(ana), 5, 60, 1.25, 2.4, 4, 5)),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam_kupon(havuz)),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
@@ -3367,6 +3368,42 @@ def mantik_suzgeci(havuz, detay):
 CEZA = {}  # (maç, bahis) -> kupon seçiminde küçük öncelik cezası; gösterilen ihtimali değiştirmez
 
 
+def degisenler(havuz, klasor, simdi):
+    """Günün ilk kuponları kaydedildikten sonra gelen bilgi (kadro, sakatlık, oran) bir bahsi zayıflattıysa söyler."""
+    dosya = veri_klasoru() / "gecmis.json" if not klasor else Path("gecmis.json")
+    try:
+        gecmis = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    simdiki = {(m["HomeTeam"], m["AwayTeam"], x[0]): x for m, sec in havuz for x in sec}
+    e, gordum, kotu, iyi = html.escape, set(), [], []
+    for anahtar, k in gecmis.items():
+        if not anahtar.startswith(f"{simdi:%Y-%m-%d} |"):
+            continue
+        for b in k["maclar"]:
+            x = simdiki.get((b["ev"], b["dep"], b["ad"]))
+            anah = (b["ev"], b["dep"], b["ad"])
+            if not x or "p" not in b or anah in gordum:
+                continue
+            gordum.add(anah)
+            fark = x[2] - b["p"]
+            satir = (f"{b['ev']} - {b['dep']}, {b['ad']}: tutma ihtimali %{100 * b['p']:.0f} → %{100 * x[2]:.0f}, "
+                     f"oran {b['oran']:.2f} → {x[1]:.2f}")
+            if fark <= -0.03:
+                kotu.append(satir)
+            elif fark >= 0.03:
+                iyi.append(satir)
+    if not kotu and not iyi:
+        return ""
+    return ("<section><h2>Sabahki kuponlardan bu yana değişenler</h2><p><small>Günün ilk kuponları kaydedildikten sonra "
+            "oranlar, kadro ve sakatlık bilgisi güncellendi. Maça yakın oranlar daha isabetlidir (geçmiş sınamada maçtan "
+            "~9 saat önceki oranlar, ~6 gün önceki oranlardan belirgin şekilde daha iyi tahmin etti).</small></p>"
+            + ("<p><b>Zayıflayanlar</b>: oynamadıysan bu bahisleri değiştirmeyi düşün.</p><ul>"
+               + "".join(f"<li>{e(x)}</li>" for x in kotu) + "</ul>" if kotu else "")
+            + ("<p><b>Güçlenenler</b></p><ul>" + "".join(f"<li>{e(x)}</li>" for x in iyi) + "</ul>" if iyi else "")
+            + "</section>")
+
+
 def gunun_yorumu(havuz, ozet, kayit, detay):
     """Sayfanın başında: bugün nasıl bir gün, ne kadar güvenilir, mantık kuralları ne yaptı."""
     if not havuz:
@@ -3571,9 +3608,9 @@ def calistir(a):
         if ligler == AVRUPA:
             govde += avrupa_istatistik(bolum, ham)
         govde += mantik_bolumu(bolum, ham, detay)
-    govde = gunun_yorumu(havuz, ozet, kayit, detay) + govde
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
+    govde = gunun_yorumu(havuz, ozet, kayit, detay) + degisenler(havuz, a.klasor, simdi) + govde
     if not a.klasor:
         yz = yz_anahtari(False)
         if yz:
