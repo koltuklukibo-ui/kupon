@@ -1975,6 +1975,79 @@ def _hakem_indir(url, klasor, dosya, baslik=None):
         return r.read()
 
 
+_FD_YANIT = {}
+
+
+def _fd_json(yarisma, kod, anahtar, klasor):
+    """football-data.org'dan bir yarışmanın bu sezonki bütün maçları (bir çalışmada bir kez istenir)."""
+    url = FDORG.format(yarisma, 2000 + int(kod[:2]))
+    if url not in _FD_YANIT:
+        _FD_YANIT[url] = json.loads(_hakem_indir(url, klasor, f"fdorg_{yarisma}.json", {"X-Auth-Token": anahtar}))
+    return _FD_YANIT[url]
+
+
+def _fd_kayitlari(j):
+    v = []
+    for x in j.get("matches") or []:
+        ad = next((r.get("name") for r in x.get("referees") or []
+                   if r.get("type") == "REFEREE" and r.get("name")), None)
+        try:
+            g = date.fromisoformat(str(x.get("utcDate") or "")[:10])
+        except ValueError:
+            continue
+        if ad:
+            v.append({"tarih": g, "ev": (x.get("homeTeam") or {}).get("name") or "",
+                      "dep": (x.get("awayTeam") or {}).get("name") or "", "hakem": ad, "sari": None,
+                      "oynandi": x.get("status") == "FINISHED", "kaynak": "football-data.org"})
+    return v
+
+
+def _kart_ekle(v, rs):
+    """Sarı kartı yazmayan kaynağın oynanmış maçlarına kartı bizim maç verimizden (aynı gün ±1, aynı takımlar) ekler."""
+    gun = {}
+    for r in rs or []:
+        if tarih(r["Date"]):
+            gun.setdefault(tarih(r["Date"]), []).append(r)
+    for k in v:
+        if not k["oynandi"] or k["sari"] is not None:
+            continue
+        r = next((r for d in (0, -1, 1) for r in gun.get(k["tarih"] + timedelta(days=d), [])
+                  if _ayni_takim(r["HomeTeam"], k["ev"]) and _ayni_takim(r["AwayTeam"], k["dep"])), None)
+        if r and sayi(r.get("HY")) is not None and sayi(r.get("AY")) is not None:
+            k["sari"] = sayi(r["HY"]) + sayi(r["AY"])
+    return v
+
+
+def fd_denetle(anahtar, kod, ham, klasor=None):
+    """Anahtarı ve ücretsiz pakette hakem bilgisinin gelip gelmediğini dener; hakemli maçlara kartı bizim veriden
+    ekleyip o ligde hakem etkisi sınamasını da yapar (o gün o ligde maç olmasa da)."""
+    lig = next((l for l in FDORG_LIG if l in ham), "SP1")
+    try:
+        j = _fd_json(FDORG_LIG[lig], kod, anahtar, klasor)
+    except Exception as h:
+        return f"çalışmıyor ({str(h)[:150]})"
+    maclar = j.get("matches") or []
+    biten = sum(1 for x in maclar if x.get("status") == "FINISHED")
+    v = _fd_kayitlari(j)
+    try:
+        rs = ham.get(lig) or sonuclar(lig, kod, klasor, 2)
+    except Exception:
+        rs = []
+    _kart_ekle(v, rs)
+    oyn = [k for k in v if k["oynandi"]]
+    kartli = [k for k in oyn if k["sari"] is not None]
+    yakin = sorted((x for x in maclar if x.get("status") in ("TIMED", "SCHEDULED")), key=lambda x: x.get("utcDate") or "")[:10]
+    yakin_h = sum(1 for x in yakin if any(r.get("type") == "REFEREE" and r.get("name") for r in x.get("referees") or []))
+    yazi = (f"çalışıyor; {LIGLER[lig]} bu sezon {len(maclar)} maç, oynanan {biten} maçın {len(oyn)} tanesinde hakem "
+            f"yazılı, {len(kartli)} tanesi bizim veriyle eşlenip kartı bulundu; sıradaki {len(yakin)} maçın {yakin_h} "
+            f"tanesinin hakemi açıklanmış")
+    ort = hakem_ortalamalari({lig: v}, {lig: rs})
+    f, n = hakem_sinamasi({lig: v}, ort).get(lig, (0.0, 0))
+    if n:
+        yazi += f"; hakem etkisi sınaması {f / n:+.3f}/maç ({n} maç, + iyi)"
+    return yazi
+
+
 def _csv_coz(b):
     for kod_ in ("utf-8-sig", "cp1252", "latin-1"):
         try:
@@ -2019,25 +2092,13 @@ def hakem_kayitlari(gelecek, ham, kod, klasor):
     HAKEM_BILGI["anahtar"] = bool(anahtar)
     for l in fd if anahtar else []:
         try:
-            j = json.loads(_hakem_indir(FDORG.format(FDORG_LIG[l], 2000 + int(kod[:2])), klasor,
-                                        f"fdorg_{FDORG_LIG[l]}.json", {"X-Auth-Token": anahtar}))
+            j = _fd_json(FDORG_LIG[l], kod, anahtar, klasor)
         except Exception as h:
             hata.append(f"football-data.org {FDORG_LIG[l]}: {str(h)[:120]}")
             if "403" in str(h) or "401" in str(h):
                 break  # anahtar geçersiz ya da bu lig ücretsiz pakette yok: ötekileri boşuna deneme
             continue
-        v = []
-        for x in j.get("matches") or []:
-            ad = next((r.get("name") for r in x.get("referees") or []
-                       if r.get("type") == "REFEREE" and r.get("name")), None)
-            try:
-                g = date.fromisoformat(str(x.get("utcDate") or "")[:10])
-            except ValueError:
-                continue
-            if ad:
-                v.append({"tarih": g, "ev": (x.get("homeTeam") or {}).get("name") or "",
-                          "dep": (x.get("awayTeam") or {}).get("name") or "", "hakem": ad, "sari": None,
-                          "oynandi": x.get("status") == "FINISHED", "kaynak": "football-data.org"})
+        v = _fd_kayitlari(j)
         if v:
             kayit[l] = v
     for l in AVRUPA:
@@ -2066,17 +2127,7 @@ def hakem_kayitlari(gelecek, ham, kod, klasor):
             kayit[l] = v
     # sarı kartı yazmayan kaynakların oynanmış maçlarına kartı bizim maç verimizden ekle
     for l, v in kayit.items():
-        gun = {}
-        for r in ham.get(l) or []:
-            if tarih(r["Date"]):
-                gun.setdefault(tarih(r["Date"]), []).append(r)
-        for k in v:
-            if not k["oynandi"] or k["sari"] is not None:
-                continue
-            r = next((r for d in (0, -1, 1) for r in gun.get(k["tarih"] + timedelta(days=d), [])
-                      if _ayni_takim(r["HomeTeam"], k["ev"]) and _ayni_takim(r["AwayTeam"], k["dep"])), None)
-            if r and sayi(r.get("HY")) is not None and sayi(r.get("AY")) is not None:
-                k["sari"] = sayi(r["HY"]) + sayi(r["AY"])
+        _kart_ekle(v, ham.get(l))
     if TFF_KAYIT:
         kayit["T1"] = list(TFF_KAYIT)
     for l, v in kayit.items():
@@ -6359,6 +6410,8 @@ def calistir(a):
                      if fd_ else "")
                   + (f"; sezon içi sınama (hakemli tahmin - lig ortalaması, + iyi): {sin_}" if sin_ else "")
                   + (f"; sorun: {' | '.join(HAKEM_BILGI['hata'][:3])}" if HAKEM_BILGI["hata"] else ""))
+        if not a.klasor and fd_anahtari():
+            print("football-data.org anahtarı (hakemler): " + fd_denetle(fd_anahtari(), kod, ham))
     except Exception as h:
         UYARILAR.append(f"Diğer liglerin hakem bilgisi alınamadı: {h}")
     try:
