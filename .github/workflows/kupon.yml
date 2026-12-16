@@ -31,6 +31,7 @@ jobs:
         env:
           SIFRE: ${{ secrets.SIFRE }}
           BBS_ANAHTAR: ${{ secrets.BBS_ANAHTAR }}
+          YZ_ANAHTAR: ${{ secrets.YZ_ANAHTAR }}
         run: python3 yayinla.py
       - uses: actions/upload-pages-artifact@v3
         with:

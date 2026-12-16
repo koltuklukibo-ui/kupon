@@ -56,11 +56,12 @@ def main():
     if len(sifre) < 8:
         sys.exit("SIFRE adlı gizli değer yok ya da 8 karakterden kısa (Settings > Secrets and variables > Actions).")
     uygulama = Path(__file__).resolve().with_name("KuponUygulamasi.pyw")
-    anahtar = os.environ.get("BBS_ANAHTAR", "").strip()
-    if anahtar:
-        klasor = Path.home() / "KuponUygulamasi"
-        klasor.mkdir(exist_ok=True)
-        (klasor / "anahtar.txt").write_text(anahtar, encoding="utf-8")
+    klasor = Path.home() / "KuponUygulamasi"
+    klasor.mkdir(exist_ok=True)
+    for ortam, dosya in (("BBS_ANAHTAR", "anahtar.txt"), ("YZ_ANAHTAR", "yz.txt")):  # isteğe bağlı gizli değerler
+        anahtar = os.environ.get(ortam, "").strip()
+        if anahtar:
+            (klasor / dosya).write_text(anahtar, encoding="utf-8")
     with tempfile.TemporaryDirectory() as t:
         r = subprocess.run([sys.executable, str(uygulama), "--acma"], cwd=t)
         sayfalar = list(Path(t).glob("kupon-*.html"))
