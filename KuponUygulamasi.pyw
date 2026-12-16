@@ -3822,6 +3822,11 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     if YZ_BULGU:
         yazi.append(f"Yapay zeka {len(YZ_BULGU)} maçı web'de araştırdı; “çıkar” dediği bahisler kuponlara alınmadı "
                     f"({ozet['yz']} bahis).")
+    if KESKIN_DURUM and KESKIN_DURUM[0]:
+        yazi.append(f"Maça yakın keskin oran (Pinnacle) kontrolü açık: maça 3 saatten az kalan maçlarda İddaa ile "
+                    f"karşılaştırılıyor. Bu ay kalan ücretsiz kredi: {KESKIN_DURUM[1]}."
+                    + (f" Şu an {len({k[0] for k in KESKIN_P})} maçın keskin oranı alındı." if KESKIN_P else
+                       " Şu an maça 3 saatten az kalan uygun maç yok."))
     if ozet["keskin"]:
         yazi.append(f"Maça yakın keskin oranlar (Pinnacle) {ozet['keskin']} bahiste bizim oranlardan düşük ihtimal verdi; "
                     "son dakika bilgisi olabileceği için bu bahisler kuponlara alınmadı.")
@@ -4022,6 +4027,24 @@ KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_i
 def keskin_anahtari():
     dosya = veri_klasoru() / "keskin.txt"
     return dosya.read_text(encoding="utf-8").strip() if dosya.exists() else ""
+
+
+KESKIN_DURUM = []
+
+
+def keskin_dogrula(anahtar):
+    """Anahtarı kota harcamadan dener (spor listesi isteği krediden düşmez). Dönüş: (çalışıyor mu, bilgi)."""
+    try:
+        istek = urllib.request.Request("https://api.the-odds-api.com/v4/sports?" + urllib.parse.urlencode({"apiKey": anahtar}),
+                                       headers={"User-Agent": "kupon-uygulamasi/1.0"})
+        with urllib.request.urlopen(istek, timeout=20) as r:
+            kalan = r.headers.get("x-requests-remaining")
+            json.loads(r.read())
+        return True, kalan
+    except urllib.error.HTTPError as h:
+        return False, f"HTTP {h.code}"
+    except Exception as h:
+        return False, type(h).__name__
 
 
 def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
@@ -4546,8 +4569,16 @@ def calistir(a):
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
+    if keskin_ and not a.klasor:
+        ok, bilgi = keskin_dogrula(keskin_)
+        KESKIN_DURUM[:] = [ok, bilgi]
+        print(f"Keskin oran anahtarı: {'çalışıyor, bu ay kalan kredi ' + str(bilgi) if ok else 'ÇALIŞMIYOR (' + str(bilgi) + ')'}")
+        if not ok:
+            UYARILAR.append(f"Keskin oran anahtarı çalışmıyor ({bilgi}); anahtarı kontrol et.")
+            keskin_ = ""
     if keskin_:
         keskin_oranlar(havuz, keskin_, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)
+        print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın Pinnacle ihtimali alındı")
     haberleri_topla(havuz, a.klasor)
     if not a.klasor:
         hava_durumu(havuz)
