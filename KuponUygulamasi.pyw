@@ -1996,6 +1996,13 @@ def bacak_ayrinti(detay, m, s):
     return metin + mac_dosyasi(detay, m)
 
 
+def iddaa_notu(m, s):
+    x = IDDAA.get((mac_no(m), s[0]))
+    if not x or abs(x[0] - s[1]) < 1e-9:
+        return ""
+    return f"İddaa {x[0]:.2f}{' · MBS ' + str(x[1]) if x[1] > 1 else ''} · "
+
+
 def tablo(baslik, kupon, detay):
     e = html.escape
     if not kupon:
@@ -2004,10 +2011,11 @@ def tablo(baslik, kupon, detay):
     lp, oran, sec = kupon
     p = math.exp(lp)
     satir = "".join(
-        f"<tr class='bacak' data-mac='{mac_no(m)}' data-oran='{s[1]}' data-p='{s[2]:.4f}' data-tah='{int(s[7])}'>"
+        f"<tr class='bacak' data-mac='{mac_no(m)}' data-oran='{s[1]}' data-p='{s[2]:.4f}' data-tah='{int(s[7])}'"
+        f" data-iddaa='{IDDAA.get((mac_no(m), s[0]), ('',))[0]}'>"
         f"<td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
         f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b></td>"
-        f"<td class='oran'>{'≈' if s[7] else ''}{s[1]:.2f}<br><small>değer sınırı {1 / s[2]:.2f}</small></td>"
+        f"<td class='oran'>{'≈' if s[7] else ''}{s[1]:.2f}<br><small>{iddaa_notu(m, s)}değer sınırı {1 / s[2]:.2f}</small></td>"
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}"
         f"<button onclick='secenekler(this)'>Bahsi değiştir</button><div class='liste'></div></td></tr>"
@@ -2015,7 +2023,8 @@ def tablo(baslik, kupon, detay):
     ayrinti = "".join(
         "<p><small>" + "<br>".join(e(x) for x in detay.aciklama[(m["Div"], m["HomeTeam"], m["AwayTeam"])])
         + "</small></p>" for m, _ in sec)
-    return (f"<section class='fis'><div class='fis-ust'><div><h2>{baslik}</h2>"
+    tur = " data-tur='iddaa'" if baslik.startswith("İddaa kuponu") else ""
+    return (f"<section class='fis'{tur}><div class='fis-ust'><div><h2>{baslik}</h2>"
             f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
             f"<div class='fis-oran'><span>Toplam oran</span><b class='toplam'>{'≈' if any(s[7] for _, s in sec) else ''}"
             f"{oran:.2f}</b></div></div>"
@@ -2040,6 +2049,7 @@ function renk(p){return "<span class='r "+sinif(p)+"'>%"+((1-p)*100).toFixed(1)+
 function secenekler(dugme){
  var kutu=dugme.nextElementSibling; if(kutu.innerHTML){kutu.innerHTML='';return}
  var satir=dugme.closest('tr').previousElementSibling, liste=VERI[satir.dataset.mac].slice();
+ if(satir.closest('section').dataset.tur==='iddaa') liste=liste.filter(function(s){return s[6]}).map(function(s){s=s.slice();s[1]=s[6];s[4]=0;return s});
  liste.sort(function(a,b){return b[2]-a[2]});
  liste.forEach(function(s){
   var d=document.createElement('div'); d.className='secenek';
@@ -2047,7 +2057,7 @@ function secenekler(dugme){
   d.querySelector('b').textContent=s[0]; d.querySelector('small').textContent=s[3];
   var b=document.createElement('button'); b.textContent='Bunu seç';
   b.onclick=function(){
-   satir.dataset.oran=s[1]; satir.dataset.p=s[2];
+   satir.dataset.oran=s[1]; satir.dataset.p=s[2]; satir.dataset.iddaa=s[6]||'';
    satir.querySelector('.ad b').textContent=s[0];
    satir.dataset.tah=s[4];
    satir.querySelector('.oran').innerHTML=(s[4]?'≈':'')+s[1].toFixed(2)+'<br><small>değer sınırı '+(1/s[2]).toFixed(2)+'</small>';
@@ -2100,7 +2110,7 @@ KENDI_BETIK = """
  window.kuponAl=function(dugme){
   var satirlar=dugme.closest('section').querySelectorAll('tr[data-mac]'); sepet={};
   satirlar.forEach(function(t){var k=t.dataset.mac; if(!MACLAR[k])return;
-   sepet[k]={mac:MACLAR[k],ad:t.querySelector('.ad b').textContent,oran:+t.dataset.oran,p:+t.dataset.p,tah:t.dataset.tah=='1'}});
+   sepet[k]={mac:MACLAR[k],ad:t.querySelector('.ad b').textContent,oran:+t.dataset.oran,p:+t.dataset.p,tah:t.dataset.tah=='1',iddaa:t.dataset.iddaa||''}});
   sakla();ciz();sekme('kuponum');
  };
  window.oyuncuEkle=function(dugme){
@@ -2198,7 +2208,8 @@ KENDI_BETIK = """
     var r=el('div'); r.className='secenek';
     r.appendChild(el('b',s[0])); r.appendChild(el('span',' · oran '+(s[4]?'≈':'')+s[1].toFixed(2)+' · tutma %'+(100*s[2]).toFixed(0)));
     r.appendChild(el('br')); r.appendChild(el('small',s[3])); r.appendChild(el('br'));
-    var b=el('button','Ekle'); b.onclick=function(){ekle(k,{ad:s[0],oran:s[1],p:s[2],tah:!!s[4]})};
+    if(s[6]) r.insertBefore(el('span',' · İddaa '+s[6].toFixed(2)),r.childNodes[2]);
+    var b=el('button','Ekle'); b.onclick=function(){ekle(k,{ad:s[0],oran:s[1],p:s[2],tah:!!s[4],iddaa:s[6]?String(s[6]):''})};
     r.appendChild(b); d.appendChild(r);
    });
    liste.appendChild(d);
@@ -2296,7 +2307,8 @@ def kupon_listesi(havuz):
         kullanilan = {m["HomeTeam"] for m, *_ in k[2]} if k else set()
         return [a for a in havuz if a[0]["HomeTeam"] not in kullanilan]
 
-    return az_kayip(havuz) + [("Ana kupon (en az 5 oran)", ana),
+    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 2-4 maç", iddaa_kuponu(havuz))] if IDDAA else []
+    return az_kayip(havuz) + iddaa_ + [("Ana kupon (en az 5 oran)", ana),
             ("Az maçlı kupon: 2-3 maç (en az 5 oran)", kupon_kur(havuz, 5, 60, 1.25, 3.2, 2, 3)),
             ("İkinci kupon, farklı maçlar (en az 5 oran)", kupon_kur(haric(ana), 5, 60, 1.25, 2.4, 4, 5)),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam_kupon(havuz)),
@@ -3423,6 +3435,11 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"Bu maçlarda bahis şirketlerinin ortalama payı %{100 * sum(tum) / len(tum):.1f}"
                     + (f" (büyük liglerde %{100 * sum(paylar[True]) / len(paylar[True]):.1f})" if paylar.get(True) else "")
                     + ". Pay ne kadar yüksekse uzun vadede kayıp o kadar büyük olur.")
+    iz = iddaa_ozeti(havuz)
+    if iz:
+        yazi.append(f"İddaa'da bu maçların {iz[2]} bahsine bakıldı: 100 TL'lik tek bahiste ortalama {100 * iz[0]:.0f} TL geri "
+                    f"döner (yabancı sitelerde yaklaşık 93-95 TL). 5 maçlık kuponda bu {100 * iz[0] ** 5:.0f} TL'ye iner. "
+                    f"Bugün İddaa oranı gerçek ihtimalin üstünde olan (değerli) bahis: {iz[1]}.")
     if not buyuk:
         yazi.append("Bugün büyük liglerde maç yok. "
                     + ("Avrupa kupalarında korner, kart ve şut verisi yok; takımlar 5-6 maç oynadığı için istatistik "
@@ -3437,8 +3454,8 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"{derbi} derbi var; derbilerde taraf bahisleri geri sıraya kondu.")
     if ozet["pay"]:
         toplam = sum(len(sec) for _, sec in havuz)
-        yazi.append(f"Bahis şirketi payı %7'den yüksek olan seçenekler kuponlara alınmadı (bugünkü seçeneklerin "
-                    f"%{100 * ozet['pay'] / max(1, toplam):.0f}'i).")
+        yazi.append(f"Bahis şirketi payı %7'den yüksek olan seçenekler kuponlara alınmadı (bugün her 100 seçenekten "
+                    f"yaklaşık {100 * ozet['pay'] / max(1, toplam):.0f} tanesi).")
     if ozet["rotasyon"]:
         yazi.append(f"Avrupa maçı arasındaki takımların lehine {ozet['rotasyon']} taraf bahsi kuponlara alınmadı.")
     if ozet["eski oran"]:
@@ -3458,6 +3475,171 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     return ("<section class='tabela'><h2>Günün yorumu</h2><div class='tabela-sayi'>"
             + "".join(f"<div><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in sayilar)
             + "</div><ul>" + "".join(f"<li>{e(x)}</li>" for x in yazi) + "</ul></section>")
+
+
+# ---------- İddaa oranları: iddaa.com'un herkese açık bülteni ----------
+IDDAA_SITE = "https://sportsbookv2.iddaa.com/sportsbook"
+IDDAA = {}        # (maç no, bahis adı) -> (İddaa oranı, MBS)
+IDDAA_MAC = {}    # maç no -> İddaa'daki maç adı
+_IDDAA_TAKMA = {"kopenhag": "kobenhavn", "kizil yildiz": "red star belgrade", "cska sofya": "cska sofia",
+                "banja luka": "borac", "sporting lizbon": "sporting", "benfika": "benfica", "porto": "porto",
+                "bayern munih": "bayern munich", "atletico madrid": "atletico madrid", "inter": "internazionale",
+                "manchester united": "manchester united", "manchester city": "manchester city",
+                "tottenham": "tottenham", "wolverhampton": "wolverhampton", "nottingham forest": "nottingham forest",
+                "kuopion": "kups kuopio", "k almaty": "kairat almaty", "st truidense": "sint truidense"}
+
+
+def iddaa_bulteni(klasor):
+    """iddaa.com bülteni: futbol maçları, pazarlar ve oranlar. Türkiye dışından erişim engellenebilir."""
+    def al(yol, dosya):
+        if klasor:
+            return json.loads((Path(klasor) / dosya).read_text(encoding="utf-8"))
+        istek = urllib.request.Request(f"{IDDAA_SITE}/{yol}", headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+        with urllib.request.urlopen(istek, timeout=20) as r:
+            return json.loads(r.read())
+    return al("events?st=1&type=0&version=0", "iddaa_events.json")["data"]["events"]
+
+
+def _benzerlik(a, b):
+    import difflib
+    a = _IDDAA_TAKMA.get(ad_anahtari(a), ad_anahtari(a))
+    b = ad_anahtari(b, True)
+    if a == b:
+        return 1.0
+    x, y = set(a.split()), set(b.split())
+    if x and y and (x <= y or y <= x) and any(len(w) >= 4 for w in x & y):
+        return 0.95
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _iddaa_secenek(ad):
+    """Bizim bahis adı -> (İddaa pazarı, çizgi, İddaa seçenek adı) ya da None."""
+    X = {"1": "1", "X": "0", "2": "2"}
+    kurallar = (
+        (r"Maç sonucu (1|X|2)", lambda g: ("1_1", "", X[g[0]])),
+        (r"Çifte şans (1X|X2|12)", lambda g: ("2_92", "", {"1X": "1 ve 0", "X2": "0 ve 2", "12": "1 ve 2"}[g[0]])),
+        (r"(\d+\.5) (Alt|Üst)", lambda g: ("2_101", g[0], g[1])),
+        (r"İlk yarı (\d+\.5) (Alt|Üst)", lambda g: ("2_60", g[0], g[1])),
+        (r"İlk yarı sonucu (1|X|2)", lambda g: ("2_88", "", X[g[0]])),
+        (r"İkinci yarı sonucu (1|X|2)", lambda g: ("2_36", "", X[g[0]])),
+        (r"Karşılıklı gol (Var|Yok)", lambda g: ("2_89", "", g[0])),
+        (r"İlk yarı Karşılıklı gol (Var|Yok)", lambda g: ("2_720", "", g[0])),
+        (r"Toplam gol (Tek|Çift)", lambda g: ("2_91", "", g[0])),
+        (r"Ev sahibi (\d+\.5) (Alt|Üst)", lambda g: ("2_603", g[0], g[1])),
+        (r"Deplasman (\d+\.5) (Alt|Üst)", lambda g: ("2_604", g[0], g[1])),
+        (r"İlk yarı Ev sahibi (\d+\.5) (Alt|Üst)", lambda g: ("2_722", g[0], g[1])),
+        (r"İlk yarı Deplasman (\d+\.5) (Alt|Üst)", lambda g: ("2_723", g[0], g[1])),
+        (r"İlk yarı Çifte şans (1X|X2|12)", lambda g: ("2_77", "", {"1X": "1 ve 0", "X2": "0 ve 2", "12": "1 ve 2"}[g[0]])),
+        (r"Handikap \((\d+):(\d+)\) (1|X|2)", lambda g: ("2_100", str(int(g[0]) - int(g[1])), X[g[2]])),
+        (r"Maç sonucu (1|X|2) ve (\d+\.5) (Alt|Üst)", lambda g: ("2_7", g[1], f"{X[g[0]]} ve {g[2]}")),
+        (r"Maç sonucu (1|X|2) ve Karşılıklı gol (Var|Yok)", lambda g: ("2_698", "", f"{X[g[0]]} ve {g[1]}")),
+        (r"İlk yarı/Maç sonucu (1|X|2)/(1|X|2)", lambda g: ("2_90", "", f"{X[g[0]]}/{X[g[1]]}")),
+        (r"Toplam gol: daha çok gol (ilk|ikinci) yarıda", lambda g: ("2_6", "", "1." if g[0] == "ilk" else "2.")),
+        (r"Toplam gol: iki yarıda eşit", lambda g: ("2_6", "", "Eşit")),
+        (r"Toplam gol (0-1|2-3|4-5)", lambda g: ("2_4", "", f"{g[0]} gol")),
+        (r"Toplam gol 6 ve üzeri", lambda g: ("2_4", "", "6+ gol")),
+        (r"Karşılıklı gol (Var|Yok) ve (\d+\.5) (Alt|Üst)", lambda g: ("2_700", g[1], f"{g[2]} ve {g[0]}")),
+        (r"Korner (\d+\.5) (Alt|Üst)", lambda g: ("2_48", g[0], g[1])),
+    )
+    for desen, f in kurallar:
+        x = re.fullmatch(desen, ad)
+        if x:
+            return f(x.groups())
+    return None
+
+
+def _sov(x):
+    try:
+        return f"{float(x):g}"
+    except (TypeError, ValueError):
+        return str(x or "")
+
+
+def iddaa_esle(havuz, klasor):
+    """Maçlarımızı İddaa bültenindeki maçlarla eşler ve her bahsin İddaa oranını bulur."""
+    IDDAA.clear()
+    IDDAA_MAC.clear()
+    try:
+        olaylar = iddaa_bulteni(klasor)
+    except Exception as h:
+        if not klasor or (Path(klasor) / "iddaa_events.json").exists():
+            UYARILAR.append("İddaa oranları alınamadı; iddaa.com yalnızca Türkiye'den erişime açık olabilir. "
+                            "Bilgisayardaki uygulamada İddaa oranları görünür.")
+        return
+    for m, sec in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        en, puan = None, 0.0
+        for e in olaylar:
+            if abs(e.get("d", 0) - bas.timestamp()) > 3 * 3600:
+                continue
+            a, b = _benzerlik(e.get("hn", ""), m["HomeTeam"]), _benzerlik(e.get("an", ""), m["AwayTeam"])
+            p = (a + b) / 2
+            if (p >= 0.78 or (max(a, b) >= 0.95 and min(a, b) >= 0.3)) and p > puan:
+                en, puan = e, p
+        if not en:
+            continue
+        IDDAA_MAC[mac_no(m)] = f"{en.get('hn')} - {en.get('an')}"
+        pazar = {}
+        for p_ in en.get("m") or []:
+            for o in p_.get("o") or []:
+                if (o.get("odd") or 0) > 1.01:
+                    pazar[(f"{p_.get('t')}_{p_.get('st')}", _sov(p_.get("sov")), o.get("n"))] = (
+                        o["odd"], p_.get("mbc") or en.get("mbc") or 1)
+        for s in sec:
+            k = _iddaa_secenek(s[0])
+            if k and (k[0], _sov(k[1]) if k[1] else "", k[2]) in pazar:
+                IDDAA[(mac_no(m), s[0])] = pazar[(k[0], _sov(k[1]) if k[1] else "", k[2])]
+    print(f"İddaa: {len(IDDAA_MAC)} maç, {len(IDDAA)} bahis eşleşti")
+
+
+def iddaa_kuponu(havuz):
+    """Toplam İDDAA oranı en az 5, 2-4 maç; MBS kuralına uyar. İddaa'nın payı her bahiste
+    benzer olduğu için en yüksek tutma ihtimali, aynı zamanda İddaa'da en az beklenen kayıp demektir."""
+    en = None
+    for n in (2, 3, 4):
+        h = []
+        for m, sec in havuz:
+            v = [(s[0], IDDAA[(mac_no(m), s[0])][0], s[2], s[3], s[4], s[5], s[6], False)
+                 + (tuple(s[8:10]) if len(s) > 9 else (s[2], s[2]))
+                 for s in sec if (mac_no(m), s[0]) in IDDAA and IDDAA[(mac_no(m), s[0])][1] <= n]
+            if v:
+                h.append((m, v))
+        if len(h) < n:
+            continue
+        k = kupon_kur(h, 5, 60, 1.2, 4.0, n, n)
+        if k and len(k[2]) == n and (not en or k[0] > en[0]):
+            en = k
+    return en
+
+
+def iddaa_tekleri(havuz, detay, adet=8):
+    """İddaa'da tek oynanabilen (MBS 1) bahisler arasında 100 TL'de en çok geri dönmesi beklenenler."""
+    e, v = html.escape, []
+    for m, sec in havuz:
+        for s in sec:
+            x = IDDAA.get((mac_no(m), s[0]))
+            if x and x[1] <= 1 and not s[7] and 1.2 <= x[0] <= 4:
+                v.append((s[2] * x[0], m, s, x[0]))
+    if not v:
+        return ""
+    v.sort(key=lambda a: -a[0])
+    satir = "".join(
+        f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
+        f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{e(s[0])}</b></td>"
+        f"<td class='oran'>{o:.2f}<br><small>100 TL'den {100 * d:.0f} TL</small></td><td class='risk'>{risk(s[2])}</td></tr>"
+        for d, m, s, o in v[:adet])
+    deger = sum(1 for d, *_ in v if d >= 1)
+    return ("<section><h2>İddaa'da tek oynanabilen en az kayıplı bahisler</h2><p><small>Oranın altındaki sayı: bu bahse "
+            "100 TL yatırırsan, ihtimaller doğruysa uzun vadede ortalama ne kadar geri döner. 100 TL'nin üstü “değerli” "
+            f"demektir. Bugün değerli bahis: {deger}.</small></p><table class='bacaklar'>" + satir + "</table></section>")
+
+
+def iddaa_ozeti(havuz):
+    v = [(s[2] * IDDAA[(mac_no(m), s[0])][0]) for m, sec in havuz for s in sec
+         if (mac_no(m), s[0]) in IDDAA and not s[7]]
+    if len(v) < 20:
+        return None
+    return sum(v) / len(v), sum(x >= 1 for x in v), len(v)
 
 
 def avrupa_istatistik(bolum, ham):
@@ -3570,6 +3752,7 @@ def calistir(a):
     if not a.klasor:  # hakem, kart tahminine katıldığı için tahminlerden önce
         tff_ekle([(m, []) for m in gelecek], detay)
     havuz = adaylar(gelecek, stats, detay, ham)
+    iddaa_esle(havuz, a.klasor)
     haberleri_topla(havuz, a.klasor)
     if not a.klasor:
         hava_durumu(havuz)
@@ -3610,12 +3793,14 @@ def calistir(a):
         govde += mantik_bolumu(bolum, ham, detay)
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
-    govde = gunun_yorumu(havuz, ozet, kayit, detay) + degisenler(havuz, a.klasor, simdi) + govde
+    govde = (gunun_yorumu(havuz, ozet, kayit, detay) + degisenler(havuz, a.klasor, simdi)
+             + iddaa_tekleri(havuz, detay) + govde)
     if not a.klasor:
         yz = yz_anahtari(False)
         if yz:
             govde = yz_bolumu(kayit, yz, simdi) + govde
-    veri = {mac_no(m): [[s[0], s[1], round(s[2], 4), s[4], int(s[7]), s[5]] for s in sec] for m, sec in havuz}
+    veri = {mac_no(m): [[s[0], s[1], round(s[2], 4), s[4], int(s[7]), s[5], IDDAA.get((mac_no(m), s[0]), (0,))[0]]
+                        for s in sec] for m, sec in havuz}
     adlar = {mac_no(m): f"{m['Date']} {m['Time']} · {m['HomeTeam']} - {m['AwayTeam']} ({LIGLER[m['Div']]})"
              for m, _ in sorted(havuz, key=lambda a: (tarih(a[0]["Date"]), a[0]["Time"]))}
     kimlik = {mac_no(m): f"{m['Date']}|{m['HomeTeam']}|{m['AwayTeam']}".replace("'", "’") for m, _ in havuz}
