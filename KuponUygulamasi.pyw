@@ -344,6 +344,9 @@ class Detay:
             el = elo_beklenti(ev, dep, st[1] + st[2])
             if el:  # 5-6 Avrupa maçı yerine aynı cetveldeki güç puanı
                 l1, l2 = 0.9 * el[0] + 0.1 * l1, 0.9 * el[1] + 0.1 * l2
+            pb = piyasa_beklentisi(m) if m.get("oran") else None
+            if pb:  # oranlar varsa (takımları en iyi tanıyan kaynak) beklentinin %80'i oranlardan
+                l1, l2 = 0.8 * pb[0] + 0.2 * l1, 0.8 * pb[1] + 0.2 * l2
         bos = (0, 0, [])
         es, ds = self.sakat.get((lig, ev), bos), self.sakat.get((lig, dep), bos)
         once = (l1, l2)
@@ -782,12 +785,55 @@ ELO = {}  # takım adı (bizdeki yazım) -> ClubElo güç puanı
 ELO_BILGI = {"tarih": "", "kaynak": ""}
 
 
-def _elo_anahtar(ad):
-    k = ad_anahtari(ad, True)
-    return k, k.replace("ae", "a").replace("oe", "o").replace("ue", "u")
+_ELO_HARF = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "ß": "ss", "đ": "d", "Đ": "D", "ł": "l", "Ł": "L"})
+# ClubElo ve açık veri setindeki kısa yazımlar (ör. “Ath Madrid”, “Sp Lisbon”) -> bizim sade anahtarımız
+_ELO_TAKMA = {"ath madrid": "atletico madrid", "atletico": "atletico madrid", "lisbon": "sporting",
+              "man united": "manchester united", "dortmund": "borussia dortmund", "betis": "real betis",
+              "real betis balompie": "real betis", "sociedad": "real sociedad", "olympiakos": "olympiacos",
+              "nijmegen": "nec", "n e c": "nec", "st gilloise": "union st gilloise", "st gillis": "union st gilloise",
+              "st truiden": "sint truidense", "psv eindhoven": "psv", "aek athens": "aek", "u craiova": "craiova",
+              "lech poznan": "lech", "ath bilbao": "athletic bilbao", "athletic": "athletic bilbao",
+              "slavia praha": "slavia prague", "sparta praha": "sparta prague", "plzen": "viktoria plzen",
+              "dinamo zagreb": "dinamo", "l red imps": "lincoln red imps", "lincoln": "lincoln red imps"}
 
 
-def elo_yukle(adlar, klasor):
+def _elo_anahtar(ad, bizim=True):
+    """Bizim adlarımızda “Paris” Avrupa kupalarında PSG'dir; ClubElo adlarında “Paris” Paris FC olabilir."""
+    k = ad_anahtari(ad.translate(_ELO_HARF), bizim)
+    k = _ELO_TAKMA.get(k, k)
+    k2 = k.replace("ae", "a").replace("oe", "o").replace("ue", "u")
+    return list(dict.fromkeys((k, _ELO_TAKMA.get(k2, k2))))
+
+
+def elo_esle(bizim, elo_adlari):
+    """Bizim takım adlarımız -> ClubElo'daki adı. Önce sade anahtar birebir ve tek kulübe çıkıyorsa; yoksa tek ve
+    belirgin bir benzerlik (iki yönde de tek aday)."""
+    anahtar = {}
+    for ad in elo_adlari:
+        for k in _elo_anahtar(ad, False):
+            anahtar.setdefault(k, set()).add(ad)
+    esle = {}
+    for t in bizim:
+        b = next((anahtar[k] for k in _elo_anahtar(t) if len(anahtar.get(k, ())) == 1), None)
+        if b:
+            esle[t] = next(iter(b))
+    kalan = [t for t in bizim if t not in esle]
+    if kalan:
+        kullanilan = set(esle.values())
+        serbest = [a for a in elo_adlari if a not in kullanilan]
+        aday = {}
+        for a, ts in ad_esle(serbest, kalan, True).items():  # kısa yazım bizde (ör. “PSV” / “PSV Eindhoven”)
+            for t in ts:
+                aday.setdefault(t, set()).add(a)
+        # kısa yazım ClubElo'da (ör. “Hajduk” / “Hajduk Split”); “Paris” gibi Avrupa'da başka anlama gelen ad hariç
+        for t, es in ad_esle([t for t in kalan if t not in aday and ad_anahtari(t) == ad_anahtari(t, True)],
+                             serbest).items():
+            aday.setdefault(t, set()).update(es)
+        esle.update({t: next(iter(a)) for t, a in aday.items() if len(a) == 1})
+    return esle
+
+
+def elo_yukle(adlar, klasor, ham=None, kod=None):
     """ClubElo (ücretsiz, anahtarsız): bütün Avrupa kulüplerinin aynı cetveldeki güç puanı. Avrupa kupalarında
     takımları farklı liglerden olduğu için 5-6 Avrupa maçından tanımak yanıltıyor; 2012-2026 sınamasında 5-6 maçlık
     model maç başına -1.138, Elo -1.013 log-olabilirlik verdi. Günlük liste önbelleğe alınır (site kapalıysa 7 güne
@@ -826,6 +872,11 @@ def elo_yukle(adlar, klasor):
             ELO_BILGI.update(tarih=datetime.fromtimestamp(onbellek.stat().st_mtime).date().isoformat(),
                              kaynak="ClubElo (önbellek)")
     if not satirlar:
+        if ham is not None:
+            kendi, t_ = kendi_elo(ham, kod, klasor)
+            if kendi:
+                ELO.update({t: v for t, v in kendi.items() if t in set(adlar)})
+                ELO_BILGI.update(kaynak=f"kendi hesabımız (ClubElo {t_} + bu sezonun maçları)", tarih="")
         return
     puan = {}
     for x in csv.DictReader(io.StringIO(satirlar)):
@@ -833,20 +884,94 @@ def elo_yukle(adlar, klasor):
             puan[x.get("Club") or x.get("club")] = float(x.get("Elo") or x.get("elo"))
         except (TypeError, ValueError):
             continue
-    anahtar = {}
-    for ad, e in puan.items():
-        for k in _elo_anahtar(ad):
-            anahtar.setdefault(k, []).append(e)
-    kalan = []
-    for t in set(adlar):
-        bulundu = next((anahtar[k] for k in _elo_anahtar(t) if k in anahtar and len(anahtar[k]) == 1), None)
-        if bulundu:
-            ELO[t] = bulundu[0]
-        else:
-            kalan.append(t)
-    for t, es in ad_esle(kalan, list(puan), True).items():
-        if len(es) == 1:
-            ELO[t] = puan[es[0]]
+    ELO.update({t: puan[a] for t, a in elo_esle(set(adlar), list(puan)).items()})
+
+
+ELO_TOHUM_ADRES = ("https://raw.githubusercontent.com/xgabora/Club-Football-Match-Data-2000-2025/main/data/"
+                   "EloRatings.csv")
+
+
+def elo_tohumu(klasor):
+    """ClubElo'nun açık veri setindeki son puanları (kulüp -> puan, tarih); haftada bir yenilenir."""
+    dosya = (Path(klasor) if klasor else veri_klasoru()) / "elo_tohum.json"
+    try:
+        v = json.loads(dosya.read_text(encoding="utf-8"))
+        if klasor or time.time() - dosya.stat().st_mtime < 7 * 86400:
+            return v["puan"], v["tarih"]
+    except Exception:
+        v = None
+    if klasor:
+        return {}, ""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(ELO_TOHUM_ADRES, headers={"User-Agent": "kupon-uygulamasi"}),
+                                    timeout=60) as r:
+            ham_ = r.read().decode("utf-8", errors="replace")
+        son, puan = "", {}
+        for x in csv.DictReader(io.StringIO(ham_)):
+            if x["date"] > son:
+                son, puan = x["date"], {}
+            if x["date"] == son:
+                puan[x["club"]] = float(x["elo"])
+        dosya.write_text(json.dumps({"tarih": son, "puan": puan}, ensure_ascii=False), encoding="utf-8")
+        return puan, son
+    except Exception:
+        return (v["puan"], v["tarih"]) if v else ({}, "")
+
+
+def kendi_elo(ham, kod, klasor):
+    """ClubElo'ya ulaşılamadığında: açık veri setindeki son ClubElo puanları, bu sezonun o tarihten sonraki bütün
+    maçlarıyla (bizdeki ligler ve Avrupa kupaları) ClubElo yöntemiyle güncellenir (K=20, ev avantajı 65, gol farkı
+    çarpanı). Başlangıç puanı olmayan kulübe puan verilmez."""
+    tohum, tarih_ = elo_tohumu(klasor)
+    if not tohum:
+        return {}, ""
+    maclar, lig_adlari = [], {}
+    for lig in set(ham) | set(AVRUPA) | set(YURTICI_ADAY):
+        rs = ham.get(lig)
+        if rs is None:
+            try:
+                rs = sonuclar(lig, kod, klasor, 2)
+            except Exception:
+                rs = []
+        rs = [r for r in rs if sayi(r.get("FTHG")) is not None and tarih(r["Date"])]
+        maclar += [(tarih(r["Date"]), r) for r in rs]
+        lig_adlari[lig] = {t for r in rs for t in (r["HomeTeam"], r["AwayTeam"])}
+    maclar.sort(key=lambda z: z[0])
+    adlar = {t for _, r in maclar for t in (r["HomeTeam"], r["AwayTeam"])}
+    esle = elo_esle(adlar, list(tohum))
+    # Avrupa'daki adı doğrudan eşlenemeyen kulüp, ligdeki adı üzerinden bağlanır (kupa takvimindeki eşleştirmeyle aynı)
+    avr_ad = {t for lig in AVRUPA for t in lig_adlari.get(lig, ())} - set(esle)
+    for lig in YURTICI_ADAY:
+        if not avr_ad:
+            break
+        for t, karsilik in ad_esle(lig_adlari.get(lig, set()), avr_ad, True).items():
+            if t in esle:
+                for ta in karsilik:
+                    esle.setdefault(ta, esle[t])
+                avr_ad -= set(karsilik)
+    # Aynı kulübün ligdeki ve Avrupa'daki yazımı farklı olabilir (ör. “Paris Saint-Germain” / “Paris”): ikisi de
+    # aynı ClubElo kulübüne bağlanıp tek puan üzerinden güncellenir. Başlangıç puanı olmayan kulüp (veri setinde
+    # ülkesi yok) rakip olarak 1450'den hesaba katılır ama kendisine puan verilmez: sınanmamış bir tahmin olurdu.
+    kulup = {t: esle.get(t, "§" + t) for t in adlar}
+    puan = {esle[t]: tohum[esle[t]] for t in esle}
+    say = Counter()
+    sinir = date.fromisoformat(tarih_) if tarih_ else date(2000, 1, 1)
+    gorulen = set()
+    for d, r in maclar:
+        ev, dep = kulup[r["HomeTeam"]], kulup[r["AwayTeam"]]
+        if d <= sinir or (d, ev, dep) in gorulen:
+            continue
+        gorulen.add((d, ev, dep))
+        pe, pd = puan.get(ev, 1450.0), puan.get(dep, 1450.0)
+        h, a = sayi(r["FTHG"]), sayi(r["FTAG"])
+        beklenen = 1 / (1 + 10 ** (-(pe + 65 - pd) / 400))
+        fark = abs(h - a)
+        carpan = 1 if fark <= 1 else 1.5 if fark == 2 else (11 + fark) / 8
+        oynama = 20 * carpan * ((1 if h > a else 0.5 if h == a else 0) - beklenen)
+        puan[ev], puan[dep] = pe + oynama, pd - oynama
+        say[ev] += 1
+        say[dep] += 1
+    return {t: puan[k] for t, k in kulup.items() if t in esle and k in puan}, tarih_
 
 
 def elo_beklenti(ev, dep, toplam):
@@ -1725,6 +1850,7 @@ def golcusuz_notu(ad, takim, oynanan, lig_maclari, resmi11):
 
 
 HAKEM_ON = 15
+TFF_KAYIT = []  # Süper Lig'in oynanmış maçları (hakem, sarı kart): Avrupa'daki Türk hakemleri için de kullanılır
 
 
 def tff_ekle(havuz, detay, al=tff_al, dizin=None):
@@ -1739,6 +1865,8 @@ def tff_ekle(havuz, detay, al=tff_al, dizin=None):
         return
     gun = lambda v: datetime.strptime(v["tarih"], "%d.%m.%Y").date() if v["tarih"] else date.min
     oynanan.sort(key=gun)
+    TFF_KAYIT[:] = [{"tarih": gun(v), "ev": v["ev"], "dep": v["dep"], "hakem": v["hakem"], "sari": v["sari"],
+                     "oynandi": True, "kaynak": "TFF"} for v in oynanan if v.get("hakem") and v["tarih"]]
     lig_sari = sum(v["sari"] for v in oynanan) / max(1, len(oynanan))
     # Az maçta 1'e yaklaşan hakem katsayısı (15 maçlık ön değer; 85 maçta sınandı)
     carpan = lambda v: (sum(x["sari"] for x in v) + HAKEM_ON * lig_sari) / ((len(v) + HAKEM_ON) * lig_sari)
@@ -1796,6 +1924,260 @@ def tff_ekle(havuz, detay, al=tff_al, dizin=None):
             notlar += golcusuz_notu(ad, takim, oynanan, detay.tum.get("T1", []) if detay else [],
                                     bu["ilk11"][i] if bu and len(bu["ilk11"][i]) == 11 else None)
         m["tff"] = notlar
+
+
+# ---- Diğer liglerin hakemleri ----
+# İngiltere ve İskoçya: football-data.co.uk (anahtarsız; sonuçlarda ve fikstürde hakem yazılı, kartlar da var)
+# İspanya, İtalya, Almanya, Fransa, Hollanda, Portekiz: football-data.org (ücretsiz anahtar: fd.txt / FD_ANAHTAR);
+#   kartlar bizim maç verimizden aynı gün ve aynı takımlarla eşlenir
+# Avrupa kupaları: UEFA'nın resmi maç servisi (anahtarsız): açıklanan hakem; kart eğilimi ligdeki maçlarından
+FDCO = "https://www.football-data.co.uk"
+FDCO_LIG = ("E0", "E1", "E2", "E3", "SC0")
+FDORG = "https://api.football-data.org/v4/competitions/{}/matches?season={}"
+FDORG_LIG = {"SP1": "PD", "I1": "SA", "D1": "BL1", "F1": "FL1", "N1": "DED", "P1": "PPL"}
+UEFA_MAC = ("https://match.uefa.com/v5/matches?competitionId={}&seasonYear={}&fromDate={}&toDate={}"
+            "&order=ASC&offset=0&limit=100")
+UEFA_KOD = {"UCL": 1, "UEL": 14, "UECL": 2019}
+HAKEM_BILGI = {"hata": [], "sinama": {}, "kaynak": Counter(), "anahtar": None}
+
+
+def fd_anahtari():
+    """football-data.org ücretsiz anahtarı: football-data.org/client/register adresinden e-postayla gelir."""
+    dosya = veri_klasoru() / "fd.txt"
+    try:
+        return dosya.read_text(encoding="utf-8").strip() if dosya.exists() else ""
+    except Exception:
+        return ""
+
+
+def hakem_anahtari(ad):
+    """“M Oliver” ile “Michael Oliver” aynı hakem sayılır: adın baş harfi + soyadı."""
+    s = unicodedata.normalize("NFKD", str(ad).translate(_ELO_HARF).replace("ı", "i").replace("İ", "I"))
+    w = re.findall(r"[a-z]+", s.encode("ascii", "ignore").decode().lower())
+    return f"{w[0][0]} {w[-1]}" if len(w) >= 2 else (w[0] if w else "")
+
+
+def _ayni_takim(a, b):
+    """Aynı lig ve aynı gün içinde iki kaynağın takım adı aynı takımı mı gösteriyor."""
+    ka, kb = ad_anahtari(a, True), ad_anahtari(b, True)
+    if ka == kb:
+        return True
+    sec = lambda k: {w for w in k.split() if len(w) >= 4 and w not in _GENEL}
+    return bool(sec(ka) & sec(kb))
+
+
+def _hakem_indir(url, klasor, dosya, baslik=None):
+    if klasor:
+        return (Path(klasor) / dosya).read_bytes()
+    istek = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)",
+                                                 **(baslik or {})})
+    with urllib.request.urlopen(istek, timeout=30) as r:
+        return r.read()
+
+
+def _csv_coz(b):
+    for kod_ in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return list(csv.DictReader(io.StringIO(b.decode(kod_))))
+        except UnicodeDecodeError:
+            continue
+    return []
+
+
+def hakem_kayitlari(gelecek, ham, kod, klasor):
+    """lig -> bu sezonun maçları: {tarih, ev, dep, hakem, sari (None: bilinmiyor), oynandi, kaynak}."""
+    ligler = {m["Div"] for m in gelecek}
+    kayit, hata = {}, HAKEM_BILGI["hata"]
+    fdco = [l for l in FDCO_LIG if l in ligler]
+    if fdco:
+        try:
+            fik = _csv_coz(_hakem_indir(f"{FDCO}/fixtures.csv", klasor, "fdco_fixtures.csv"))
+        except Exception as h:
+            fik = []
+            hata.append(f"football-data.co.uk fikstür: {h}")
+        for l in fdco:
+            try:
+                sat = _csv_coz(_hakem_indir(f"{FDCO}/mmz4281/{kod}/{l}.csv", klasor, f"fdco_{l}.csv"))
+            except Exception as h:
+                sat = []
+                hata.append(f"football-data.co.uk {l}: {h}")
+            v = []
+            for x in sat + [y for y in fik if y.get("Div") == l]:
+                g, ad = tarih((x.get("Date") or "").strip()), (x.get("Referee") or "").strip()
+                if not g or not ad:
+                    continue
+                oyn = sayi(x.get("FTHG")) is not None
+                hy, ay = sayi(x.get("HY")), sayi(x.get("AY"))
+                v.append({"tarih": g, "ev": x.get("HomeTeam") or "", "dep": x.get("AwayTeam") or "", "hakem": ad,
+                          "sari": hy + ay if oyn and hy is not None and ay is not None else None, "oynandi": oyn,
+                          "kaynak": "football-data.co.uk"})
+            if v:
+                kayit[l] = v
+    fd = [l for l in FDORG_LIG if l in ligler]
+    anahtar = ("test" if (Path(klasor) / f"fdorg_{FDORG_LIG[fd[0]]}.json").exists() else "") if klasor and fd \
+        else fd_anahtari()
+    HAKEM_BILGI["anahtar"] = bool(anahtar)
+    for l in fd if anahtar else []:
+        try:
+            j = json.loads(_hakem_indir(FDORG.format(FDORG_LIG[l], 2000 + int(kod[:2])), klasor,
+                                        f"fdorg_{FDORG_LIG[l]}.json", {"X-Auth-Token": anahtar}))
+        except Exception as h:
+            hata.append(f"football-data.org {FDORG_LIG[l]}: {str(h)[:120]}")
+            if "403" in str(h) or "401" in str(h):
+                break  # anahtar geçersiz ya da bu lig ücretsiz pakette yok: ötekileri boşuna deneme
+            continue
+        v = []
+        for x in j.get("matches") or []:
+            ad = next((r.get("name") for r in x.get("referees") or []
+                       if r.get("type") == "REFEREE" and r.get("name")), None)
+            try:
+                g = date.fromisoformat(str(x.get("utcDate") or "")[:10])
+            except ValueError:
+                continue
+            if ad:
+                v.append({"tarih": g, "ev": (x.get("homeTeam") or {}).get("name") or "",
+                          "dep": (x.get("awayTeam") or {}).get("name") or "", "hakem": ad, "sari": None,
+                          "oynandi": x.get("status") == "FINISHED", "kaynak": "football-data.org"})
+        if v:
+            kayit[l] = v
+    for l in AVRUPA:
+        gunler = sorted(g for g in (tarih(m["Date"]) for m in gelecek if m["Div"] == l) if g)
+        if not gunler:
+            continue
+        try:
+            j = json.loads(_hakem_indir(UEFA_MAC.format(UEFA_KOD[l], 2000 + int(kod[2:]), gunler[0] - timedelta(days=1),
+                                                        gunler[-1] + timedelta(days=1)), klasor, f"uefa_{l}.json"))
+        except Exception as h:
+            hata.append(f"UEFA {l}: {str(h)[:120]}")
+            continue
+        v = []
+        for x in j if isinstance(j, list) else (j.get("data") or j.get("matches") or []):
+            ad = next((((r.get("person") or {}).get("translations") or {}).get("name", {}).get("EN")
+                       for r in x.get("referees") or [] if r.get("role") == "REFEREE"), None)
+            try:
+                g = date.fromisoformat(str((x.get("kickOffTime") or {}).get("date") or "")[:10])
+            except ValueError:
+                continue
+            if ad:
+                v.append({"tarih": g, "ev": (x.get("homeTeam") or {}).get("internationalName") or "",
+                          "dep": (x.get("awayTeam") or {}).get("internationalName") or "", "hakem": ad,
+                          "sari": None, "oynandi": x.get("status") == "FINISHED", "kaynak": "UEFA"})
+        if v:
+            kayit[l] = v
+    # sarı kartı yazmayan kaynakların oynanmış maçlarına kartı bizim maç verimizden ekle
+    for l, v in kayit.items():
+        gun = {}
+        for r in ham.get(l) or []:
+            if tarih(r["Date"]):
+                gun.setdefault(tarih(r["Date"]), []).append(r)
+        for k in v:
+            if not k["oynandi"] or k["sari"] is not None:
+                continue
+            r = next((r for d in (0, -1, 1) for r in gun.get(k["tarih"] + timedelta(days=d), [])
+                      if _ayni_takim(r["HomeTeam"], k["ev"]) and _ayni_takim(r["AwayTeam"], k["dep"])), None)
+            if r and sayi(r.get("HY")) is not None and sayi(r.get("AY")) is not None:
+                k["sari"] = sayi(r["HY"]) + sayi(r["AY"])
+    if TFF_KAYIT:
+        kayit["T1"] = list(TFF_KAYIT)
+    for l, v in kayit.items():
+        HAKEM_BILGI["kaynak"][v[0]["kaynak"]] += 1
+    return kayit
+
+
+def hakem_ortalamalari(kayit, ham):
+    """Lig -> bu sezon maç başına sarı kart (hakem kaynağının kendi sayımı; azsa bizim maç verimiz)."""
+    ort = {}
+    for l, v in kayit.items():
+        s_ = [k["sari"] for k in v if k["sari"] is not None]
+        if len(s_) < 20:
+            s_ = [sayi(r.get("HY")) + sayi(r.get("AY")) for r in ham.get(l) or []
+                  if sayi(r.get("HY")) is not None and sayi(r.get("AY")) is not None]
+        if len(s_) >= 20 and sum(s_):
+            ort[l] = sum(s_) / len(s_)
+    return ort
+
+
+def hakem_carpani(v):
+    """v: [(sarı, o maçın lig ortalaması)]. Az maçta 1'e yaklaşan katsayı (TFF ile aynı, 15 maçlık ön değer)."""
+    if not v:
+        return 1.0
+    e_ = sum(b for _, b in v) / len(v)
+    return (sum(a for a, _ in v) + HAKEM_ON * e_) / (sum(b for _, b in v) + HAKEM_ON * e_)
+
+
+def hakem_sinamasi(kayit, ort):
+    """Bu sezonun maçlarında, sırayla ve yalnız o güne kadarki bilgiyle: sarı kartı lig ortalaması mı, hakem katsayılı
+    ortalama mı daha iyi tahmin etti. Lig -> (maç başına Poisson log-olabilirlik farkı toplamı, maç sayısı)."""
+    tum = sorted((k["tarih"], l, hakem_anahtari(k["hakem"]), k["sari"]) for l, v in kayit.items() if l in ort
+                 for k in v if k["sari"] is not None)
+    once, top, say, sonuc = {}, Counter(), Counter(), {}
+    for _, l, h, y in tum:
+        if say[l] >= 10:
+            mu0 = top[l] / say[l]
+            if say[l] >= 30 and once.get(h) and mu0 > 0:
+                mu1 = mu0 * hakem_carpani(once[h])
+                f, n = sonuc.get(l, (0.0, 0))
+                sonuc[l] = (f + y * math.log(mu1 / mu0) - (mu1 - mu0), n + 1)
+            once.setdefault(h, []).append((y, mu0))
+        top[l] += y
+        say[l] += 1
+    return sonuc
+
+
+def hakem_ekle(gelecek, ham, kod, klasor):
+    """Süper Lig dışındaki maçlara açıklanan hakemi ve bu sezonki kart eğilimini ekler. Katsayı kart tahminine,
+    yalnız o ligde (az maçlı ligde bütün liglerde) sezon içi sınama iyileşme gösterdiyse katılır."""
+    HAKEM_BILGI.update(hata=[], sinama={}, kaynak=Counter(), anahtar=None)
+    kayit = hakem_kayitlari(gelecek, ham, kod, klasor)
+    if not kayit:
+        return 0
+    ort = hakem_ortalamalari(kayit, ham)
+    sinama = hakem_sinamasi(kayit, ort)
+    HAKEM_BILGI["sinama"] = sinama
+    genel = (sum(f for f, _ in sinama.values()), sum(n for _, n in sinama.values()))
+
+    def uygula(l):
+        f, n = sinama.get(l, (0.0, 0))
+        if n >= 30:
+            return f >= 0
+        return genel[0] >= 0 if genel[1] >= 30 else True  # yöntem Süper Lig'de sınandı (85 maç)
+
+    gecmis = {}
+    for l, v in kayit.items():
+        for k in v:
+            if l in ort and k["sari"] is not None:
+                gecmis.setdefault(hakem_anahtari(k["hakem"]), []).append((l, k["sari"], ort[l]))
+    bulunan = 0
+    for m in gelecek:
+        l, g = m["Div"], tarih(m["Date"])
+        if l == "T1" or l not in kayit or not g:
+            continue
+        aday = [k for k in kayit[l] if abs((k["tarih"] - g).days) <= 1
+                and _ayni_takim(k["ev"], m["HomeTeam"]) and _ayni_takim(k["dep"], m["AwayTeam"])]
+        if not aday:
+            continue
+        k = min(aday, key=lambda k: abs((k["tarih"] - g).days))
+        v = gecmis.get(hakem_anahtari(k["hakem"]), [])
+        m["hakem"] = k["hakem"]
+        bulunan += 1
+        yazi = f"Hakem ({k['kaynak']}): {k['hakem']}."
+        if v:
+            dagilim = Counter(LIGLER.get(x[0], x[0]) for x in v)
+            yazi += (f" Bu sezon yönettiği {len(v)} maçta ({', '.join(f'{a} {b}' for a, b in dagilim.most_common())}) "
+                     f"maç başına {sum(x[1] for x in v) / len(v):.1f} sarı kart; aynı maçlarda ligin ortalaması "
+                     f"{sum(x[2] for x in v) / len(v):.1f}.")
+            c = hakem_carpani([(x[1], x[2]) for x in v])
+            if l in AVRUPA:
+                yazi += " Avrupa maçlarında kart verimiz olmadığı için yüzdeye katılmadı."
+            elif uygula(l):
+                m["hakem_carpan"] = c
+                yazi += f" Kart tahminine az maçta küçültülerek katıldı (etki %{(c - 1) * 100:+.0f})."
+            else:
+                yazi += " Bu ligde hakem etkisi sezon içi sınamada tahmini iyileştirmediği için yüzdeye katılmadı."
+        else:
+            yazi += " Bu sezon kart verisi olan maçı yok; yüzdeye katılmadı."
+        m["hakem_not"] = [yazi]
+    return bulunan
 
 
 # ---- bigballsdata.com: 5 büyük ligde açıklanan ilk 11'ler (ücretsiz anahtar) ----
@@ -2031,10 +2413,10 @@ def mac_dosyasi(detay, m):
             notlar.append(f"{t} devam eden serileri: " + ", ".join(v) + ".")
     if m.get("hava"):
         notlar.append("Maç saatinde hava (Open-Meteo): " + m["hava"] + ".")
-    notlar += m.get("tff", []) + m.get("ilk11_resmi", [])
+    notlar += m.get("tff", []) + m.get("hakem_not", []) + m.get("ilk11_resmi", [])
     for t in (ev, dep):
         notlar += detay.oyuncu.get((m["Div"], t), [])
-    eksik = [] if m.get("tff") else ["hakem"]
+    eksik = [] if m.get("tff") or m.get("hakem") else ["hakem"]
     for t in (ev, dep):
         x, n = detay.xg.get((m["Div"], t)), len(detay.gecmis.get((m["Div"], t), []))
         if x and n:
@@ -2112,8 +2494,8 @@ def anlati(detay, m, s):
             yazi.append("Bu lig için xG verisi yok; az maça dayanan ortalamalar kesin sayılmaz.")
         if m.get("hava"):
             yazi.append(f"Maç saatinde hava: {m['hava']}.")
-    if m.get("tff"):
-        yazi.append(m["tff"][0])
+    if m.get("tff") or m.get("hakem_not"):
+        yazi.append((m.get("tff") or m["hakem_not"])[0])
     if m.get("ilk11_resmi"):
         yazi.append("İlk 11 yayınlandı; maç tablosundan kontrol et.")
         tam = all((m["Div"], t) in detay.kadro and (m["Div"], t) not in detay.yalniz_isim for t in (ev, dep))
@@ -2578,8 +2960,8 @@ def kisa_gerekce(detay, m, s):
         alan = "Korner" if "korner" in ad.lower() else "Sarı kart" if "sarı kart" in ad.lower() else "İsabetli şut"
         if e_ and d_ and e_.get(alan, "-") != "-" and d_.get(alan, "-") != "-":
             ozel = f"Maç başına {alan.lower()}: {ev} evinde {e_[alan]}, {dep} deplasmanda {d_[alan]}."
-            if alan == "Sarı kart" and m.get("tff"):
-                ozel += " " + m["tff"][0]
+            if alan == "Sarı kart" and (m.get("tff") or m.get("hakem_not")):
+                ozel += " " + (m.get("tff") or m["hakem_not"])[0]
     elif s[5] == 0 or ad.startswith(("Maç sonucu", "Çifte şans", "Handikap", "İlk yarı/Maç")):
         tablo_, sira = puan_tablosu(maclar)
         if ev in tablo_ and dep in tablo_ and m["Div"] not in AVRUPA:
@@ -3366,13 +3748,33 @@ def hakem_sekmesi(havuz, detay):
     tablo_ = "".join(
         f"<tr><td>{e(h)}</td><td>{n}</td><td>{sari:.1f}</td><td>{kirmizi:.2f}</td><td>{gol:.1f}</td>"
         f"<td>%{(c - 1) * 100:+.0f}</td></tr>" for h, n, sari, kirmizi, gol, c in detay.hakemler)
+    diger = "".join(
+        f"<li>{e(m['Date'])} {e(LIGLER.get(m['Div'], m['Div']))}: {e(m['HomeTeam'])} - {e(m['AwayTeam'])}: "
+        f"<b>{e(m['hakem'])}</b>"
+        + (f" · kart beklentisi %{(m['hakem_carpan'] - 1) * 100:+.0f}" if m.get("hakem_carpan") else "") + "</li>"
+        for m, _ in sorted(havuz, key=lambda x: (tarih(x[0]["Date"]) or date.max, x[0]["Div"]))
+        if m["Div"] != "T1" and m.get("hakem"))
+    sinama = HAKEM_BILGI.get("sinama") or {}
+    sin_ = ", ".join(f"{e(LIGLER.get(l, l))} {'iyileştirdi' if f >= 0 else 'iyileştirmedi'} ({n} maç)"
+                     for l, (f, n) in sorted(sinama.items()) if n >= 10)
+    anahtar_notu = ("" if HAKEM_BILGI.get("anahtar") is not False else
+                    " İspanya, İtalya, Almanya ve Fransa hakemleri için ücretsiz football-data.org anahtarı gerekiyor "
+                    "(NASIL.txt).")
     return ("<section><h2>Süper Lig hakemleri</h2>"
             "<p><small>Kaynak: TFF. <b>Etki</b>, o hakemin maçında sarı kart beklentisinin ne kadar değiştirildiğidir; "
             "az maç yöneten hakemde etki küçük tutulur. 85 maçlık sınamada tahmini biraz iyileştirdi, ama örnek az."
             "</small></p>" + (f"<ul>{maclar}</ul>" if maclar else "<p>Yaklaşan Süper Lig maçı yok.</p>")
             + (f"<p><small>Lig ortalaması maç başına {detay.lig_sari:.1f} sarı.</small></p><div style='overflow-x:auto'>"
                "<table><tr><th>Hakem</th><th>Maç</th><th>Sarı</th><th>Kırmızı</th><th>Gol</th><th>Etki</th></tr>"
-               f"{tablo_}</table></div>" if tablo_ else "<p>Hakem verisi alınamadı.</p>") + "</section>")
+               f"{tablo_}</table></div>" if tablo_ else "<p>Hakem verisi alınamadı.</p>") + "</section>"
+            + "<section><h2>Diğer liglerin hakemleri</h2>"
+            "<p><small>Kaynaklar: İngiltere ve İskoçya için football-data.co.uk, İspanya, İtalya, Almanya, Fransa, Hollanda "
+            "ve Portekiz için football-data.org, Avrupa kupaları için UEFA'nın resmi sitesi. Kart eğilimi bu sezonun "
+            "maçlarından hesaplanır; Süper Lig'deki gibi az maçta küçültülür. Bir ligde katsayı, ancak bu sezon sırayla "
+            "yapılan sınamada kart tahminini iyileştirdiyse yüzdeye katılır."
+            + (f" Sınama: {sin_}." if sin_ else "") + anahtar_notu + "</small></p>"
+            + (f"<ul>{diger}</ul>" if diger else "<p>Yaklaşan maçların hakemi henüz açıklanmadı ya da alınamadı.</p>")
+            + "</section>")
 
 
 def sonuc_verisi(ham, bugun):
@@ -3833,10 +4235,11 @@ _DUR = set("fc cf sc ac as afc rc rcd sv vfb vfl losc rb cd ud sd ss us de del l
 _GENEL = set("united city town athletic atletico rovers wanderers county real sporting olympique dynamo dinamo deportivo "
              "vitoria racing union inter borussia eintracht hamburger red star saint st new royal sparta slavia".split())
 _EK = set("city united town rotterdam vigo viseu athletic albion rovers county hotspur wanderers".split())
-_TAKMA = {"atleti": "atletico madrid", "psg": "paris saint germain", "inter": "internazionale",
+_TAKMA = {"atleti": "atletico madrid", "psg": "paris saint germain", "paris sg": "paris saint germain",
+          "inter": "internazionale",
           "bayern munchen": "bayern munich", "b dortmund": "borussia dortmund", "olympique lyonnais": "lyon",
           "olympique marseille": "marseille", "crvena zvezda": "red star belgrade", "man utd": "manchester united",
-          "man city": "manchester city", "leverkusen": "bayer leverkusen", "m gladbach": "borussia monchengladbach",
+          "man city": "manchester city", "man united": "manchester united", "leverkusen": "bayer leverkusen", "m gladbach": "borussia monchengladbach",
           "nott m forest": "nottingham forest", "spurs": "tottenham", "tottenham hotspur": "tottenham",
           "wolves": "wolverhampton", "copenhagen": "kobenhavn", "f c kobenhavn": "kobenhavn", "az alkmaar": "az",
           "union sg": "union st gilloise", "s bratislava": "slovan bratislava", "sheff utd": "sheffield united",
@@ -5946,12 +6349,26 @@ def calistir(a):
     if not a.klasor:  # hakem, kart tahminine katıldığı için tahminlerden önce
         tff_ekle([(m, []) for m in gelecek], detay)
     try:
+        n_ = hakem_ekle(gelecek, ham, kod, a.klasor)
+        if not a.klasor:
+            sin_ = ", ".join(f"{l} {f / n:+.3f}/maç ({n} maç)" for l, (f, n) in sorted(HAKEM_BILGI["sinama"].items()))
+            fd_ = [l for l in FDORG_LIG if any(m["Div"] == l for m in gelecek)]
+            print(f"Hakem (Süper Lig dışı): {n_} maçın hakemi bulundu; kaynaklar: "
+                  + (", ".join(f"{k} {v} lig" for k, v in HAKEM_BILGI["kaynak"].items()) or "yok")
+                  + (f"; football-data.org anahtarı {'var' if HAKEM_BILGI['anahtar'] else 'yok (İspanya, İtalya, Almanya, Fransa hakemleri alınmadı)'}"
+                     if fd_ else "")
+                  + (f"; sezon içi sınama (hakemli tahmin - lig ortalaması, + iyi): {sin_}" if sin_ else "")
+                  + (f"; sorun: {' | '.join(HAKEM_BILGI['hata'][:3])}" if HAKEM_BILGI["hata"] else ""))
+    except Exception as h:
+        UYARILAR.append(f"Diğer liglerin hakem bilgisi alınamadı: {h}")
+    try:
         adlar_ = {t for m in gelecek for t in (m["HomeTeam"], m["AwayTeam"])}
         adlar_ |= {t for lg in AVRUPA for r in ham.get(lg, []) for t in (r["HomeTeam"], r["AwayTeam"])}
-        elo_yukle(adlar_, a.klasor)
+        elo_yukle(adlar_, a.klasor, ham, kod)
         avr_ = {t for m in gelecek if m["Div"] in AVRUPA for t in (m["HomeTeam"], m["AwayTeam"])}
         if not a.klasor:
-            print(f"Güç puanı (Elo, {ELO_BILGI['kaynak'] or 'alınamadı: ' + ELO_BILGI.get('hata', '')[:200]} "
+            print(f"Güç puanı (Elo, {ELO_BILGI['kaynak'] or 'alınamadı: ' + ELO_BILGI.get('hata', '')[:200]}"
+                  f"{'' if not ELO_BILGI.get('hata') or 'kendi' not in ELO_BILGI['kaynak'] else ' [ClubElo kapalı]'} "
                   f"{ELO_BILGI['tarih']}): {len(ELO)} takım; "
                   f"Avrupa maçlarındaki {len(avr_)} takımın {sum(1 for t in avr_ if t in ELO)} tanesi eşlendi"
                   + (f" (eşlenemeyenler: {', '.join(sorted(t for t in avr_ if t not in ELO)[:8])})"
