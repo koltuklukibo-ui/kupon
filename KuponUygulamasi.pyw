@@ -3557,9 +3557,9 @@ def gemini_sor(anahtar, soru):
     return metin.strip(), []
 
 
-def yz_sor(anahtar, soru):
+def yz_sor(anahtar, soru, ucretsiz=False):
     """(cevap metni, [(başlık, adres)])"""
-    if anahtar.startswith("AIza"):  # Google Gemini (ücretsiz)
+    if ucretsiz:  # Google Gemini (ücretsiz katman)
         return gemini_sor(anahtar, soru)
     mesajlar = [{"role": "user", "content": soru}]
     metin, kaynaklar = "", {}
@@ -5174,7 +5174,7 @@ def istihbarat_html(m):
             + satir + "</details>")
 
 
-def yz_istihbarat(havuz, anahtar, simdi, sinir=12):
+def yz_istihbarat(havuz, anahtar, simdi, sinir=12, ucretsiz=False):
     """Ücretli ve isteğe bağlı: önemli maçları yapay zekaya web aramasıyla araştırtır, bulguları ve bahis kararlarını
     kupon kurulmadan önce sisteme katar. Her maç bir kez, maça 10 saatten az kala sorulur (haberler daha güncel olur);
     günde en fazla `sinir` maç (masrafı sınırlamak için)."""
@@ -5194,7 +5194,6 @@ def yz_istihbarat(havuz, anahtar, simdi, sinir=12):
         anahtar_ = eski[0] if eski else f"{simdi:%Y-%m-%d}|{m['HomeTeam']}|{m['AwayTeam']}|{m['Date']}"
         adaylar_ = sorted({s[0] for s in sec if 1.2 <= s[1] <= 3.5 and onayli(s)},
                           key=lambda a: -max(x[2] for x in sec if x[0] == a))[:8]
-        ucretsiz = anahtar.startswith("AIza")
         basliklar = sorted({(g, b, u) for g, b, u in HABERLER.get((m["HomeTeam"], m["AwayTeam"]), [])
                             if any(_takim_gecer(t, _sade(b)) for t in (m["HomeTeam"], m["AwayTeam"]))},
                            reverse=True)[:15] if ucretsiz else []
@@ -5217,9 +5216,16 @@ def yz_istihbarat(havuz, anahtar, simdi, sinir=12):
                         '"karar":"KALSIN|ÇIKAR|EMİN DEĞİLİM","neden":"kısa Türkçe gerekçe","kaynak":[başlık numaraları]}]} . '
                         "İlgili bilgi yoksa bulgular boş liste, kararlar EMİN DEĞİLİM olsun.")
                 try:
-                    onbellek[anahtar_] = list(yz_sor(anahtar, soru)) + [[[b, u] for _, b, u in basliklar]]
+                    onbellek[anahtar_] = list(yz_sor(anahtar, soru, True)) + [[[b, u] for _, b, u in basliklar]]
                 except Exception as h:
-                    UYARILAR.append(f"Ücretsiz yapay zeka (Gemini) haberleri okuyamadı: {h}")
+                    ayrinti = ""
+                    if isinstance(h, urllib.error.HTTPError):
+                        try:
+                            ayrinti = json.loads(h.read()).get("error", {}).get("message", "")[:160]
+                        except Exception:
+                            pass
+                    UYARILAR.append(f"Ücretsiz yapay zeka (Gemini) haberleri okuyamadı: {h} {ayrinti}".strip())
+                    print(UYARILAR[-1])
                     break
         if ucretsiz:
             if anahtar_ not in onbellek:
@@ -5459,13 +5465,15 @@ def calistir(a):
     baglam_kur(havuz, detay, ham, takvim, yurtici, ham_ek)
     havuz = tarz_duzelt(havuz, detay)
     if not a.klasor or os.environ.get("KUPON_YZ_TEST"):
-        yz = gemini_anahtari() or yz_anahtari(False)  # önce ücretsiz Gemini
+        # yalnız ücretsiz yapay zeka (Gemini); ücretli yol kullanıcının isteğiyle kullanılmıyor
+        yz = gemini_anahtari()
         if yz:
-            yz_istihbarat(havuz, yz, simdi, sinir=40 if yz.startswith("AIza") else 12)
-            if yz.startswith("AIza"):
-                print(f"Ücretsiz yapay zeka (Gemini {_GEMINI['model'] or 'sorulmadı'}): {len(YZ_BULGU)} maçın haberi "
-                      f"okundu, {sum(1 for v in YZ_KARAR.values() if v[0].startswith('ÇIKAR'))} bahis çıkarıldı"
-                      + ("; bugünkü ücretsiz hak doldu" if _GEMINI["kota"] else ""))
+            yz_istihbarat(havuz, yz, simdi, sinir=40, ucretsiz=True)
+            print(f"Ücretsiz yapay zeka (Gemini {_GEMINI['model'] or 'sorulmadı'}): {len(YZ_BULGU)} maçın haberi "
+                  f"okundu, {sum(1 for v in YZ_KARAR.values() if v[0].startswith('ÇIKAR'))} bahis çıkarıldı"
+                  + ("; bugünkü ücretsiz hak doldu" if _GEMINI["kota"] else ""))
+        elif not a.klasor:
+            print("Ücretsiz yapay zeka (Gemini): anahtar yok")
         if not a.klasor:
             print(f"Sakat listesi anahtarı (BBS): {'var' if sakat_anahtari(False) else 'yok'}")
     CEZA.clear()
