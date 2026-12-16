@@ -18,14 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.yayin.outputs.page_url }}
+      url: ${{ steps.yayin.outputs.page_url || steps.yayin2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Geçmiş kuponları geri yükle
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/KuponUygulamasi
-          key: kupon-veri-${{ github.run_id }}
+          key: kupon-veri-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: kupon-veri-
       - name: Kuponu hazırla
         env:
@@ -37,10 +37,26 @@ jobs:
           NTFY_KONU: ${{ secrets.NTFY_KONU }}
           FD_ANAHTAR: ${{ secrets.FD_ANAHTAR }}
         run: python3 yayinla.py
+      - name: Geçmiş kuponları kaydet   # yayın adımı aksasa da kupon geçmişi ve bildirim kaydı kaybolmasın
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponUygulamasi
+          key: kupon-veri-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      - name: Yüklemenin oturmasını bekle   # GitHub yüklenen sayfayı bazen hemen göremiyor
+        run: sleep 15
       - id: yayin
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Yayın olmadıysa bekle
+        if: steps.yayin.outcome == 'failure'
+        run: sleep 60
+      - id: yayin2
+        if: steps.yayin.outcome == 'failure'
         uses: actions/deploy-pages@v4
       - name: Zamanlanmış çalışma kapanmasın
         continue-on-error: true
