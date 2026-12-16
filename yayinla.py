@@ -58,7 +58,8 @@ def main():
     uygulama = Path(__file__).resolve().with_name("KuponUygulamasi.pyw")
     klasor = Path.home() / "KuponUygulamasi"
     klasor.mkdir(exist_ok=True)
-    for ortam, dosya in (("BBS_ANAHTAR", "anahtar.txt"), ("YZ_ANAHTAR", "yz.txt")):  # isteğe bağlı gizli değerler
+    for ortam, dosya in (("BBS_ANAHTAR", "anahtar.txt"), ("YZ_ANAHTAR", "yz.txt"),
+                         ("KESKIN_ANAHTAR", "keskin.txt")):  # isteğe bağlı gizli değerler
         anahtar = os.environ.get(ortam, "").strip()
         if anahtar:
             (klasor / dosya).write_text(anahtar, encoding="utf-8")
