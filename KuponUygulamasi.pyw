@@ -2732,11 +2732,13 @@ def sadelestir(secenekler):
     return list(en.values())
 
 
-def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True):
-    """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır)."""
+def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0):
+    """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır).
+    p_min: her bahsin en az bu ihtimalle tutması gerekir (5+ oranlı kuponlarda %50: hiçbir bahis kupona yalnızca
+    oranı yükseltmek için girmez)."""
     if onay:
         temiz = [(m, t) for m, s in havuz if (t := [x for x in s if onayli(x)])]
-        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False)
+        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min)
         if k and len(k[2]) >= min(min_mac, len(havuz)):
             return k
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
@@ -2748,7 +2750,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True):
     havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:16]
     durum = {(0, 0, (0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
     for m, secenekler in havuz:
-        uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max])
+        uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max and s[2] >= p_min])
         yeni = dict(durum)
         for (k, _, sayac), (lp, oran, sec) in durum.items():
             if k == max_mac:
@@ -3590,17 +3592,17 @@ def kupon_listesi(havuz, detay=None):
         kullanilan = {m["HomeTeam"] for m, *_ in k[2]} if k else set()
         return [a for a in havuz if a[0]["HomeTeam"] not in kullanilan]
 
-    ana = kaydet(kupon_kur(havuz, 5, 60, 1.25, 2.4, 4, 5))
-    az_mac = kaydet(kupon_kur(uyumlu(havuz), 5, 60, 1.25, 3.2, 2, 3))
-    ikinci = kaydet(kupon_kur(uyumlu(haric(ana)), 5, 60, 1.25, 2.4, 4, 5))
+    # 5+ oranlı kuponlarda her bahis tek başına tutmaya daha yakın (%50+) ve en fazla 5 maç: 5 orana az maçla ulaşmak
+    # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
+    ana = kaydet(kupon_kur(havuz, 5, 60, 1.25, 2.4, 4, 5, p_min=0.5))
+    ikinci = kaydet(kupon_kur(uyumlu(haric(ana)), 5, 60, 1.25, 2.4, 4, 5, p_min=0.5))
     saglam = kaydet(saglam_kupon(uyumlu(havuz)))
-    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 2-4 maç", kaydet(iddaa_kuponu(uyumlu(havuz))))] if IDDAA else []
+    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(havuz))))] if IDDAA else []
     az = az_kayip(uyumlu(havuz))
     for _, k in az:
         kaydet(k)
     surpriz = kupon_kur(uyumlu(havuz), 100, 200, 1.4, 7.0, 5, 6)
     return az + iddaa_ + [("Ana kupon (en az 5 oran)", ana),
-            ("Az maçlı kupon: 2-3 maç (en az 5 oran)", az_mac),
             ("İkinci kupon, farklı maçlar (en az 5 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
@@ -5837,10 +5839,10 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
 
 
 def iddaa_kuponu(havuz):
-    """Toplam İDDAA oranı en az 5, 2-4 maç; MBS kuralına uyar. İddaa'nın payı her bahiste
+    """Toplam İDDAA oranı en az 5, 3-5 maç; MBS kuralına uyar; her bahis %50+ tutar. İddaa'nın payı her bahiste
     benzer olduğu için en yüksek tutma ihtimali, aynı zamanda İddaa'da en az beklenen kayıp demektir."""
     en = None
-    for n in (2, 3, 4):
+    for n in (3, 4, 5):
         h = []
         for m, sec in havuz:
             v = [(s[0], IDDAA[(mac_no(m), s[0])][0], s[2], s[3], s[4], s[5], s[6], False)
@@ -5850,7 +5852,7 @@ def iddaa_kuponu(havuz):
                 h.append((m, v))
         if len(h) < n:
             continue
-        k = kupon_kur(h, 5, 60, 1.2, 4.0, n, n)
+        k = kupon_kur(h, 5, 60, 1.2, 4.0, n, n, p_min=0.5)
         if k and len(k[2]) == n and (not en or k[0] > en[0]):
             en = k
     return en
