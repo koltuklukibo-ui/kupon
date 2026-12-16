@@ -1831,6 +1831,8 @@ def onayli(s):
     if s[7]:  # kart, korner, şut: yalnızca geçmiş var
         return s[2] >= 0.55
     model, piyasa = s[8], s[9]
+    if s[5] == 0 and s[2] < 0.5:  # maç sonucu: yalnızca açık favori; yazı-tura ve sürpriz sonuçlar kupona girmez
+        return False
     return model >= piyasa - 0.03 and s[6] >= piyasa - 0.05
 
 
@@ -2196,7 +2198,7 @@ def az_kayip(havuz):
 
 
 def kupon_listesi(havuz):
-    ana = kupon_kur(havuz, 5, 60, 1.25, 3.2, 4, 5)
+    ana = kupon_kur(havuz, 5, 60, 1.25, 2.4, 4, 5)
     surpriz = kupon_kur(havuz, 100, 200, 1.4, 7.0, 5, 6)
 
     def haric(k):
@@ -2204,7 +2206,7 @@ def kupon_listesi(havuz):
         return [a for a in havuz if a[0]["HomeTeam"] not in kullanilan]
 
     return az_kayip(havuz) + [("Ana kupon (en az 5 oran)", ana),
-            ("İkinci kupon, farklı maçlar (en az 5 oran)", kupon_kur(haric(ana), 5, 60, 1.25, 3.2, 4, 5)),
+            ("İkinci kupon, farklı maçlar (en az 5 oran)", kupon_kur(haric(ana), 5, 60, 1.25, 2.4, 4, 5)),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam_kupon(havuz)),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
 
@@ -2625,6 +2627,35 @@ def yz_bolumu(kayit, anahtar, simdi):
             + kartlar + "</section>")
 
 
+def avrupa_istatistik(bolum, ham):
+    """Avrupa kupalarında açık kaynakta yalnızca skor ve gol dakikaları var: takım başına gol istatistikleri."""
+    satir = ""
+    for m, _ in sorted(bolum, key=lambda a: (a[0]["Time"], a[0]["HomeTeam"])):
+        hucre = []
+        for takim in (m["HomeTeam"], m["AwayTeam"]):
+            ler = [x for x in ham.get(m["Div"], []) if takim in (x["HomeTeam"], x["AwayTeam"])]
+            n = len(ler)
+            if not n:
+                hucre.append(f"{html.escape(takim)}: veri yok")
+                continue
+            at = ye = u25 = kg = ge = top = 0
+            for x in ler:
+                h, a = sayi(x["FTHG"]) or 0, sayi(x["FTAG"]) or 0
+                a_, y_ = (h, a) if x["HomeTeam"] == takim else (a, h)
+                at += a_; ye += y_; u25 += h + a > 2.5; kg += h > 0 and a > 0
+                for t in str(x.get("DK") or "").split(","):
+                    t = t.split("+")[0].strip()
+                    if t.isdigit():
+                        top += 1; ge += int(t) > 60
+            geç = f", gollerin %{ge * 100 // top}'i 60. dakikadan sonra" if top else ""
+            hucre.append(f"{html.escape(takim)} ({n} maç): attığı {at / n:.1f}, yediği {ye / n:.1f}, "
+                         f"2.5 üst %{u25 * 100 // n}, karşılıklı gol %{kg * 100 // n}{geç}")
+        satir += f"<tr><td>{html.escape(m['Time'])} {html.escape(LIGLER[m['Div']])}</td><td>{hucre[0]}<br>{hucre[1]}</td></tr>"
+    return ("<section><h2>Avrupa kupaları: takımların gol istatistikleri (bu sezon)</h2><table>" + satir +
+            "</table><p><small>Korner, kart, şut ve ilk yarı verisi açık kaynakta Avrupa kupaları için yok; "
+            "bu yüzden bu maçlarda yalnızca oranlardan ve gol verisinden bahis seçilir.</small></p></section>")
+
+
 def calistir(a):
     kurulum = ""
     if not a.oto and not a.acma:
@@ -2660,15 +2691,18 @@ def calistir(a):
     if not gelecek and hatalar:
         raise RuntimeError(hatalar[0])
     UYARILAR.extend(hatalar)
-    def yakin(maclar):
-        if not maclar:
-            return []
-        ilk = min(tarih(m["Date"]) for m in maclar)
-        return [m for m in maclar if tarih(m["Date"]) <= ilk + timedelta(days=2)]
-
-    gelecek = (yakin([m for m in gelecek if m["Div"] in BUYUK])
-               + yakin([m for m in gelecek if m["Div"] in AVRUPA])
-               + yakin([m for m in gelecek if m["Div"] not in BUYUK + AVRUPA]))
+    # Yalnızca tek bir günün maçları: ilk maç günü (bugün). O gün 4'ten az maç varsa ertesi gün de eklenir.
+    gunler = sorted({tarih(m["Date"]) for m in gelecek})
+    secili = gunler[:1]
+    while len(gunler) > len(secili) and sum(1 for m in gelecek if tarih(m["Date"]) in secili) < 4:
+        secili = gunler[:len(secili) + 1]
+    if gelecek:
+        gelecek = [m for m in gelecek if tarih(m["Date"]) in secili]
+        gun_yazisi = " ve ".join(f"{g:%d.%m.%Y}" for g in secili)
+        if bugun not in secili:
+            UYARILAR.append(f"Bugün ({bugun:%d.%m.%Y}) kupon kurulacak maç yok; ilk maç günü olan {gun_yazisi} gösteriliyor.")
+        elif len(secili) > 1:
+            UYARILAR.append(f"Bugün çok az maç var; kuponlar {gun_yazisi} maçlarından kuruldu.")
     if gelecek:
         son = max(datetime.fromisoformat(m["guncelleme"].replace("Z", "+00:00")) for m in gelecek)
         if not a.tarih and simdi - son > timedelta(days=3):
@@ -2717,14 +2751,16 @@ def calistir(a):
             continue
         if ligler == AVRUPA:
             govde += ("<p><small>Avrupa kupalarında takım başına yalnızca 5-6 maçlık veri var; kart ve şut "
-                      "verisi yok. Liglere göre daha az güvenilir.</small></p>")
+                      "verisi yok; bahisler oranlara ve gol verisine dayanır. Liglere göre daha az güvenilir.</small></p>")
         govde += ("<p><small><b>Az kayıplı</b> kuponlar en düşük kayıp beklenen seçimlerdir. Altındaki 5+ oranlı ve "
                   "sürpriz kuponlarda kayıp çok daha yüksektir.</small></p>")
         govde += kuponlar(bolum, detay, baslik, kayit)
         if ligler == BUYUK:
             govde += tablo("Özel sürpriz (2-3 maç)", ozel_surpriz(bolum, stats, detay, ham), detay)
+        if ligler == AVRUPA:
+            govde += avrupa_istatistik(bolum, ham)
         govde += mantik_bolumu(bolum, ham, detay)
-    govde = takip(kayit, ham, kod, a.klasor, simdi) + govde
+    gecmis_html = "<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi) + "</details>"
     if not a.klasor:
         yz = yz_anahtari(False)
         if yz:
@@ -2734,7 +2770,7 @@ def calistir(a):
              for m, _ in sorted(havuz, key=lambda a: (tarih(a[0]["Date"]), a[0]["Time"]))}
     kimlik = {mac_no(m): f"{m['Date']}|{m['HomeTeam']}|{m['AwayTeam']}".replace("'", "’") for m, _ in havuz}
     js = lambda ad, v: f"var {ad}=" + json.dumps(v, ensure_ascii=False).replace("<", "\\u003c") + ";"
-    icerik = {"kupon": govde, "kuponum": KENDI, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
+    icerik = {"kupon": govde, "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
               "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay)}
     menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
