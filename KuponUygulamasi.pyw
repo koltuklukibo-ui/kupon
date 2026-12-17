@@ -5596,12 +5596,97 @@ def yuksek_oran_kaniti(detay, m, s):
     return sonuc
 
 
+_GOL_YONU = re.compile(r"(?:^|ve |İlk yarı |İkinci yarı |İki yarıda da )(\d+\.5) (Alt|Üst)$")
+_SONUC_TURU = re.compile(r"(Maç sonucu|Çifte şans|Handikap|İlk yarı sonucu|İkinci yarı sonucu|İlk yarı Çifte şans|"
+                         r"İkinci yarı Çifte şans|İlk yarı/Maç sonucu|iki yarıdan birini kazanır|Beraberlikte iade)")
+
+
+def senaryo_ozeti(detay, m):
+    """Senaryo cümlesindeki yargılar: (daha güçlü taraf 0/1/None, açık ara mı, tempo “az”/“orta”/“bol”)."""
+    d = mac_dagilimi(detay, m)
+    if not d:
+        return None
+    l1, l2 = d[0]
+    guclu = 0 if l1 - l2 >= 0.35 else 1 if l2 - l1 >= 0.35 else None
+    return guclu, guclu is not None and abs(l1 - l2) >= 0.9, ("az" if l1 + l2 < 2.2 else "bol" if l1 + l2 > 3.0
+                                                             else "orta")
+
+
+def senaryo_uyumsuz(detay, m, s):
+    """Bahis, senaryo cümlesiyle aynı yönde mi? Okuyan kişi için çelişki olmasın: “bol gollü” denen maçta Alt,
+    “az gollü” denen maçta Üst seçilmez; bir taraf “daha güçlü” deniyorsa öbür tarafı tutan sonuç bahsi, “açık ara
+    güçlü” deniyorsa beraberlik de seçilmez. İhtimali yüksek olsa da: gerekçe ile seçim çelişmemeli."""
+    oz = senaryo_ozeti(detay, m)
+    if not oz or s[5] in (3, 4):  # kart, korner, şut bahisleri gol senaryosuna bağlı değil
+        return None
+    guclu, acik, tempo = oz
+    ad, takim = s[0], (m["HomeTeam"], m["AwayTeam"])
+    x = _GOL_YONU.search(ad)
+    if x and not ad.startswith(("Ev sahibi", "Deplasman")):
+        if tempo == "bol" and x.group(2) == "Alt":
+            return (f"Senaryoyla çelişiyor: maç için “bol gollü” bekleniyor, bu bahis ise az gol ({ad}) istiyor. "
+                    "İhtimali yüksek olsa da gerekçesiyle çeliştiği için kuponlara alınmadı.")
+        if tempo == "az" and x.group(2) == "Üst":
+            return (f"Senaryoyla çelişiyor: maç için “az gollü” bekleniyor, bu bahis ise gol ({ad}) istiyor. "
+                    "Gerekçesiyle çeliştiği için kuponlara alınmadı.")
+    if ad.startswith(("Ev sahibi", "Deplasman")) and re.search(r"\d+\.5 Alt$", ad) and tempo == "bol":
+        kim = 0 if ad.startswith("Ev sahibi") else 1
+        if guclu == kim:
+            return (f"Senaryoyla çelişiyor: “bol gollü” beklenen maçta daha güçlü taraf {takim[kim]} için az gol "
+                    f"({ad}) istiyor. Kuponlara alınmadı.")
+    if guclu is not None:
+        yon = _sonuc_yonleri(ad)
+        if 1 - guclu in yon:
+            return (f"Senaryoyla çelişiyor: senaryo {takim[guclu]} takımını daha güçlü görüyor, bu bahis ise "
+                    f"{takim[1 - guclu]} tarafını tutuyor ({ad}). Kuponlara alınmadı.")
+        if acik and "X" in yon:
+            return (f"Senaryoyla çelişiyor: senaryo {takim[guclu]} takımını açık ara güçlü görüyor, bu bahis ise "
+                    f"beraberlik istiyor ({ad}). Kuponlara alınmadı.")
+    return None
+
+
+def _sonuc_yonleri(ad):
+    """Sonuç bahsinin tuttuğu taraflar: 0 ev sahibi, 1 deplasman, “X” beraberlik (çifte şansta 1X ev sahibi, X2
+    deplasman sayılır; handikapta başlangıç avansına göre)."""
+    yon = set()
+    for parca in ad.split(" ve "):
+        x = re.fullmatch(r"İlk yarı/Maç sonucu (1|X|2)/(1|X|2)", parca)
+        if x:
+            yon |= {{"1": 0, "2": 1, "X": "X"}[g] for g in x.groups()}
+            continue
+        x = re.fullmatch(r"(?:İlk yarı |İkinci yarı )?Çifte şans (1X|X2|12)", parca)
+        if x:
+            yon |= {"1X": {0}, "X2": {1}, "12": set()}[x.group(1)]
+            continue
+        x = re.fullmatch(r"(?:İlk yarı |İkinci yarı )?(?:Maç sonucu|sonucu|İlk yarı sonucu|İkinci yarı sonucu) (1|X|2)",
+                         parca)
+        if x:
+            yon.add({"1": 0, "2": 1, "X": "X"}[x.group(1)])
+            continue
+        x = re.fullmatch(r"(?:İlk yarı |İkinci yarı )?Handikap \((\d+):(\d+)\) (1|X|2)", parca)
+        if x:
+            a, b, r = int(x.group(1)), int(x.group(2)), x.group(3)
+            yon.add(0 if r == "1" else 1 if r == "2" else (0 if b > a else 1 if a > b else "X"))
+            continue
+        x = re.fullmatch(r"(Ev sahibi|Deplasman) iki yarıdan birini kazanır", parca)
+        if x:
+            yon.add(0 if x.group(1) == "Ev sahibi" else 1)
+            continue
+        x = re.fullmatch(r"Beraberlikte iade (1|2)", parca)
+        if x:
+            yon.add(0 if x.group(1) == "1" else 1)
+    return yon
+
+
 def gerekcesiz_bahis(detay, m, s):
     """Kupona alınmaması gereken bahis için açıklama, yoksa None: yazı-tura bahsi (tek/çift gol), maçın senaryosuna
     ters bahis ya da yarıdan az tutup takımların verisiyle desteklenmeyen (yalnız oranı yükseltecek) bahis."""
     if _YAZI_TURA.fullmatch(s[0]):
         return ("Gerekçesiz bahis: tek/çift gol yazı-tura gibidir, takımların durumuyla açıklanamaz; kuponlara "
                 "alınmadı.")
+    uyumsuz = senaryo_uyumsuz(detay, m, s)
+    if uyumsuz:
+        return uyumsuz
     if s[2] >= 0.5:
         return None
     ters = senaryo_karsiti(detay, m, s)
@@ -5770,7 +5855,7 @@ def mantik_suzgeci(havuz, detay):
             if cikar:
                 sayac["yz" if uyari[0].startswith("Yapay zeka") else "uyum" if uyari[0].startswith("Veriler")
                       else "mantik" if uyari[0].startswith("Mantık:")
-                      else "senaryo" if uyari[0].startswith("Senaryoya ters")
+                      else "senaryo" if uyari[0].startswith(("Senaryoya ters", "Senaryoyla çelişiyor"))
                       else "gerekcesiz" if uyari[0].startswith("Gerekçesiz")
                       else "iddaa" if uyari[0].startswith("İddaa'nın güncel")
                       else "keskin" if uyari[0].startswith("Maça yakın keskin")
