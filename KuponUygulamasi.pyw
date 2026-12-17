@@ -246,6 +246,7 @@ class Detay:
         self.oyuncu = {}
         self.oyuncu_aday, self.hakemler, self.lig_sari = {}, [], 0
         self.baglam = {}
+        self.bbs_mesaj = {}  # (lig, takım) -> sakat servisinin liste vermeme nedeni
 
     def ekle(self, lig, maclar):
         gol = sut = 0
@@ -508,6 +509,7 @@ class Detay:
                         neden = x.get("injury_type") or x.get("comment") or ""
                         cumleler.append(f"{ad}{f' ({yer})' if yer else ''}: {durum}{f', {neden}' if neden else ''}")
                     if not liste and (meta.get("message") or meta.get("stale")):
+                        self.bbs_mesaj[k] = str(meta.get("message") or "liste eski")[:80]
                         continue  # servis bu takım için veri veremiyor
                     if liste and not any((x.get("player") or {}).get(a) for x in liste
                                          for a in ("name", "full_name", "display_name")):
@@ -2511,7 +2513,7 @@ def avrupa_sakatlari(detay, gelecek, yurtici, klasor, soru=False):
                 for t in (m["HomeTeam"], m["AwayTeam"])]
     takimlar = [(lig, t, y, m) for lig, t, y, m in takimlar if y]
     if not takimlar:
-        return 0
+        return [], []
     if not klasor and any(y[0] == "E0" for _, _, y, _ in takimlar) and not any(k[0] == "E0" for k in detay.sakat):
         try:
             detay.fpl(klasor)
@@ -2524,7 +2526,7 @@ def avrupa_sakatlari(detay, gelecek, yurtici, klasor, soru=False):
         if anahtar:
             detay.bbs([{"Div": y[0], "HomeTeam": y[1], "AwayTeam": y[1], "Date": m["Date"]} for _, _, y, m in buyuk4],
                       anahtar, klasor)
-    n = 0
+    bulunan, eksik = [], []
     for lig, t, (l_, t_), _ in takimlar:
         bulundu = False
         for sozluk in (detay.sakat, detay.kadro, detay.ilk11, detay.oyuncu):
@@ -2533,8 +2535,11 @@ def avrupa_sakatlari(detay, gelecek, yurtici, klasor, soru=False):
                 bulundu = True
         if (l_, t_) in detay.yalniz_isim:
             detay.yalniz_isim.add((lig, t))
-        n += bulundu
-    return n
+        if bulundu:
+            bulunan.append(t)
+        elif l_ in ("E0", "SP1", "I1", "D1", "F1"):
+            eksik.append(f"{t} ({t_}" + (f": {detay.bbs_mesaj[(l_, t_)]}" if (l_, t_) in detay.bbs_mesaj else "") + ")")
+    return bulunan, eksik
 
 
 def bbs_al(yol, anahtar):
@@ -6965,10 +6970,13 @@ def calistir(a):
                 hata_ = [x for x in UYARILAR if "Sakat servis" in x]
                 print(f"Sakat listesi (BBS): {n_} takımın listesi alındı" + (f"; {hata_[0][:150]}" if hata_ else ""))
     try:
-        n_ = avrupa_sakatlari(detay, gelecek, yurtici, a.klasor, not a.oto and not a.acma)
+        bul_, eks_ = avrupa_sakatlari(detay, gelecek, yurtici, a.klasor, not a.oto and not a.acma)
         if not a.klasor and any(m["Div"] in AVRUPA for m in gelecek):
-            print(f"Avrupa takımlarının sakat listesi: {n_} takım (İngiliz takımları resmi FPL'den, İspanya, İtalya, "
-                  "Almanya, Fransa takımları BBS'den; diğer ülkeler için ücretsiz kaynak yok)")
+            hata_ = [x for x in UYARILAR if "Sakat servis" in x]
+            print(f"Avrupa takımlarının sakat listesi (İngiliz takımları resmi FPL'den, İspanya, İtalya, Almanya, Fransa "
+                  f"takımları BBS'den; diğer ülkeler için ücretsiz kaynak yok): {len(bul_)} takım"
+                  + (f" ({', '.join(bul_)})" if bul_ else "") + (f"; bulunamayan: {', '.join(eks_)}" if eks_ else "")
+                  + (f"; {hata_[0][:150]}" if hata_ else ""))
     except Exception as h:
         UYARILAR.append(f"Avrupa takımlarının sakat listesi alınamadı: {h}")
     ucretli = "test" if a.klasor else api_anahtari(False)
