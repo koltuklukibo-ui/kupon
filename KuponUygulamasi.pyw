@@ -499,6 +499,10 @@ class Detay:
                     if isinstance(liste, list):
                         liste = [dict(x, player={"name": x["player"]}) if isinstance(x, dict)
                                  and isinstance(x.get("player"), str) else x for x in liste]
+                    if liste is None and (meta.get("message") or meta.get("coverage") is False):
+                        # servisin bu takım için verisi yok (ör. “No data available for this sport/league”)
+                        self.bbs_mesaj[k] = "serviste bu takımın verisi yok"
+                        continue
                     if not isinstance(liste, list) or not all(
                             isinstance(x, dict) and isinstance(x.get("player") or {}, dict) for x in liste):
                         self.bbs_mesaj[k] = "cevap tanınamadı: " + _yapi(v)[:300]
