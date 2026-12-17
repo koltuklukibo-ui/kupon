@@ -463,13 +463,27 @@ class Detay:
                     if klasor:
                         ham_veri = (Path(klasor) / "bbs.json").read_bytes()
                     else:
-                        url = "https://api.bigballsdata.com/v1/injuries?" + urllib.parse.urlencode(
-                            {"sport": "soccer", "team": takim})
-                        istek = urllib.request.Request(url, headers={"x-api-key": anahtar,
-                                                                     "User-Agent": "kupon-uygulamasi/1.0"})
-                        with urllib.request.urlopen(istek, timeout=20) as r:
-                            ham_veri = r.read()
-                        (veri_klasoru() / "sakat_ornek.json").write_bytes(ham_veri)
+                        onb_dosya = veri_klasoru() / "bbs_onbellek.json"
+                        try:
+                            onb = json.loads(onb_dosya.read_text(encoding="utf-8"))
+                        except Exception:
+                            onb = {}
+                        kay = onb.get(takim)
+                        if kay and time.time() - kay.get("t", 0) < 6 * 3600:
+                            ham_veri = kay["v"].encode("utf-8")  # günlük istek sınırını korumak için 6 saat
+                        else:
+                            url = "https://api.bigballsdata.com/v1/injuries?" + urllib.parse.urlencode(
+                                {"sport": "soccer", "team": takim})
+                            istek = urllib.request.Request(url, headers={"x-api-key": anahtar,
+                                                                         "User-Agent": "kupon-uygulamasi/1.0"})
+                            with urllib.request.urlopen(istek, timeout=20) as r:
+                                ham_veri = r.read()
+                            (veri_klasoru() / "sakat_ornek.json").write_bytes(ham_veri)
+                            onb[takim] = {"t": time.time(), "v": ham_veri.decode("utf-8", "replace")}
+                            try:
+                                onb_dosya.write_text(json.dumps(onb, ensure_ascii=False), encoding="utf-8")
+                            except Exception:
+                                pass
                     v = json.loads(ham_veri)
                     veri_ = v.get("data", v) if isinstance(v, dict) else v
                     liste = veri_.get("injuries") if isinstance(veri_, dict) else veri_
@@ -540,7 +554,16 @@ class Detay:
                 except Exception as h:
                     hata_say += 1
                     if hata_say == 3:
-                        UYARILAR.append(f"Sakat servisi yanıt vermiyor veya anahtar geçersiz: {h!r}")
+                        ayrinti = ""
+                        if isinstance(h, urllib.error.HTTPError):
+                            try:
+                                ayrinti = " - " + str((json.loads(h.read()).get("error") or {}).get("message") or "")
+                            except Exception:
+                                pass
+                            ayrinti += {401: " (anahtar tanınmıyor ya da iptal edilmiş)",
+                                        403: " (bu paket sakat listesini kapsamıyor ya da anahtar durdurulmuş)",
+                                        429: " (günlük ya da dakikalık istek sınırı doldu)"}.get(h.code, "")
+                        UYARILAR.append(f"Sakat servisi yanıt vermiyor veya anahtar geçersiz: {h!r}{ayrinti}")
 
     def apisports(self, maclar, anahtar, klasor):
         """API-Football (ücretli plan): maç gününe ait sakat/cezalı listesi, mevki kadrodan alınır."""
@@ -7076,7 +7099,8 @@ def calistir(a):
         elif not a.klasor:
             print("Ücretsiz yapay zeka (Gemini): anahtar yok")
         if not a.klasor:
-            print(f"Sakat listesi anahtarı (BBS): {'var' if sakat_anahtari(False) else 'yok'}")
+            bbs_ = sakat_anahtari(False)
+            print(f"Sakat listesi anahtarı (BBS): {'yok' if not bbs_ else 'var, ' + str(len(bbs_)) + ' karakter, ' + ('bbs_live_ ile başlıyor' if bbs_.startswith('bbs_live_') else 'bbs_live_ ile BAŞLAMIYOR (yanlış kopyalanmış olabilir)')}")
     CEZA.clear()
     UYARILI.clear()
     GORUSLER.clear()
