@@ -340,16 +340,21 @@ class Detay:
             l1 *= 0.95
         if 0 <= dg <= 3 and eg > dg:
             l2 *= 0.95
+        bos = (0, 0, [])
+        es, ds = self.sakat.get((lig, ev), bos), self.sakat.get((lig, dep), bos)
+        once_ = None
         if lig in AVRUPA:
             el = elo_beklenti(ev, dep, st[1] + st[2])
             if el:  # 5-6 Avrupa maçı yerine aynı cetveldeki güç puanı
                 l1, l2 = 0.9 * el[0] + 0.1 * l1, 0.9 * el[1] + 0.1 * l2
             pb = piyasa_beklentisi(m) if m.get("oran") else None
-            if pb:  # oranlar varsa (takımları en iyi tanıyan kaynak) beklentinin %80'i oranlardan
-                l1, l2 = 0.8 * pb[0] + 0.2 * l1, 0.8 * pb[1] + 0.2 * l2
-        bos = (0, 0, [])
-        es, ds = self.sakat.get((lig, ev), bos), self.sakat.get((lig, dep), bos)
-        once = (l1, l2)
+            if pb:  # oranlar varsa (takımları en iyi tanıyan kaynak) beklentinin %80'i oranlardan; eksikler yalnız
+                # bizim hesabımıza işlenir, çünkü oranlar bilinen eksikleri zaten fiyatlar
+                once_ = (0.8 * pb[0] + 0.2 * l1, 0.8 * pb[1] + 0.2 * l2)
+                l1 = 0.8 * pb[0] + 0.2 * l1 * (1 - es[0]) * (1 + ds[1])
+                l2 = 0.8 * pb[1] + 0.2 * l2 * (1 - ds[0]) * (1 + es[1])
+                es = ds = bos
+        once = once_ or (l1, l2)
         l1 *= (1 - es[0]) * (1 + ds[1])
         l2 *= (1 - ds[0]) * (1 + es[1])
         self.beklenti[(lig, ev, dep)] = (once, (l1, l2))
@@ -626,6 +631,11 @@ class Detay:
 
     def kadro_yazisi(self, m):
         """Sade cümlelerle kadro durumu; her satır ayrı."""
+        if m["Div"] in AVRUPA and any((m["Div"], m[k]) in self.kadro for k in ("HomeTeam", "AwayTeam")):
+            v = [self.kadro.get((m["Div"], m[k])) or (f"{m[k]}: bu takımın ligi için ücretsiz sakat listesi yok; "
+                                                      "kadroya bakılmadı.") for k in ("HomeTeam", "AwayTeam")]
+            return v + ["Avrupa maçında eksiklerin etkisi yalnız bizim hesabımıza işlendi; oranlar bilinen "
+                        "eksikleri zaten fiyatlar."]
         if m["Div"] != "E0" and not all((m["Div"], m[k]) in self.kadro for k in ("HomeTeam", "AwayTeam")):
             return ["Bu ligde sakat ve cezalı oyuncu bilgisine ulaşamıyoruz. Bu tahmin yapılırken kadroya "
                     "bakılmadı. Oynamadan önce iki takımın ilk 11'ini kontrol et."]
@@ -1941,6 +1951,7 @@ FDORG_LIG = {"SP1": "PD", "I1": "SA", "D1": "BL1", "F1": "FL1", "N1": "DED", "P1
 UEFA_MAC = ("https://match.uefa.com/v5/matches?competitionId={}&seasonYear={}&fromDate={}&toDate={}"
             "&order=ASC&offset=0&limit=100")
 UEFA_KOD = {"UCL": 1, "UEL": 14, "UECL": 2019}
+UEFA_YAKIN = {}  # Avrupa kupası -> yaklaşan maçlar (UEFA maç numarasıyla; resmi ilk 11 için)
 HAKEM_BILGI = {"hata": [], "sinama": {}, "kaynak": Counter(), "anahtar": None}
 
 
@@ -2141,6 +2152,9 @@ def hakem_kayitlari(gelecek, ham, kod, klasor):
                 g = date.fromisoformat(str((x.get("kickOffTime") or {}).get("date") or "")[:10])
             except ValueError:
                 continue
+            UEFA_YAKIN.setdefault(l, []).append({"tarih": g, "id": str(x.get("id") or ""),
+                                                 "ev": (x.get("homeTeam") or {}).get("internationalName") or "",
+                                                 "dep": (x.get("awayTeam") or {}).get("internationalName") or ""})
             if ad:
                 v.append({"tarih": g, "ev": (x.get("homeTeam") or {}).get("internationalName") or "",
                           "dep": (x.get("awayTeam") or {}).get("internationalName") or "", "hakem": ad,
@@ -2201,6 +2215,7 @@ def hakem_ekle(gelecek, ham, kod, klasor):
     """Süper Lig dışındaki maçlara açıklanan hakemi ve bu sezonki kart eğilimini ekler. Katsayı kart tahminine,
     yalnız o ligde (az maçlı ligde bütün liglerde) sezon içi sınama iyileşme gösterdiyse katılır."""
     HAKEM_BILGI.update(hata=[], sinama={}, kaynak=Counter(), anahtar=None)
+    UEFA_YAKIN.clear()
     kayit = hakem_kayitlari(gelecek, ham, kod, klasor)
     if not kayit:
         return 0
@@ -2387,6 +2402,94 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
     return maclar
 
 
+UEFA_KADRO = "https://match.uefa.com/v5/matches/{}/lineups"
+
+
+def _uefa_on_bir(j, yan):
+    """Resmi kadro cevabından ilk 11 [(oyuncu no, ad)] ve takım numarası."""
+    t = (j or {}).get("homeTeam" if yan == 0 else "awayTeam") or {}
+    v = []
+    for o in t.get("field") or []:
+        p = o.get("player") or {}
+        ad = p.get("internationalName") or ((p.get("translations") or {}).get("name") or {}).get("EN") or ""
+        if p.get("id") and ad:
+            v.append((str(p["id"]), ad))
+    return v, str((t.get("team") or {}).get("id") or "")
+
+
+def uefa_ilk11(gelecek, kod, simdi):
+    """UEFA'nın resmi ilk 11'leri (maçtan yaklaşık 1 saat önce yayınlanır). Takımın son 3 Avrupa maçının ilk 11'iyle
+    karşılaştırılır: o maçların en az 2'sinde ilk 11'de olup bugün olmayanlar yazılır; 4 ya da fazlası rotasyon
+    sayılır (bahis şirketlerinin oranlarına henüz yansımamış olabilir). Dönüş: ilk 11'i bulunan maç sayısı."""
+    dosyalar, n = {}, 0
+    for m in gelecek:
+        lig = m["Div"]
+        if lig not in AVRUPA or not UEFA_YAKIN.get(lig):
+            continue
+        try:
+            bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        except (KeyError, ValueError):
+            continue
+        if not timedelta(minutes=-10) <= bas - simdi <= timedelta(hours=2):
+            continue  # kadro maçtan yaklaşık 1 saat önce açıklanır
+        k = _mac_bul(UEFA_YAKIN[lig], m["HomeTeam"], m["AwayTeam"], tarih(m["Date"]),
+                     lambda k: (k["tarih"], k["ev"], k["dep"]))
+        if not k or not k.get("id"):
+            continue
+        try:
+            j = json.loads(_hakem_indir(UEFA_KADRO.format(k["id"]), None, ""))
+        except Exception:
+            continue
+        bugun = [_uefa_on_bir(j, yan) for yan in (0, 1)]
+        if any(len(x[0]) != 11 for x in bugun):
+            continue  # henüz açıklanmadı
+        n += 1
+        if lig not in dosyalar:
+            yol = veri_klasoru() / f"uefa_{lig}_{kod}.json"
+            try:
+                dosyalar[lig] = (yol, json.loads(yol.read_text(encoding="utf-8")))
+            except Exception:
+                dosyalar[lig] = (yol, {"maclar": {}})
+        onceki = dosyalar[lig][1].get("maclar", {})
+        notlar, eksik = [], {}
+        for yan, (on_bir, tid) in enumerate(bugun):
+            takim = (m["HomeTeam"], m["AwayTeam"])[yan]
+            gecmis = sorted(((mid, v) for mid, v in onceki.items() if tid in (v.get("ev_id"), v.get("dep_id"))),
+                            key=lambda x: x[1].get("tarih", ""))[-3:]
+            kadrolar = []
+            for mid, v in gecmis:
+                if not (v.get("xi") or {}).get(tid):
+                    try:
+                        jj = json.loads(_hakem_indir(UEFA_KADRO.format(mid), None, ""))
+                        v["xi"] = {t_: x_ for x_, t_ in (_uefa_on_bir(jj, 0), _uefa_on_bir(jj, 1)) if len(x_) == 11}
+                    except Exception:
+                        continue
+                if (v.get("xi") or {}).get(tid):
+                    kadrolar.append({p_: ad_ for p_, ad_ in v["xi"][tid]})
+            yazi = f"{takim} ilk 11 (UEFA, resmi): " + ", ".join(ad_ for _, ad_ in on_bir) + "."
+            if len(kadrolar) >= 2:
+                sayim = Counter(p_ for x in kadrolar for p_ in x)
+                duzenli = {p_ for p_, c in sayim.items() if c >= 2}
+                yok = [next(x[p_] for x in kadrolar if p_ in x) for p_ in duzenli - {p_ for p_, _ in on_bir}]
+                if yok:
+                    yazi += (f" Son {len(kadrolar)} Avrupa maçının düzenli ilk 11 oyuncularından bugün oynamayanlar: "
+                             + ", ".join(sorted(yok)) + ".")
+                    if len(yok) >= 4:
+                        eksik[yan] = len(yok)
+                else:
+                    yazi += " Son Avrupa maçlarının düzenli ilk 11'i sahada."
+            notlar.append(yazi)
+        m["ilk11_resmi"] = notlar
+        if eksik:
+            m["uefa_eksik"] = eksik
+    for yol, on in dosyalar.values():
+        try:
+            yol.write_text(json.dumps(on, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    return n
+
+
 # ---- bigballsdata.com: 5 büyük ligde açıklanan ilk 11'ler (ücretsiz anahtar) ----
 BBS = "https://api.bigballsdata.com/v1/stored/matches"
 BBS_LIGLER = {"E0": "epl", "SP1": "laliga", "I1": "serie-a", "D1": "bundesliga", "F1": "ligue-1"}
@@ -2398,6 +2501,40 @@ BBS_BOS = {"fc", "cf", "sc", "ac", "as", "rc", "ca", "ud", "cd", "sv", "de", "th
 def ad_parcalari(ad):
     x = "".join(c for c in unicodedata.normalize("NFKD", ad.lower()) if not unicodedata.combining(c))
     return {BBS_AD.get(w, w) for w in re.split(r"[^a-z0-9']+", x) if w} - BBS_BOS
+
+
+def avrupa_sakatlari(detay, gelecek, yurtici, klasor, soru=False):
+    """Avrupa kupası maçındaki takımların sakat/cezalı listesi, takımın kendi liginin kaynağından: İngiliz takımları
+    resmi FPL verisinden, İspanya, İtalya, Almanya, Fransa takımları BBS'den. Bulunan liste (ve FPL'nin muhtemel ilk
+    11'i) Avrupa maçına da yazılır. Dönüş: listesi bulunan takım sayısı."""
+    takimlar = [(m["Div"], t, yurtici.get((m["Div"], t)), m) for m in gelecek if m["Div"] in AVRUPA
+                for t in (m["HomeTeam"], m["AwayTeam"])]
+    takimlar = [(lig, t, y, m) for lig, t, y, m in takimlar if y]
+    if not takimlar:
+        return 0
+    if not klasor and any(y[0] == "E0" for _, _, y, _ in takimlar) and not any(k[0] == "E0" for k in detay.sakat):
+        try:
+            detay.fpl(klasor)
+        except Exception as h:
+            UYARILAR.append(f"Premier League sakat listesi alınamadı: {h}")
+    buyuk4 = [(lig, t, y, m) for lig, t, y, m in takimlar if y[0] in ("SP1", "I1", "D1", "F1")
+              and (y[0], y[1]) not in detay.kadro]
+    if buyuk4:
+        anahtar = ("test" if (Path(klasor) / "bbs.json").exists() else "") if klasor else sakat_anahtari(soru)
+        if anahtar:
+            detay.bbs([{"Div": y[0], "HomeTeam": y[1], "AwayTeam": y[1], "Date": m["Date"]} for _, _, y, m in buyuk4],
+                      anahtar, klasor)
+    n = 0
+    for lig, t, (l_, t_), _ in takimlar:
+        bulundu = False
+        for sozluk in (detay.sakat, detay.kadro, detay.ilk11, detay.oyuncu):
+            if (l_, t_) in sozluk:
+                sozluk[(lig, t)] = sozluk[(l_, t_)]
+                bulundu = True
+        if (l_, t_) in detay.yalniz_isim:
+            detay.yalniz_isim.add((lig, t))
+        n += bulundu
+    return n
 
 
 def bbs_al(yol, anahtar):
@@ -5046,6 +5183,10 @@ def baglam_kur(havuz, detay, ham, takvim, yurtici=None, ham_ek=None):
                 sonra = [x for x in takvim.get((l_, t_), []) if x[0] > gun]
                 if sonra and (sonra[0][0] - gun).days <= 3:
                     yorum.append(f"{t} {(sonra[0][0] - gun).days} gün sonra ligde {sonra[0][2]} ile oynayacak.")
+            for i, n_ in (m.get("uefa_eksik") or {}).items():
+                b["rotasyon"][i] = (f"resmi ilk 11'inde son Avrupa maçlarının düzenli {n_} oyuncusu yok")
+                yorum.append(f"{(ev, dep)[i]} resmi ilk 11'inde son Avrupa maçlarının düzenli {n_} oyuncusu yok: "
+                             "rotasyon var.")
             # Avrupa kupasında veri az: takımların ligdeki ve Avrupa'daki son 10 maçı birlikte oyun tarzını gösterir
             son_ = {}
             for i, t in enumerate((ev, dep)):
@@ -5469,8 +5610,12 @@ def mantik_kontrolu(detay, m, s):
     takim = (m["HomeTeam"], m["AwayTeam"])
     cikar, uyari = False, []
     if taraf is not None and taraf in b["rotasyon"]:
-        uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}; rotasyon riski. Oranlar yorgunluğu genelde fazlasıyla "
-                     "hesaba katıyor (21 sezonluk sınama), bu yüzden bahis çıkarılmadı, geri sıraya alındı.")
+        if b["rotasyon"][taraf].startswith("resmi ilk 11"):
+            uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}. Bu, oranlara henüz tam yansımamış olabilir; bahis "
+                         "geri sıraya alındı.")
+        else:
+            uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}; rotasyon riski. Oranlar yorgunluğu genelde "
+                         "fazlasıyla hesaba katıyor (21 sezonluk sınama), bu yüzden bahis çıkarılmadı, geri sıraya alındı.")
     if not s[7] and s[1] * s[2] < 0.93:
         cikar = True
         uyari.append("Bu bahiste bahis şirketinin payı yüksek (%7'den fazla); kuponlara alınmadı.")
@@ -6800,6 +6945,11 @@ def calistir(a):
                 golcu_ekle(detay, lig, kod, a.klasor)
         except Exception as h:
             UYARILAR.append(f"{LIGLER[lig]} atlandı: {h}")
+    takvim, yurtici, ham_ek = {}, {}, {}
+    try:
+        takvim, yurtici, ham_ek = takvim_kur(gelecek, ham, kod, a.klasor)
+    except Exception as h:
+        UYARILAR.append(f"Kupa ve Avrupa maç takvimi alınamadı, yorgunluk/rotasyon yorumu yapılmadı: {h}")
     if stats.get("E0"):
         try:
             detay.fpl(a.klasor)
@@ -6814,6 +6964,13 @@ def calistir(a):
                 n_ = sum(1 for k in detay.kadro if k[0] in ("SP1", "I1", "D1", "F1"))
                 hata_ = [x for x in UYARILAR if "Sakat servis" in x]
                 print(f"Sakat listesi (BBS): {n_} takımın listesi alındı" + (f"; {hata_[0][:150]}" if hata_ else ""))
+    try:
+        n_ = avrupa_sakatlari(detay, gelecek, yurtici, a.klasor, not a.oto and not a.acma)
+        if not a.klasor and any(m["Div"] in AVRUPA for m in gelecek):
+            print(f"Avrupa takımlarının sakat listesi: {n_} takım (İngiliz takımları resmi FPL'den, İspanya, İtalya, "
+                  "Almanya, Fransa takımları BBS'den; diğer ülkeler için ücretsiz kaynak yok)")
+    except Exception as h:
+        UYARILAR.append(f"Avrupa takımlarının sakat listesi alınamadı: {h}")
     ucretli = "test" if a.klasor else api_anahtari(False)
     if ucretli and (not a.klasor or (Path(a.klasor) / "api_injuries.json").exists()):
         detay.apisports(gelecek, ucretli, a.klasor)
@@ -6836,6 +6993,14 @@ def calistir(a):
             print("football-data.org anahtarı (hakemler): " + fd_denetle(fd_anahtari(), kod, ham))
     except Exception as h:
         UYARILAR.append(f"Diğer liglerin hakem bilgisi alınamadı: {h}")
+    if not a.klasor and any(m["Div"] in AVRUPA for m in gelecek):
+        try:
+            n_ = uefa_ilk11(gelecek, kod, simdi)
+            print(f"UEFA resmi ilk 11: {n_} maçın kadrosu açıklanmış"
+                  + (f"; rotasyon: {', '.join(m['HomeTeam'] + ' - ' + m['AwayTeam'] for m in gelecek if m.get('uefa_eksik'))}"
+                     if any(m.get("uefa_eksik") for m in gelecek) else ""))
+        except Exception as h:
+            UYARILAR.append(f"UEFA ilk 11 bilgisi alınamadı: {h}")
     try:
         adlar_ = {t for m in gelecek for t in (m["HomeTeam"], m["AwayTeam"])}
         adlar_ |= {t for lg in AVRUPA for r in ham.get(lg, []) for t in (r["HomeTeam"], r["AwayTeam"])}
@@ -6873,11 +7038,6 @@ def calistir(a):
         hava_durumu(havuz)
         if sakat_anahtari(False):
             bbs_kadrolar(havuz, sakat_anahtari(False))
-    takvim, yurtici, ham_ek = {}, {}, {}
-    try:
-        takvim, yurtici, ham_ek = takvim_kur(gelecek, ham, kod, a.klasor)
-    except Exception as h:
-        UYARILAR.append(f"Kupa ve Avrupa maç takvimi alınamadı, yorgunluk/rotasyon yorumu yapılmadı: {h}")
     baglam_kur(havuz, detay, ham, takvim, yurtici, ham_ek)
     havuz = tarz_duzelt(havuz, detay)
     kapanis_guncelle(havuz, a.klasor, simdi)
