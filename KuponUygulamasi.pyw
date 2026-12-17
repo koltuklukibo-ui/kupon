@@ -1205,7 +1205,8 @@ def ozel_surpriz(havuz, stats, detay, ham):
             if taban > 0 and p / taban >= 1.15:
                 o = oran or round(0.90 / p, 2)
                 aday = (ad, o, p, "özel", neden, 3, p, oran is None)
-                if not senaryo_karsiti(detay, m, aday):  # maçın okunuşuna ters sürpriz alınmaz
+                kaynak_ = next((x for x in secenekler if x[0] == ad), aday)  # gerçek oranlı seçenek varsa o
+                if not gerekcesiz_bahis(detay, m, kaynak_):  # senaryoya ters ya da kanıtsız sürpriz alınmaz
                     secim.append((p / taban, aday))
 
         v = [iki(*x) for ad, yer in ((ev, "ev"), (dep, "dep")) for x in detay.skorlar.get((lig, ad, yer), [])]
@@ -3070,8 +3071,13 @@ def kisa_gerekce(detay, m, s):
     gecmis = (k1 + k2) / (n1 + n2) if n1 + n2 >= 6 else None  # aynı bahis bu takımların maçlarında
     o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
     if s[2] < 0.5:
-        madde.append(f"Oran {o:.2f}, tutma ihtimali %{100 * s[2]:.0f}: tek başına yarıdan az tutar; kupona oranı "
-                     "yükseltmek için girdi.")
+        gecer, neden = yuksek_oran_kaniti(detay, m, s)
+        if gecer:
+            madde.append(f"Oran {o:.2f} yüksek ama bu maçta bu sonuç oranın gösterdiğinden olası: {neden}. Yine de "
+                         f"tek başına %{100 * s[2]:.0f} tutar, kuponun riskini artırır.")
+        else:
+            madde.append(f"Oran {o:.2f}, tutma ihtimali %{100 * s[2]:.0f}: yarıdan az tutar ve takımların verisi bunu "
+                         "desteklemiyor; bu yüzden kuponlara alınmaz.")
     elif o >= 1.8:
         destekler = [f"geçmiş maçlarda %{100 * gecmis:.0f}" for _ in [0] if gecmis and gecmis > s[2] + 0.03]
         if piyasa is not None and model > piyasa + 0.02:
@@ -3161,8 +3167,11 @@ def iddaa_notu(m, s):
 def tablo(baslik, kupon, detay):
     e = html.escape
     if not kupon:
+        bos = ("Bugün oranı yüksek olup takımların verisinin de desteklediği yeterli bahis yok. Oranı yükseltmek için "
+               "gerekçesiz bahis eklenmediği için bu kupon kurulmadı." if "sürpriz" in baslik.lower() or "100+" in baslik
+               else "Bu maçlarla bu oran aralığında, her bahsi gerekçeli bir kupon kurulamadı.")
         return (f"<section class='fis'><div class='fis-ust'><h2>{baslik}</h2></div>"
-                "<p class='fis-bos'>Bu maçlarla bu oran aralığında kupon kurulamadı.</p></section>")
+                f"<p class='fis-bos'>{bos}</p></section>")
     lp, oran, sec = kupon
     p = math.exp(lp)
     satir = "".join(
@@ -3205,6 +3214,7 @@ function secenekler(dugme){
  var kutu=dugme.nextElementSibling; if(kutu.innerHTML){kutu.innerHTML='';return}
  var satir=dugme.closest('tr').previousElementSibling, liste=VERI[satir.dataset.mac].slice();
  if(satir.closest('section').dataset.tur==='iddaa') liste=liste.filter(function(s){return s[6]}).map(function(s){s=s.slice();s[1]=s[6];s[4]=0;return s});
+ liste=liste.filter(function(s){return !s[7]});  // gerekçesiz (yalnız oranı yükseltecek) bahis önerilmez
  liste.sort(function(a,b){return b[2]-a[2]});
  liste.forEach(function(s){
   var d=document.createElement('div'); d.className='secenek';
@@ -3399,6 +3409,7 @@ KENDI_BETIK = """
     r.appendChild(el('b',s[0])); r.appendChild(el('span',' · oran '+(s[4]?'≈':'')+s[1].toFixed(2)+' · tutma %'+(100*s[2]).toFixed(0)));
     r.appendChild(el('br')); r.appendChild(el('small',s[3])); r.appendChild(el('br'));
     if(s[6]) r.insertBefore(el('span',' · İddaa '+s[6].toFixed(2)),r.childNodes[2]);
+    if(s[7]){var u=el('span',' · ⚠ gerekçesiz: sistem bunu seçmez'); u.style.color='var(--kotu)'; r.insertBefore(u,r.childNodes[2])}
     var b=el('button','Ekle'); b.onclick=function(){ekle(k,{ad:s[0],oran:s[1],p:s[2],tah:!!s[4],iddaa:s[6]?String(s[6]):''})};
     r.appendChild(b); d.appendChild(r);
    });
@@ -5150,6 +5161,73 @@ def senaryo_karsiti(detay, m, s):
     return None
 
 
+_YAZI_TURA = re.compile(r"(?:İlk yarı |İkinci yarı )?Toplam gol (Tek|Çift)")
+_KANIT = {}
+
+
+def yuksek_oran_kaniti(detay, m, s):
+    """Tutma ihtimali %50'nin altındaki (yüksek oranlı) bahis ancak takımlara dayanan kanıtla seçilebilir:
+    rakip güçlerine göre hesabımız ve bu takımların bu sezonki maçları (ikisi de ayrı ayrı), varsa benzer güçteki
+    rakiplere karşı maçları, bu sonucu oranın gösterdiğinden olası göstermeli; kanıta göre ihtimal en az %40 ve
+    ihtimal × oran en az 1.05 olmalı (100 TL'den kanıta göre ortalama 105 TL+). Çok düşük ihtimalli (oranların %25'in
+    altında gösterdiği) ve hesabımızın piyasadan 15 puandan fazla ayrıldığı bahisler alınmaz. Oranı tahmini (piyasada fiyatı olmayan) bahiste
+    “oran yüksek ama olası” denemez. Dönüş: (geçer mi, açıklama)."""
+    k_ = (mac_no(m), m.get("Date"), s[0])
+    if k_ in _KANIT:
+        return _KANIT[k_]
+    ev, dep, ad = m["HomeTeam"], m["AwayTeam"], s[0]
+    iddaa_ = IDDAA.get((mac_no(m), ad))
+    o = iddaa_[0] if iddaa_ else s[1]
+    q = IDDAA_P.get((mac_no(m), ad)) if iddaa_ else None
+    if q is None and not s[7] and len(s) > 9:
+        q = s[9]
+    sonuc = (False, "oranı tahmini (piyasada fiyatı yok); oranın gösterdiğinden olası olduğu söylenemez")
+    if q:
+        model = s[8] if len(s) > 9 and not s[7] else None
+        _, _, k1, n1, k2, n2 = gecmis_tutma(detay, m, ad)
+        benzer = [x for *_, k__ in benzer_kayitlar(detay.tum.get(m["Div"], []), ev, dep, ad, m["Div"] in AVRUPA)
+                  for *_, x in k__ if x is not None]
+        b_oran = sum(benzer) / len(benzer) if len(benzer) >= 4 else None
+        if n1 < 3 or n2 < 3:
+            sonuc = (False, f"{ev} evinde ya da {dep} deplasmanda bu sezon yeterli maç yok")
+        else:
+            gec = (k1 + k2 + 6 * q) / (n1 + n2 + 6)  # az maç oranlara doğru küçültülür
+            kanit = [x for x in (model, gec, b_oran) if x is not None]
+            kp = sum(kanit) / len(kanit)
+            neden = (f"oranlar %{100 * q:.0f} gösteriyor; "
+                     + (f"rakip güçlerine göre hesabımız %{100 * model:.0f}, " if model is not None else "")
+                     + f"bu sezon {ev} evindeki {n1} maçın {k1}'{_bulunma(k1)}, {dep} deplasmandaki {n2} maçın "
+                       f"{k2}'{_bulunma(k2)} oldu"
+                     + (f", benzer güçteki rakiplere karşı {len(benzer)} maçın {sum(benzer)}'{_bulunma(sum(benzer))}"
+                        if b_oran is not None else ""))
+            # “oran yüksek ama olma ihtimali yüksek”: oranlar en az %25 göstermeli, kanıt en az %40 demeli; hesabımız
+            # oranlardan 15 puandan fazla ayrılıyorsa piyasa bizim bilmediğimiz bir şeyi (sakatlık, kadro) biliyordur
+            gecer = (q >= 0.25 and kp >= 0.40 and (model is None or q + 0.03 <= model <= q + 0.15)
+                     and gec >= q + 0.03 and min(k1 / n1, k2 / n2) >= q - 0.05
+                     and (b_oran is None or b_oran >= q) and kp * o >= 1.05)
+            sonuc = (gecer, neden + (f"; kanıta göre ihtimal %{100 * kp:.0f}" if gecer else ""))
+    _KANIT[k_] = sonuc
+    return sonuc
+
+
+def gerekcesiz_bahis(detay, m, s):
+    """Kupona alınmaması gereken bahis için açıklama, yoksa None: yazı-tura bahsi (tek/çift gol), maçın senaryosuna
+    ters bahis ya da yarıdan az tutup takımların verisiyle desteklenmeyen (yalnız oranı yükseltecek) bahis."""
+    if _YAZI_TURA.fullmatch(s[0]):
+        return ("Gerekçesiz bahis: tek/çift gol yazı-tura gibidir, takımların durumuyla açıklanamaz; kuponlara "
+                "alınmadı.")
+    if s[2] >= 0.5:
+        return None
+    ters = senaryo_karsiti(detay, m, s)
+    if ters:
+        return ters
+    gecer, neden = yuksek_oran_kaniti(detay, m, s)
+    if gecer:
+        return None
+    return (f"Gerekçesiz yüksek oran: tutma ihtimali %{100 * s[2]:.0f} (yarıdan az) ve takımların verisi bunu oranın "
+            f"gösterdiğinden olası göstermiyor ({neden}). Yalnız oranı yükseltirdi; kuponlara alınmadı.")
+
+
 def mantik_sarti(detay, m, s):
     """Mantık şartı: bahsin kendisi (bileşikse her parçası) bu takımların maçlarında gösterdiği ihtimale yakın
     sıklıkta olmuş olmalı. 61 bin bahislik sınamada geçmişi ihtimalinin 10 puandan fazla altında kalan bahisler
@@ -5226,7 +5304,7 @@ def mantik_kontrolu(detay, m, s):
         cikar = True
         uyari.insert(0, "Veriler birbirini desteklemiyor: " + ", ".join(karsi) + " bu bahse karşı"
                      + (", destekleyen yalnızca " + ", ".join(destek) if destek else "") + ". Kuponlara alınmadı.")
-    ms = mantik_sarti(detay, m, s) or senaryo_karsiti(detay, m, s)
+    ms = mantik_sarti(detay, m, s) or gerekcesiz_bahis(detay, m, s)
     if ms:
         cikar = True
         uyari.insert(0, ms)
@@ -5262,6 +5340,7 @@ def mantik_suzgeci(havuz, detay):
                 sayac["yz" if uyari[0].startswith("Yapay zeka") else "uyum" if uyari[0].startswith("Veriler")
                       else "mantik" if uyari[0].startswith("Mantık:")
                       else "senaryo" if uyari[0].startswith("Senaryoya ters")
+                      else "gerekcesiz" if uyari[0].startswith("Gerekçesiz")
                       else "iddaa" if uyari[0].startswith("İddaa'nın güncel")
                       else "keskin" if uyari[0].startswith("Maça yakın keskin")
                       else "rotasyon" if "rotasyon" in uyari[0]
@@ -5323,7 +5402,7 @@ def degisenler(havuz, klasor, simdi):
 GEC_KALAN = []  # [(getiri, maç, bahis, İddaa oranı, adil oran, kayma, keskin mi)]: bildirim için de kullanılır
 
 
-def gec_kalan_oranlar(havuz, klasor, simdi):
+def gec_kalan_oranlar(havuz, klasor, simdi, detay=None):
     """İddaa'da geride kalan oranlar: piyasanın (varsa maça yakın keskin oranın) gösterdiği gerçek ihtimal × İddaa
     oranı 1.03'ü geçiyorsa İddaa oranı piyasanın gerisinde kalmıştır. Yanlış alarmı azaltmak için ya keskin oranla
     doğrulanmış olmalı ya da piyasa sabahtan bu yana bu bahsin yönüne en az 2 puan kaymış olmalı (İddaa oranları
@@ -5351,7 +5430,8 @@ def gec_kalan_oranlar(havuz, klasor, simdi):
             p_ = kp or x[9]
             kayma = x[9] - sabah[k]
             ip = IDDAA_P.get((mac_no(m), x[0]))
-            if p_ * o_i >= 1.03 and (kp or kayma >= 0.0199) and (ip is None or abs(ip - x[9]) <= 0.0601):
+            if (p_ * o_i >= 1.03 and (kp or kayma >= 0.0199) and (ip is None or abs(ip - x[9]) <= 0.0601)
+                    and not (detay is not None and gerekcesiz_bahis(detay, m, x))):
                 GEC_KALAN.append((p_ * o_i, m, x[0], o_i, 1 / p_, kayma, bool(kp)))
     GEC_KALAN.sort(key=lambda z: -z[0])
     try:
@@ -5533,6 +5613,11 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"İddaa'nın güncel oranları {ozet['iddaa']} bahiste bizim oranlardan belirgin düşük ihtimal verdi "
                     "(normalde en fazla 2 puan fark olur); oranlarımız eskimiş ya da yeni haber gelmiş olabileceği için "
                     "bu bahisler kuponlara alınmadı.")
+    if ozet["gerekcesiz"]:
+        yazi.append(f"{ozet['gerekcesiz']} bahis seçeneği gerekçesiz olduğu için kuponlara alınmadı: ya tek/çift gol "
+                    "gibi yazı-tura bahsiydi ya da yarıdan az tutup takımların verisi (rakip gücüne göre hesap, bu sezonki "
+                    "maçlar) onu oranın gösterdiğinden olası göstermiyordu. Yüksek oranlı bir bahis ancak bu kanıt "
+                    "varsa seçilir ve gerekçesi yazılır.")
     if ozet["senaryo"]:
         yazi.append(f"{ozet['senaryo']} bahis seçeneği maçın senaryosuna ters olduğu için kuponlara alınmadı: tutma "
                     "ihtimali yarıdan azken ancak sistemin güçlü beklentisi (ör. favorinin kazanması, bol gol) boşa "
@@ -6606,7 +6691,7 @@ def calistir(a):
     gunluk_kaydet(havuz, kayit, simdi, a.klasor)
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
-    govde = (gec_kalan_oranlar(havuz, a.klasor, simdi) + gunun_yorumu(havuz, ozet, kayit, detay)
+    govde = (gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
              + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde)
     if not a.klasor:
         print(f"İddaa'da geride kalan oran: {len(GEC_KALAN)} bahis")
@@ -6615,7 +6700,8 @@ def calistir(a):
             print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi'}")
         except Exception as h:
             print(f"Telefona bildirim yapılamadı: {h}")
-    veri = {mac_no(m): [[s[0], s[1], round(s[2], 4), s[4], int(s[7]), s[5], IDDAA.get((mac_no(m), s[0]), (0,))[0]]
+    veri = {mac_no(m): [[s[0], s[1], round(s[2], 4), s[4], int(s[7]), s[5], IDDAA.get((mac_no(m), s[0]), (0,))[0],
+                         int(bool(gerekcesiz_bahis(detay, m, s)))]
                         for s in sec] for m, sec in havuz}
     adlar = {mac_no(m): f"{m['Date']} {m['Time']} · {m['HomeTeam']} - {m['AwayTeam']} ({LIGLER[m['Div']]})"
              for m, _ in sorted(havuz, key=lambda a: (tarih(a[0]["Date"]), a[0]["Time"]))}
