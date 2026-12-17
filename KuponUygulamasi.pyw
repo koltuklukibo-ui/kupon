@@ -7241,7 +7241,15 @@ def calistir(a):
                    + "</details>")
     govde = (gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
              + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde)
+    # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
+    denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
+                if gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)]
+    if denetim_:
+        UYARILAR.append("Mantık denetimi: " + "; ".join(f"{m['HomeTeam']} - {m['AwayTeam']}, {s_[0]}" for _, m, s_
+                                                       in denetim_[:3]) + " senaryosuyla çelişiyor (hata, bildir).")
     if not a.klasor:
+        print(f"Mantık denetimi: kuponlardaki {sum(len(k_[2]) for _, k_ in kayit if k_)} bahsin {len(denetim_)} "
+              "tanesi senaryosuyla çelişiyor ya da gerekçesiz")
         print(f"İddaa'da geride kalan oran: {len(GEC_KALAN)} bahis")
         try:
             n_ = bildirimler(kayit, havuz, simdi, a.klasor)
