@@ -501,6 +501,7 @@ class Detay:
                                  and isinstance(x.get("player"), str) else x for x in liste]
                     if not isinstance(liste, list) or not all(
                             isinstance(x, dict) and isinstance(x.get("player") or {}, dict) for x in liste):
+                        self.bbs_mesaj[k] = "cevap tanınamadı: " + _yapi(v)[:300]
                         uyari = ("Sakat servisinin cevabı tanınamadı; sakat_ornek.json dosyasını "
                                  f"geliştiriciye gönder ({veri_klasoru()}).")
                         if uyari not in UYARILAR:
@@ -527,6 +528,7 @@ class Detay:
                         continue  # servis bu takım için veri veremiyor
                     if liste and not any((x.get("player") or {}).get(a) for x in liste
                                          for a in ("name", "full_name", "display_name")):
+                        self.bbs_mesaj[k] = "cevap tanınamadı: " + _yapi(v)[:300]
                         uyari = ("Sakat servisinin cevabı tanınamadı; sakat_ornek.json dosyasını "
                                  f"geliştiriciye gönder ({veri_klasoru()}).")
                         if uyari not in UYARILAR:
@@ -2526,6 +2528,15 @@ BBS_BOS = {"fc", "cf", "sc", "ac", "as", "rc", "ca", "ud", "cd", "sv", "de", "th
 def ad_parcalari(ad):
     x = "".join(c for c in unicodedata.normalize("NFKD", ad.lower()) if not unicodedata.combining(c))
     return {BBS_AD.get(w, w) for w in re.split(r"[^a-z0-9']+", x) if w} - BBS_BOS
+
+
+def _yapi(v, d=0):
+    """Tanınmayan bir cevabın yapısı (anahtarlar ve türler), kayda yazmak için."""
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k}: {_yapi(x, d + 1) if d < 2 else type(x).__name__}" for k, x in list(v.items())[:8]) + "}"
+    if isinstance(v, list):
+        return f"[{len(v)} öğe" + (f": {_yapi(v[0], d + 1)}" if v and d < 2 else "") + "]"
+    return type(v).__name__ + (f"={str(v)[:40]!r}" if isinstance(v, str) else "")
 
 
 def avrupa_sakatlari(detay, gelecek, yurtici, klasor, soru=False):
