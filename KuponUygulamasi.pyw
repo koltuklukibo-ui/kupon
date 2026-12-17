@@ -823,6 +823,57 @@ def piyasa_beklentisi(m):
 
 
 ELO = {}  # takım adı (bizdeki yazım) -> ClubElo güç puanı
+ELO_TUM = {}  # verimizdeki bütün takımlar (lig ve kupa yazımıyla) -> güç puanı: geçmiş rakiplerin gücünü kıyaslamak için
+
+
+ELO_TAHMIN = {}  # güç puanı listesinde olmayan kulüpler: Avrupa sonuçlarından ya da bugünkü maçın oranlarından
+
+
+def _elo_gercek(t):
+    return ELO_TUM.get(t, ELO.get(t))
+
+
+def _elo(t):
+    """Rakip gücü kıyaslaması için puan: listede yoksa tahmini (sayfada “Elo” diye gösterilmez)."""
+    v = _elo_gercek(t)
+    return v if v is not None else ELO_TAHMIN.get(t)
+
+
+def elo_tahmini_ekle(havuz, ham):
+    """Güç puanı listesinde olmayan kulüpler (ör. Kıbrıs, Sırbistan, İsviçre ligleri) için rakip gücü kıyaslamasında
+    kullanılacak tahmini puan: önce bugünkü maçın oranlarından (rakibinin puanı biliniyorsa; 84 bin maçta gol farkı =
+    0.32 + 0.502 × puan farkı / 100), sonra Avrupa kupasındaki sonuçlarından (puanı bilinen en az 3 rakibe karşı
+    performans puanı: rakiplerin ortalaması + 400 × (galibiyet - mağlubiyet) / maç)."""
+    ELO_TAHMIN.clear()
+    if not (ELO_TUM or ELO):
+        return 0
+    for m, _ in havuz:
+        if m["Div"] not in AVRUPA or not m.get("oran"):
+            continue
+        pb = piyasa_beklentisi(m)
+        ev, dep = m["HomeTeam"], m["AwayTeam"]
+        if not pb or (_elo(ev) is None) == (_elo(dep) is None):
+            continue
+        fark = (pb[0] - pb[1] - 0.32) / 0.502 * 100  # ev - deplasman
+        if _elo(ev) is None:
+            ELO_TAHMIN[ev] = _elo(dep) + fark
+        else:
+            ELO_TAHMIN[dep] = _elo(ev) - fark
+    for _ in range(2):  # ikinci turda yeni tahminler başka kulüplerin rakibi olarak kullanılır
+        kayit = {}
+        for lig in AVRUPA:
+            for r in ham.get(lig, []):
+                h, a = sayi(r.get("FTHG")), sayi(r.get("FTAG"))
+                if h is None or a is None:
+                    continue
+                for t, o, ic, sonuc in ((r["HomeTeam"], r["AwayTeam"], True, (h > a) - (h < a)),
+                                        (r["AwayTeam"], r["HomeTeam"], False, (a > h) - (a < h))):
+                    if _elo(t) is None and _elo(o) is not None:
+                        kayit.setdefault(t, []).append((_elo(o) + (-65 if ic else 65), sonuc))
+        for t, v in kayit.items():
+            if len(v) >= 3:
+                ELO_TAHMIN[t] = min(1900.0, max(1150.0, sum(x for x, _ in v) / len(v) + 400 * sum(s for _, s in v) / len(v)))
+    return len(ELO_TAHMIN)
 ELO_BILGI = {"tarih": "", "kaynak": ""}
 
 
@@ -874,12 +925,13 @@ def elo_esle(bizim, elo_adlari):
     return esle
 
 
-def elo_yukle(adlar, klasor, ham=None, kod=None):
+def elo_yukle(adlar, klasor, ham=None, kod=None, tum_adlar=None):
     """ClubElo (ücretsiz, anahtarsız): bütün Avrupa kulüplerinin aynı cetveldeki güç puanı. Avrupa kupalarında
     takımları farklı liglerden olduğu için 5-6 Avrupa maçından tanımak yanıltıyor; 2012-2026 sınamasında 5-6 maçlık
     model maç başına -1.138, Elo -1.013 log-olabilirlik verdi. Günlük liste önbelleğe alınır (site kapalıysa 7 güne
     kadar eskisi kullanılır)."""
     ELO.clear()
+    ELO_TUM.clear()
     satirlar = None
     if klasor:
         dosya = Path(klasor) / "elo.csv"
@@ -917,6 +969,7 @@ def elo_yukle(adlar, klasor, ham=None, kod=None):
             kendi, t_ = kendi_elo(ham, kod, klasor)
             if kendi:
                 ELO.update({t: v for t, v in kendi.items() if t in set(adlar)})
+                ELO_TUM.update(kendi)
                 ELO_BILGI.update(kaynak=f"kendi hesabımız (ClubElo {t_} + bu sezonun maçları)", tarih="")
         return
     puan = {}
@@ -926,6 +979,9 @@ def elo_yukle(adlar, klasor, ham=None, kod=None):
         except (TypeError, ValueError):
             continue
     ELO.update({t: puan[a] for t, a in elo_esle(set(adlar), list(puan)).items()})
+    if tum_adlar:
+        ELO_TUM.update({t: puan[a] for t, a in elo_esle(set(tum_adlar) - set(adlar), list(puan)).items()})
+    ELO_TUM.update(ELO)
 
 
 ELO_TOHUM_ADRES = ("https://raw.githubusercontent.com/xgabora/Club-Football-Match-Data-2000-2025/main/data/"
@@ -1013,6 +1069,14 @@ def kendi_elo(ham, kod, klasor):
         say[ev] += 1
         say[dep] += 1
     return {t: puan[k] for t, k in kulup.items() if t in esle and k in puan}, tarih_
+
+
+def elo_beklenen_puan(e_t, e_r, ic):
+    """Güç puanı farkından (ev avantajı 65) bir maçtan beklenen puan: galibiyet 3, beraberlik 1; beraberlik ihtimali
+    güçler denkken en yüksek (%26)."""
+    we = 1 / (1 + 10 ** (-(e_t - e_r + (65 if ic else -65)) / 400))
+    beraberlik = 0.26 * (1 - (2 * we - 1) ** 2)
+    return 3 * we - 0.5 * beraberlik
 
 
 def elo_beklenti(ev, dep, toplam):
@@ -3551,20 +3615,100 @@ def _yorum_maclari(detay, m, i):
 
 
 def _yorum_maclari_(detay, m, i):
-    v = []
+    """(maçlar, kapsam, rakipler): rakipler [(ad, bugünkü rakibe göre güç farkı ya da None)]. Güç farkı Elo
+    ölçeğinde: Avrupa'da güç puanı farkı (takımlar farklı liglerden), ligde maç başına puan farkı × 220 (0.36 puan
+    ≈ 80 güç puanı)."""
+    v, rakip = [], []
+    hedef = (m["HomeTeam"], m["AwayTeam"])[1 - i]  # bugünkü rakip
     if m["Div"] in AVRUPA:
         b = detay.baglam.get(mac_no(m), ([], {}))[1] or {}
         kaynak = [(r, ic) for _, r, ic in ((b.get("son_maclar") or {}).get(i) or [])]
+        eh, t_ = _elo(hedef), (m["HomeTeam"], m["AwayTeam"])[i]
+        fark = lambda o: (rakip_elo(b, i, t_, o) - eh) if eh is not None and rakip_elo(b, i, t_, o) is not None else None
     else:
         t = (m["HomeTeam"], m["AwayTeam"])[i]
         kaynak = [(r, i == 0) for r in detay.tum.get(m["Div"], []) if r[("HomeTeam", "AwayTeam")[i]] == t]
+        ppg = _ppg_tablosu(detay, m["Div"])
+        fark = lambda o: 220 * (ppg[o] - ppg[hedef]) if o in ppg and hedef in ppg else None
     for r, ic in kaynak:
         h, a, hh, ha = (sayi(r.get(x)) for x in ("FTHG", "FTAG", "HTHG", "HTAG"))
         if h is None or a is None:
             continue
         iy = ((hh, ha) if ic else (ha, hh)) if hh is not None and ha is not None and hh + ha <= h + a else (None, None)
         v.append(((h, a) if ic else (a, h)) + iy)
-    return v, (f"son {len(v)} maçında" if m["Div"] in AVRUPA else ("evinde", "deplasmanda")[i])
+        o = r["AwayTeam"] if ic else r["HomeTeam"]
+        rakip.append((o, fark(o)))
+    return v, (f"son {len(v)} maçında" if m["Div"] in AVRUPA else ("evinde", "deplasmanda")[i]), rakip
+
+
+def rakip_elo(b, i, t, o):
+    """Avrupa takımının geçmiş rakibinin güç puanı; listede yoksa takımın kendi ligindeki puan tablosundan tahmin:
+    aynı ligde maç başına 1 puan fark ≈ 220 güç puanı (takımın kendi puanından)."""
+    e = _elo(o)
+    if e is not None:
+        return e
+    ppg, ta = ((b or {}).get("lig_ppg") or {}).get(i) or {}, ((b or {}).get("lig_adi") or {}).get(i)
+    if o in ppg and ta in ppg and _elo(t) is not None:
+        return _elo(t) + 220 * (ppg[o] - ppg[ta])
+    return None
+
+
+def _ppg_tablosu(detay, lig):
+    onb = detay.__dict__.setdefault("_ppg_onbellek", {})
+    if lig not in onb:
+        tablo_, _ = puan_tablosu(detay.tum.get(lig, []))
+        onb[lig] = {t: x[0] / x[2] for t, x in tablo_.items() if x[2] >= 4}
+    return onb[lig]
+
+
+YAKIN_GUC = 80  # bugünkü rakibe “yakın güçte” sayılan fark (güç puanı; ligde ~0.36 maç başına puan)
+
+
+def rakip_sayimi(farklar):
+    """(güçlü, benzer, zayıf): rakiplerin bugünkü rakibe göre gücü."""
+    return (sum(1 for f in farklar if f is not None and f > YAKIN_GUC),
+            sum(1 for f in farklar if f is not None and abs(f) <= YAKIN_GUC),
+            sum(1 for f in farklar if f is not None and f < -YAKIN_GUC))
+
+
+def yakin_rakip_sikligi(detay, m, ad):
+    """Bu bahsin sonucu, iki takımın bugünkü rakibine yakın güçteki takımlarla oynadığı maçlarda (her takım bugünkü
+    rolüyle: ev sahibi kendi golleriyle ev tarafında) ne sıklıkla oldu: [(olan, maç) ev, (olan, maç) dep] ya da None.
+    “Son 5 maçın 4'ünde” sayısı zayıf rakiplere karşı geldiyse bugünkü maç için az şey söyler."""
+    kosul = bahis_kosulu(ad)
+    if not kosul:
+        return None
+    sonuc = []
+    for i in (0, 1):
+        v = _yorum_maclari(detay, m, i)
+        olan = n_ = 0
+        for (f, y, fi, yi), (_, fark) in zip(v[0], v[2]):
+            if fark is None or abs(fark) > YAKIN_GUC:
+                continue
+            h, a, hx, ay = (f, y, fi, yi) if i == 0 else (y, f, yi, fi)
+            try:
+                r_ = kosul(h, a, hx, ay)
+            except TypeError:
+                r_ = None
+            if r_ is not None:
+                olan, n_ = olan + bool(r_), n_ + 1
+        sonuc.append((olan, n_))
+    return sonuc
+
+
+def yakin_rakip_celiskisi(detay, m, s):
+    """Rakip gücü hesaba katılınca bahis desteklenmiyor mu: iki takımın bugünkü rakibine yakın güçteki takımlarla
+    oynadığı maçlarda (en az 6, her takımdan en az 2) bu sonuç bahsin ihtimalinin 25 puandan fazla altında kaldıysa
+    çelişki metni, yoksa None."""
+    ys = yakin_rakip_sikligi(detay, m, s[0])
+    if not ys or min(n_ for _, n_ in ys) < 2:
+        return None
+    olan, n_ = sum(o for o, _ in ys), sum(x for _, x in ys)
+    if n_ < 6 or olan / n_ >= s[2] - 0.25:
+        return None
+    return (f"Çelişki: rakip gücü hesaba katılınca bu sonuç, iki takımın bugünkü rakiplerine yakın güçteki takımlarla "
+            f"oynadığı {n_} maçın {olan}'{_bulunma(olan)} oldu (%{100 * olan / n_:.0f}); bahsin ihtimali "
+            f"%{100 * s[2]:.0f}. Kuponlara alınmadı.")
 
 
 def _kaybettiren_skorlar(detay, m, ad, en_fazla=2):
@@ -3729,8 +3873,8 @@ def uzman_yorumu(detay, m, s):
         y = next(iter(yanlar))
         t, r = takim[y], takim[1 - y]
         yer = {0: "evinde", 1: "deplasmanda"}
-        if avrupa and t in ELO and r in ELO:
-            et, er = ELO[t], ELO[r]
+        if avrupa and _elo_gercek(t) is not None and _elo_gercek(r) is not None:
+            et, er = _elo_gercek(t), _elo_gercek(r)
             if er >= et + 50:
                 durum.append(f"Elo'da {r} önde ({er:.0f}, {t} {et:.0f}) ama " + (
                     f"{t} evinde oynuyor; ev sahibi avantajıyla oranlar da {t} tarafını öne çıkarıyor." if y == 0 else
@@ -3756,7 +3900,21 @@ def uzman_yorumu(detay, m, s):
                     risk.append(f"puan durumu {r} lehine ({r} {sr}. sırada, {yer[1 - y]} maç başına {pr:.1f} puan; {t} "
                                 f"{st}., {yer[y]} {pt:.1f} puan)")
         form_, hangi = (b["form"], "son 5 lig maçında") if b.get("form") else (son5_puan(b), "son 5 maçta")
-        if form_:
+        perf = b.get("perf")
+        if perf:  # rakiplerin gücü hesaba katılmış form: hangi rakiplere karşı alındığı önemli
+            ft, fr = perf[y], perf[1 - y]
+            hangi_ = "son 5 maçta" if b.get("perf_kaynak") == "son5" else "son 5 lig maçında"
+            puanlar = f"puanlar: {t} {form_[y]}, {r} {form_[1 - y]}" if form_ else ""
+            if ft >= fr + 3:
+                durum.append(f"Rakiplerin gücü hesaba katılınca {t} daha formda: {hangi_} beklentinin {ft:+.1f} puan "
+                             f"farkında, {r} {fr:+.1f}" + (f" ({puanlar})." if puanlar else "."))
+            elif fr >= ft + 1.5:
+                risk.append(f"rakiplerin gücü hesaba katılınca {hangi_} {r} beklentinin {fr:+.1f}, {t} {ft:+.1f} puan "
+                            "farkında")
+            else:
+                durum.append(f"Rakiplerin gücü hesaba katılınca formlar yakın ({hangi_} beklentinin {t} {ft:+.1f}, "
+                             f"{r} {fr:+.1f} puan farkında" + (f"; {puanlar})." if puanlar else ")."))
+        elif form_:
             ft, fr = form_[y], form_[1 - y]
             if ft >= fr + 3:
                 durum.append(f"{t} formda: {hangi} {ft} puan topladı, {r} {fr}.")
@@ -3822,6 +3980,23 @@ def uzman_yorumu(detay, m, s):
                 durum.append("İki takımın son maçlarında " + cumle + ".")
             else:
                 risk.append("iki takımın son maçlarında " + cumle)
+    # rakip gücü: bu sayılar hangi güçteki rakiplere karşı geldi (bugünkü rakibe göre)?
+    if s[5] not in (3, 4):
+        sayim = []
+        for i in (0, 1):
+            farklar = [f for _, f in v[i][2]]
+            if sum(f is not None for f in farklar) >= 3:
+                parca = [f"{x} {ad_}" for x, ad_ in zip(rakip_sayimi(farklar), ("güçlü", "yakın güçte", "zayıf")) if x]
+                bilinmeyen = sum(f is None for f in farklar)
+                sayim.append(f"{takim[i]} {v[i][1]} bugünkü rakibine göre " + ", ".join(parca) + " takımla oynadı"
+                             + (f" ({bilinmeyen} rakibin gücü bilinmiyor)" if bilinmeyen else ""))
+        if sayim:
+            cumle = "Rakip gücü: " + "; ".join(sayim)
+            ys = yakin_rakip_sikligi(detay, m, ad)
+            if ys and min(n_ for _, n_ in ys) >= 2:
+                cumle += (f". Yakın güçteki rakiplere karşı bu sonuç {ev} {ys[0][1]} maçın {ys[0][0]}'"
+                          f"{_bulunma(ys[0][0])}, {dep} {ys[1][1]} maçın {ys[1][0]}'{_bulunma(ys[1][0])} oldu")
+            durum.append(cumle + ".")
     metin = " ".join(durum) + (" " if durum else "") + f"Tercihimiz: {dil}."
     skor = _kaybettiren_skorlar(detay, m, ad)
     yari = 1 if ad.startswith("İlk yarı ") else 2 if ad.startswith("İkinci yarı ") else None
@@ -5783,9 +5958,14 @@ def baglam_kur(havuz, detay, ham, takvim, yurtici=None, ham_ek=None):
                              "rotasyon var.")
             # Avrupa kupasında veri az: takımların ligdeki ve Avrupa'daki son 10 maçı birlikte oyun tarzını gösterir
             son_ = {}
+            b["lig_ppg"], b["lig_adi"] = {}, {}
             for i, t in enumerate((ev, dep)):
                 l_, t_ = yurtici.get((lig, t), (None, None))
                 kaynaklar = [((ham.get(l_) or ham_ek.get(l_) or []) if l_ else [], t_), (maclar, t)]
+                if l_ and t_:
+                    tablo_l, _ = puan_tablosu(ham.get(l_) or ham_ek.get(l_) or [])
+                    b["lig_ppg"][i] = {x: y[0] / y[2] for x, y in tablo_l.items() if y[2] >= 4}
+                    b["lig_adi"][i] = t_
                 v = []
                 for kaynak, ad_ in kaynaklar:
                     for r in kaynak:
@@ -5798,6 +5978,24 @@ def baglam_kur(havuz, detay, ham, takvim, yurtici=None, ham_ek=None):
                         v.append((g_, r, ic))
                 son_[i] = sorted(v, key=lambda z: z[0])[-10:]
             b["son_maclar"] = son_
+            if not b.get("perf"):  # ligdeki form iki takım için yoksa: son 5 resmi maç, rakiplerin güç puanıyla
+                pf = []
+                for i, t in enumerate((ev, dep)):
+                    et, top_, n_ = _elo(t), 0.0, 0
+                    for _, r, ic in (son_.get(i) or [])[-5:]:
+                        eo = rakip_elo(b, i, t, r["AwayTeam"] if ic else r["HomeTeam"])
+                        if et is None or eo is None:
+                            continue
+                        f_, a_ = (sayi(r["FTHG"]), sayi(r["FTAG"])) if ic else (sayi(r["FTAG"]), sayi(r["FTHG"]))
+                        top_ += _puan(f_, a_) - elo_beklenen_puan(et, eo, ic)
+                        n_ += 1
+                    pf.append(top_ * 5 / n_ if n_ >= 4 else None)
+                if None not in pf:
+                    b["perf"], b["perf_kaynak"] = tuple(pf), "son5"
+                    ust_ = (0 if pf[0] > pf[1] else 1) if abs(pf[0] - pf[1]) >= 3 else None
+                    yorum.append(f"Rakiplerin gücü (güç puanı) hesaba katılınca son 5 maçta {ev} beklentinin "
+                                 f"{pf[0]:+.1f}, {dep} {pf[1]:+.1f} puan farkında: "
+                                 + (f"formda üstün taraf {(ev, dep)[ust_]}." if ust_ is not None else "formları yakın."))
             tarz = []
             for i, t in enumerate((ev, dep)):
                 v = son_.get(i) or []
@@ -6280,7 +6478,8 @@ def gerekcesiz_bahis(detay, m, s):
     if _YAZI_TURA.fullmatch(s[0]):
         return ("Gerekçesiz bahis: tek/çift gol yazı-tura gibidir, takımların durumuyla açıklanamaz; kuponlara "
                 "alınmadı.")
-    uyumsuz = senaryo_uyumsuz(detay, m, s) or tablo_celiskisi(detay, m, s) or veri_celiskisi(detay, m, s)
+    uyumsuz = (senaryo_uyumsuz(detay, m, s) or tablo_celiskisi(detay, m, s) or veri_celiskisi(detay, m, s)
+               or yakin_rakip_celiskisi(detay, m, s))
     if uyumsuz:
         return uyumsuz
     if not s[7] and len(s) > 9 and s[8] < s[9] - 0.03:
@@ -7812,7 +8011,8 @@ def calistir(a):
     try:
         adlar_ = {t for m in gelecek for t in (m["HomeTeam"], m["AwayTeam"])}
         adlar_ |= {t for lg in AVRUPA for r in ham.get(lg, []) for t in (r["HomeTeam"], r["AwayTeam"])}
-        elo_yukle(adlar_, a.klasor, ham, kod)
+        elo_yukle(adlar_, a.klasor, ham, kod,
+                  {t for rs in list(ham.values()) + list(ham_ek.values()) for r in rs for t in (r["HomeTeam"], r["AwayTeam"])})
         avr_ = {t for m in gelecek if m["Div"] in AVRUPA for t in (m["HomeTeam"], m["AwayTeam"])}
         if not a.klasor:
             print(f"Güç puanı (Elo, {ELO_BILGI['kaynak'] or 'alınamadı: ' + ELO_BILGI.get('hata', '')[:200]}"
@@ -7846,6 +8046,13 @@ def calistir(a):
         hava_durumu(havuz)
         if sakat_anahtari(False):
             bbs_kadrolar(havuz, sakat_anahtari(False))
+    try:
+        n_ = elo_tahmini_ekle(havuz, ham)
+        if not a.klasor and n_:
+            print(f"Güç puanı listesinde olmayan {n_} kulübe rakip gücü kıyaslaması için tahmini puan verildi "
+                  "(Avrupa sonuçlarından ya da bugünkü maçın oranlarından)")
+    except Exception as h:
+        UYARILAR.append(f"Tahmini güç puanı hesaplanamadı: {h}")
     baglam_kur(havuz, detay, ham, takvim, yurtici, ham_ek)
     havuz = tarz_duzelt(havuz, detay)
     kapanis_guncelle(havuz, a.klasor, simdi)
