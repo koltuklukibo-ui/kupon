@@ -2418,51 +2418,39 @@ XG = {"gecerli": False, "not": ""}  # xG sınaması sonucu
 
 
 def _understat_indir(us, yil):
-    """Understat lig verisi: bu sezon oynanmış maçlar [(ev, dep, ev xG, dep xG, tarih)]. Önce sitenin kendi veri
-    adresi, olmazsa lig sayfasına gömülü veri."""
-    bas = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                         "Chrome/131 Safari/537.36", "X-Requested-With": "XMLHttpRequest",
-           "Referer": f"https://understat.com/league/{us}/{yil}"}
-    maclar = None
-    import http.cookiejar
-    acici = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    try:  # lig sayfası oturum çerezini verir; veri adresi bunu ve tarayıcı başlıklarını ister
-        acici.open(urllib.request.Request(f"https://understat.com/league/{us}/{yil}",
-                                          headers={k_: v_ for k_, v_ in bas.items() if k_ != "X-Requested-With"}),
-                   timeout=30).read()
-    except Exception:
-        pass
-    try:
-        with acici.open(urllib.request.Request(f"https://understat.com/getLeagueData/{us}/{yil}",
-                                               headers=dict(bas, Accept="application/json, text/javascript, */*; q=0.01")),
-                        timeout=30) as r:
-            ham_ = r.read()
-            try:
-                maclar = json.loads(ham_).get("dates")
-            except ValueError:
-                XG["teshis"] = f"veri adresi JSON değil ({len(ham_)} bayt: {ham_[:60]!r})"
-                maclar = None
-    except Exception as h:
-        XG["teshis"] = f"veri adresi: {str(h)[:90]}"
-        maclar = None
-    if not maclar:
+    """Understat lig verisi: bu sezon oynanmış maçlar [(ev, dep, ev xG, dep xG, tarih)]. Sitenin kendi veri adresi
+    (getLeagueData; tarayıcının arka planda çağırdığı, sıkıştırılmış JSON); birkaç başlık biçimi denenir."""
+    import gzip, zlib
+    ref = f"https://understat.com/league/{us}/{yil}"
+    turler = (
+        {"User-Agent": "python-requests/2.32.3", "Accept-Encoding": "gzip, deflate", "Accept": "*/*",
+         "X-Requested-With": "XMLHttpRequest", "Referer": ref},
+        {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 "
+                       "Safari/537.36", "Accept": "application/json, text/javascript, */*; q=0.01",
+         "Accept-Encoding": "gzip, deflate", "X-Requested-With": "XMLHttpRequest", "Referer": ref,
+         "Accept-Language": "en-US,en;q=0.9"},
+    )
+    maclar, notlar = None, []
+    for i_, bas in enumerate(turler):
         try:
-            with urllib.request.urlopen(urllib.request.Request(f"https://understat.com/league/{us}/{yil}",
+            with urllib.request.urlopen(urllib.request.Request(f"https://understat.com/getLeagueData/{us}/{yil}",
                                                                headers=bas), timeout=30) as r:
-                s = r.read().decode("utf-8", "replace")
-            g = re.search(r"datesData\s*=\s*JSON\.parse\('(.+?)'\)", s)
-            if not g:
-                XG["teshis"] = XG.get("teshis", "") + f"; sayfa {len(s)} karakter, maç verisi bulunamadı"
-            if g:
-                ham_ = g[1].encode("latin-1", "backslashreplace").decode("unicode_escape")
-                try:
-                    ham_ = ham_.encode("latin-1").decode("utf-8")
-                except UnicodeError:
-                    pass
-                maclar = json.loads(ham_)
+                ham_, kodlama = r.read(), (r.headers.get("Content-Encoding") or "").lower()
+            if kodlama == "gzip" or ham_[:2] == b"\x1f\x8b":
+                ham_ = gzip.decompress(ham_)
+            elif kodlama == "deflate":
+                ham_ = zlib.decompress(ham_)
+            j_ = json.loads(ham_)
+            maclar = j_.get("dates") if isinstance(j_, dict) else None
+            if maclar:
+                notlar.append(f"biçim {i_ + 1} çalıştı")
+                break
+            notlar.append(f"biçim {i_ + 1}: maç yok")
+        except ValueError:
+            notlar.append(f"biçim {i_ + 1}: JSON değil ({len(ham_)} bayt)")
         except Exception as h:
-            XG["teshis"] = XG.get("teshis", "") + f"; sayfa: {str(h)[:90]}"
-            maclar = None
+            notlar.append(f"biçim {i_ + 1}: {str(h)[:60]}")
+    XG["teshis"] = "; ".join(notlar)
     cikti = []
     for x in maclar or []:
         try:
@@ -2479,7 +2467,7 @@ def understat_ekle(lig, maclar, kod, klasor):
     us = UNDERSTAT_LIG.get(lig)
     if not us:
         return 0
-    dosya = (Path(klasor) if klasor else veri_klasoru()) / f"xg_{lig}_{kod}.json"
+    dosya = (Path(klasor) if klasor else veri_klasoru()) / f"xg2_{lig}_{kod}.json"
     try:
         on = json.loads(dosya.read_text(encoding="utf-8"))
     except Exception:
