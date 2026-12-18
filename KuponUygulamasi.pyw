@@ -3399,7 +3399,8 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
     havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:16]
     durum = {(0, 0, (0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
     for m, secenekler in havuz:
-        uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max and s[2] >= p_min])
+        uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max and s[2] >= p_min
+                            and iddaa_mbs(m, s) <= max_mac])
         yeni = dict(durum)
         for (k, _, sayac), (lp, oran, sec) in durum.items():
             if k == max_mac:
@@ -3417,7 +3418,8 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 if anahtar not in yeni or skor > yeni[anahtar][0]:
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
-    sonuc = [(c, v) for (k, _, c), v in durum.items() if k >= min_mac and alt <= v[1] <= ust]
+    sonuc = [(c, v) for (k, _, c), v in durum.items() if k >= min_mac and alt <= v[1] <= ust
+             and all(iddaa_mbs(m, s) <= k for m, s in v[2])]  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
     if max_mac >= 3:
         sonuc = [x for x in sonuc if x[0][KART]] or sonuc
     if not sonuc:
@@ -4592,6 +4594,11 @@ def bacak_ayrinti(detay, m, s):
     return metin + mac_dosyasi(detay, m)
 
 
+def iddaa_mbs(m, s):
+    """İddaa'da bu bahsin en az kaç maçlık kuponda oynanabildiği (bülten yoksa ya da bahis bültende yoksa 1)."""
+    return IDDAA.get((mac_no(m), s[0]), (0, 1))[1] or 1
+
+
 def iddaa_suzgeci(bolum, ozet=None):
     """Kullanıcının kararı: İddaa bülteni alınabildiyse kuponlara yalnız İddaa'da oynanabilen bahisler girer (ikinci
     yarı golü, sarı kart gibi İddaa'da olmayan bahisler ve bültende bulunmayan maçlar çıkar). Bülten alınamadıysa
@@ -5011,9 +5018,11 @@ def az_kayip(havuz):
     def kupon(sec):
         return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
 
-    liste = [("Az kayıplı: tek maç", kupon(en[:1]) if en else None)]
-    if len(en) >= 3:
-        liste.append(("Az kayıplı: 2'li kupon", kupon(en[1:3])))
+    tek = [x for x in en if iddaa_mbs(*x) <= 1][:1]  # İddaa'da tek oynanabilmeli (MBS 1)
+    liste = [("Az kayıplı: tek maç", kupon(tek) if tek else None)]
+    ikili = [x for x in en if x not in tek and iddaa_mbs(*x) <= 2][:2]
+    if len(ikili) == 2:
+        liste.append(("Az kayıplı: 2'li kupon", kupon(ikili)))
     return liste
 
 
