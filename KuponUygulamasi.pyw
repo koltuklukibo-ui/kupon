@@ -8906,6 +8906,11 @@ def kart_secenekleri_ekle(havuz):
     bile 100 TL'den 105+ dönüş. İhtimal olarak en kötü (en düşük) tahmin kullanılır."""
     if not KART_FIRSAT:
         return havuz
+    if KART_DURUM.get("n", 0) >= 80 and KART_DURUM.get("alt", 1) < 0.97:
+        # emniyet: gerçek sonuçlarda İddaa kart Alt'ı 100 TL'den 97'nin altında döndüyse bulgu tutmuyor demektir
+        print(f"Kart bahisleri kuponlara alınmadı: {KART_DURUM['n']} maçta Alt gerçekte 100 TL'den {100 * KART_DURUM['alt']:.0f} TL döndü")
+        KART_FIRSAT.clear()
+        return havuz
     ek = {}
     for ev, m, taraf, o_, ps, p_id in KART_FIRSAT:
         ek.setdefault(mac_no(m), []).append((ev, taraf, o_, ps))
