@@ -1806,6 +1806,96 @@ def haber(m):
             "Güncel kadro haberlerine bak</a>")
 
 
+def _oran_p(oranlar, anahtarlar):
+    o = [oranlar.get(a_) for a_ in anahtarlar]
+    return arindir(o) if all(o) and all(x > 1 for x in o) else None
+
+
+def hareket_sekmesi(havuz, simdi):
+    """Oranı en çok değişen maçlar: İngiliz bahis şirketlerinin açılış oranı → sabahki oran → Pinnacle'da bugün ilk
+    görülen → Pinnacle'ın şimdiki oranı. Büyük hareket genelde haber demektir (sakatlık, ilk 11, rotasyon); İddaa oranı
+    bu hareketin gerisinde kalırsa değer çıkabilir. Altında: İddaa'da yüksek oranlı ama ihtimali makul bahisler."""
+    e = html.escape
+    sat = []
+    for m, sec in havuz:
+        mn = mac_no(m)
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if bas <= simdi:
+            continue
+        simdi_p = [KESKIN_P.get((mn, ad)) for ad, _ in _HAREKET_ADLARI]
+        if not all(x is not None for x in simdi_p[:3]):
+            continue
+        k3 = [("home_draw_away", "full_time", None, x) for x in ("home", "draw", "away")]
+        k2 = [("over_under", "full_time", 2.5, x) for x in ("over", "under")]
+        acilis = (_oran_p(m.get("acilis", {}), k3) or [None] * 3) + [(_oran_p(m.get("acilis", {}), k2) or [None])[0]]
+        sabah = (_oran_p(m.get("oran", {}), k3) or [None] * 3) + [(_oran_p(m.get("oran", {}), k2) or [None])[0]]
+        ilk_ = PINN_ILK.get(f"{mn}|{m['Date']}", {})
+        ilk = [ilk_.get(k_) for _, k_ in _HAREKET_ADLARI]
+        satirlar, en = [], (0.0, None)
+        for i, (ad, _) in enumerate(_HAREKET_ADLARI):
+            now = simdi_p[i]
+            if now is None:
+                continue
+            ref = next((x[i] for x in (acilis, sabah, ilk) if x[i] is not None), None)
+            fark = now - ref if ref is not None else 0.0
+            if abs(fark) > abs(en[0]):
+                en = (fark, ad, ref, now)
+            satirlar.append((ad, acilis[i], sabah[i], ilk[i], now, fark))
+        if abs(en[0]) >= 0.03:
+            sat.append((abs(en[0]), m, satirlar, en))
+    sat.sort(key=lambda z: -z[0])
+    bolum = ["<section><h2>Oranı en çok değişen maçlar</h2><p><small>Açılış ve sabah: İngiliz bahis şirketlerinin ortalaması "
+             "(payı ayıklanmış). Bugün ilk ve şimdi: Pinnacle. Oran çok değiştiyse genelde bir haber vardır (sakatlık, "
+             "ilk 11, rotasyon). Keskin piyasa bu yöne gittiyse ve İddaa oranı hâlâ eskiyse, 100 TL'den dönüş yükselir; "
+             "100'ün altı yine kayıp demektir.</small></p></section>"]
+    if not sat:
+        bolum.append("<section><p>Şu an ihtimali 3 puandan fazla değişen maç yok.</p></section>")
+    for _, m, satirlar, (fark, ad_en, ref, now) in sat[:8]:
+        io_ = IDDAA.get((mac_no(m), ad_en), (None,))[0]
+        yon = "arttı" if fark > 0 else "düştü"
+        cumle = f"{e(ad_en)} ihtimali %{100 * ref:.0f} → %{100 * now:.0f}: {100 * abs(fark):.0f} puan {yon}."
+        if io_:
+            ev = now * io_
+            cumle += f" İddaa {io_:.2f} veriyor: 100 TL'den ortalama {100 * ev:.0f} TL."
+            if ev >= 0.97:
+                cumle += " <b>İddaa bu hareketin gerisinde kalmış olabilir; oynamadan önce oranın hâlâ aynı olduğuna bak.</b>"
+        tablo_ = "".join(
+            f"<tr><td>{e(ad.replace('Maç sonucu ', 'MS '))}</td>" + "".join(f"<td>{'%' + format(100 * x, '.0f') if x is not None else '-'}</td>"
+                                               for x in (a1, s1, i1, n1))
+            + f"<td class='{'iyi-yazi' if f_ > 0.005 else 'kotu-yazi' if f_ < -0.005 else ''}'>{100 * f_:+.0f}</td>"
+            + (f"<td>{IDDAA[(mac_no(m), ad)][0]:.2f}</td>" if (mac_no(m), ad) in IDDAA else "<td>-</td>") + "</tr>"
+            for ad, a1, s1, i1, n1, f_ in satirlar)
+        bolum.append(f"<section class='hareket'><h2>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</h2>"
+                     f"<p><small>{e(m['Date'])} {e(m['Time'])} · {e(LIGLER.get(m['Div'], m['Div']))}</small></p>"
+                     f"<p>{cumle}</p><table><tr><th>Bahis</th><th>Açılış</th><th>Sabah</th><th>Bugün ilk</th><th>Şimdi</th>"
+                     f"<th>Değişim</th><th>İddaa</th></tr>{tablo_}</table>"
+                     f"<details><summary>Haberler</summary><p>{haber(m)}</p></details></section>")
+    # değer tarayıcı: İddaa'da oranı yüksek (1.60+) ama ihtimali makul (%40+) bahisler, beklenen dönüşe göre
+    tar = []
+    for m, sec in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if bas <= simdi:
+            continue
+        for s in sec:
+            x = IDDAA.get((mac_no(m), s[0]))
+            if not x or x[0] < 1.6 or s[2] < 0.4 or s[5] in (3, 4) and (mac_no(m), s[0]) not in KESKIN_P:
+                continue
+            tar.append((s[2] * x[0], m, s, x[0], x[1], (mac_no(m), s[0]) in KESKIN_P))
+    tar.sort(key=lambda z: -z[0])
+    if tar:
+        bolum.append("<section><h2>Yüksek oranlı, ihtimali makul İddaa bahisleri</h2><p><small>İddaa oranı 1.60 ve üstü, "
+                     "tutma ihtimali %40 ve üstü olanlar arasında 100 TL'den en çok geri dönmesi beklenenler. İhtimal "
+                     "Pinnacle'dan (yoksa Pinnacle'a uydurulmuş skor modelinden). 100'ün altı uzun vadede kayıptır; "
+                     "100'ün üstü nadirdir ve genelde İddaa'nın oranı geç güncellediği anlardır.</small></p><table>"
+                     "<tr><th>Maç</th><th>Bahis</th><th>İhtimal</th><th>İddaa</th><th>100 TL'den</th></tr>"
+                     + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
+                               f"{e(m['AwayTeam'])}</td><td>{e(s[0])}{'' if kes else ' <small>(model)</small>'}"
+                               f"{f' <small>MBS {mbs}</small>' if mbs and mbs > 1 else ''}</td><td>%{100 * s[2]:.0f}</td>"
+                               f"<td>{o:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
+                               for ev, m, s, o, mbs, kes in tar[:12]) + "</table></section>")
+    return "".join(bolum)
+
+
 def bahis_kosulu(ad):
     """Bahsin skora bağlı tutma koşulu; kart, korner, şut için None."""
     return next((k for isim, k in TUREV + [(i, k) for _, _, liste in BAHISLER for i, _, k in liste]
@@ -5101,7 +5191,8 @@ KENDI_BETIK = """
 """
 
 
-SEKMELER = (("kupon", "Kuponlar"), ("tahmin", "Tüm tahminler"), ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
+SEKMELER = (("kupon", "Kuponlar"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
+            ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
             ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
 SEKME_BETIK = """
@@ -5740,6 +5831,8 @@ details[open]>summary{margin-bottom:6px}
 th[data-sirala]{cursor:pointer}
 footer{margin-top:36px;padding-bottom:48px;color:var(--soluk);font-size:12px;line-height:1.6}
 td details{max-width:calc(100vw - 76px)}
+.iyi-yazi{color:var(--iyi);font-weight:600}.kotu-yazi{color:var(--kotu);font-weight:600}
+.hareket table td,.hareket table th{text-align:center}.hareket table td:first-child,.hareket table th:first-child{text-align:left}
 /* geniş ekran: boşluk kalmasın; kuponlar yan yana dizilir, yazı biraz büyür */
 @media(min-width:900px){
  body{font-size:17px}
@@ -5747,6 +5840,9 @@ td details{max-width:calc(100vw - 76px)}
  #s-kupon{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:0 18px;align-items:start}
  #s-kupon>*{grid-column:1/-1}
  #s-kupon>section.fis{grid-column:auto}
+ #s-hareket{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:0 18px;align-items:start}
+ #s-hareket>*{grid-column:1/-1}
+ #s-hareket>section.hareket{grid-column:auto}
 }
 @media(min-width:1600px){body{font-size:18px}}
 @media(max-width:560px){
@@ -8186,6 +8282,34 @@ def _pinn_korner(m, e):
     return say
 
 
+PINN_ILK = {}  # "maç no|tarih" -> {"1", "X", "2", "Ü2.5": Pinnacle'da ilk görülen ihtimal, "an": zaman}
+_HAREKET_ADLARI = (("Maç sonucu 1", "1"), ("Maç sonucu X", "X"), ("Maç sonucu 2", "2"), ("2.5 Üst", "Ü2.5"))
+
+
+def pinn_ilk_guncelle(havuz, simdi, klasor=None):
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "pinn_ilk.json"
+    try:
+        v = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        v = {}
+    for m, _ in havuz:
+        a_ = f"{mac_no(m)}|{m['Date']}"
+        if a_ in v:
+            continue
+        d_ = {k_: KESKIN_P.get((mac_no(m), ad)) for ad, k_ in _HAREKET_ADLARI}
+        if all(d_.get(x) is not None for x in "1X2"):
+            d_["an"] = simdi.timestamp()
+            v[a_] = d_
+    sinir = simdi.timestamp() - 4 * 86400
+    v = {a_: d_ for a_, d_ in v.items() if d_.get("an", 0) >= sinir}
+    PINN_ILK.clear()
+    PINN_ILK.update(v)
+    try:
+        dosya.write_text(json.dumps(v), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def pinnacle_tahtasi(havuz, simdi, klasor=None):
     PINN_MAC.clear()
     PINN_DURUM.clear()
@@ -8288,6 +8412,7 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
             eslesen += 1
             bahis += n_
     PINN_DURUM.update(mac=eslesen, bahis=bahis)
+    pinn_ilk_guncelle(havuz, simdi, klasor)
     ligler = len({e.get("league_id") or e.get("league_name") for e in olaylar})
     print(f"Pinnacle tahtası ({nereden}): {len(olaylar)} maç öncesi maç, {ligler} lig; bizim maçlardan {eslesen} tanesi "
           f"eşleşti ({red} tanesi oranları tutmadığı için reddedildi), {bahis} bahis ihtimali alındı; {korner_say} maçta korner çizgileri de"
@@ -8545,14 +8670,14 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         kayit = json.loads(dosya.read_text(encoding="utf-8"))
     except Exception:
         kayit = {}
-    for m, s, o, mbs, ev, bas in satir:
+    for m, s, o, mbs, ev, bas in satir + turev:  # birleşik bahisler de: hangi İddaa pazarının gerçekte az kaybettirdiği ölçülsün
         if simdi >= bas:
             continue  # maç başladıktan sonra yazılan oran sayılmaz
         a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"
         eski_ = kayit.get(a_)
         # 5. alan: İddaa'da ilk görülen oran (sonradan İddaa oranının kayması bir şey söylüyor mu, ölçmek için)
         ilk_ = (eski_[4] if len(eski_) > 4 else eski_[0]) if eski_ else round(o, 2)
-        kayit[a_] = [round(o, 2), round(s[9], 4), mbs, None, ilk_]
+        kayit[a_] = [round(o, 2), round(s[9] if len(s) > 9 and s[9] and not s[7] else s[2], 4), mbs, None, ilk_]
     sinir = simdi.date() - timedelta(days=120)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gunluk = {}
@@ -9634,7 +9759,8 @@ def calistir(a):
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
     icerik = {"kupon": govde, "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
               "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
-              "tahmin": tahmin_sekmesi(havuz, stats, detay)}
+              "tahmin": tahmin_sekmesi(havuz, stats, detay),
+              "hareket": hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
     menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
                    for k, ad in SEKMELER)
     sekmeler = "".join(f"<div class='sekme' id='s-{k}'{'' if k == 'kupon' else ' hidden'}>{icerik[k]}</div>"
