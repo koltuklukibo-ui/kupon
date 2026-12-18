@@ -1,9 +1,10 @@
 name: Kupon
 on:
   schedule:
-    - cron: "47 8-18/2 * * *"   # Türkiye saatiyle 11:47, 13:47, 15:47, 17:47, 19:47, 21:47
-                                # (maça yakın oranlar ve açıklanan ilk 11'ler daha isabetli)
+    - cron: "47 5-20 * * *"     # Türkiye saatiyle 08:47'den 23:47'ye her saat (GitHub zamanlı çalıştırmaları yoğunlukta
+                                # geciktirip atlayabiliyor; sık deneme sayfanın gün içinde güncel kalmasını sağlar)
     - cron: "7 19 * * *"        # 22:07: 23:00 maçlarının (Avrupa kupaları) resmi ilk 11'leri açıklanmış olur
+    - cron: "22 15,17 * * *"    # 18:22 ve 20:22: akşam maçlarının ilk 11'leri için ek deneme
   workflow_dispatch:        # elle çalıştırma düğmesi
   push:                     # dosyalar güncellenince sayfa hemen yenilensin
     branches: [main]
