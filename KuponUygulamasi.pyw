@@ -4592,6 +4592,28 @@ def bacak_ayrinti(detay, m, s):
     return metin + mac_dosyasi(detay, m)
 
 
+def iddaa_oynanirlik(sec):
+    """Kupon İddaa'da bu haliyle oynanabilir mi: her bahis bültende var mı, MBS (en az kaç maçlık kupon) uyuyor mu.
+    İddaa bülteni alınamadıysa hiçbir şey yazmaz."""
+    if not IDDAA:
+        return ""
+    e = html.escape
+    yok = [f"{m['HomeTeam']} - {m['AwayTeam']}: {s[0]}" for m, s in sec if (mac_no(m), s[0]) not in IDDAA]
+    mbs = [(IDDAA[(mac_no(m), s[0])][1], m, s) for m, s in sec if (mac_no(m), s[0]) in IDDAA]
+    asan = [(b, m, s) for b, m, s in mbs if b > len(sec)]
+    if not yok and not asan:
+        return ("<p class='fis-not'><small>İddaa'da bu haliyle oynanabilir: bütün bahisler bültende, MBS kuralına "
+                "uyuyor.</small></p>")
+    satir = []
+    if yok:
+        satir.append("İddaa bülteninde olmayan bahis: " + "; ".join(e(x) for x in yok)
+                     + ". “Bahsi değiştir” ile İddaa'da olan bir seçeneğe geçebilirsin.")
+    for b, m, s in asan:
+        satir.append(f"{e(m['HomeTeam'])} - {e(m['AwayTeam'])}: {e(s[0])} İddaa'da en az {b} maçlık kuponda "
+                     f"oynanabiliyor (MBS {b}); bu kupon {len(sec)} maçlık.")
+    return "<p class='fis-not'><small>İddaa notu: " + " ".join(satir) + "</small></p>"
+
+
 def iddaa_notu(m, s):
     x = IDDAA.get((mac_no(m), s[0]))
     if not x or abs(x[0] - s[1]) < 1e-9:
@@ -4636,6 +4658,7 @@ def tablo(baslik, kupon, detay):
         siklik += (f"<p class='fis-not'><small>İddaa oranlarıyla toplam {ioran:.2f}: bizim ihtimallerimizle 100 TL'den "
                    f"ortalama {100 * p * ioran:.0f} TL geri döner (İddaa'nın her bahiste kestiği pay maç sayısıyla "
                    "katlanır; az maçlı kupon daha az kaybettirir).</small></p>")
+    siklik += iddaa_oynanirlik(sec)
     return (f"<section class='fis'{tur}><div class='fis-ust'><div><h2>{baslik}</h2>"
             f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
             f"<div class='fis-oran'><span>Toplam oran</span><b class='toplam'>{'≈' if any(s[7] for _, s in sec) else ''}"
@@ -7601,6 +7624,23 @@ def iddaa_esle(havuz, klasor):
             if anahtar_ in iddaa_p:
                 IDDAA_P[(mac_no(m), s[0])] = iddaa_p[anahtar_]
     print(f"İddaa: {len(IDDAA_MAC)} maç, {len(IDDAA)} bahis eşleşti")
+    try:  # tanı: bizim adlarla eşlenmeyen İddaa pazarları (yeni pazar eşlemesi için örnek: maç, çizgi, seçenek ve oran)
+        bilinmeyen = {}
+        for e in olaylar:
+            for p_ in e.get("m") or []:
+                kod_ = f"{p_.get('t')}_{p_.get('st')}"
+                if kod_ not in IDDAA_PAZAR_AD:
+                    b_ = bilinmeyen.setdefault(kod_, [0, set(), None])
+                    b_[0] += 1
+                    b_[1].add(_sov(p_.get("sov")))
+                    if b_[2] is None:
+                        b_[2] = (f"{e.get('hn')}-{e.get('an')}", _sov(p_.get("sov")),
+                                 [(o.get("n"), o.get("odd")) for o in p_.get("o") or []][:6])
+        if bilinmeyen:
+            print("İddaa'da eşlemediğimiz pazarlar: " + " | ".join(
+                f"{k_} x{v[0]} çizgi {sorted(v[1])[:6]} örnek {v[2]}" for k_, v in sorted(bilinmeyen.items(), key=lambda z: -z[1][0])[:25]))
+    except Exception as h:
+        print(f"İddaa pazar tanısı yapılamadı: {h}")
     if IDDAA_PAY:
         print("İddaa payı (pazar, medyan): " + ", ".join(
             f"{IDDAA_PAZAR_AD.get(k, k)} %{100 * (statistics.median(v) - 1):.1f}"
