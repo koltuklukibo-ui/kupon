@@ -8041,6 +8041,7 @@ IDDAA = {}        # (maç no, bahis adı) -> (İddaa oranı, MBS)
 IDDAA_MAC = {}    # maç no -> İddaa'daki maç adı
 IDDAA_P = {}      # (maç no, bahis adı) -> İddaa'nın payı ayıklanmış güncel ihtimali
 IDDAA_KAPSAM = []  # [İddaa'yla eşleşen maç, havuzdaki maç]
+IDDAA_HAM = {}     # maç no -> {"kod|çizgi|seçenek": oran}: eşlemediğimiz pazarlar dahil bütün İddaa oranları
 IDDAA_PAY = {}    # İddaa pazar kodu -> o gün eşleşen maçlardaki payların listesi (1.17 = %17 pay)
 IDDAA_PAZAR_AD = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "Alt/Üst", "2_60": "İlk yarı alt/üst",
                   "2_88": "İlk yarı sonucu", "2_36": "İkinci yarı sonucu", "2_89": "Karşılıklı gol",
@@ -8127,6 +8128,7 @@ def iddaa_esle(havuz, klasor):
     """Maçlarımızı İddaa bültenindeki maçlarla eşler ve her bahsin İddaa oranını bulur."""
     IDDAA.clear()
     IDDAA_MAC.clear()
+    IDDAA_HAM.clear()
     IDDAA_P.clear()
     IDDAA_PAY.clear()
     try:
@@ -8157,6 +8159,8 @@ def iddaa_esle(havuz, klasor):
                 DENETIM["oranları tutmayan İddaa eşleşmesi"] += 1
                 continue
         IDDAA_MAC[mac_no(m)] = f"{en.get('hn')} - {en.get('an')}"
+        IDDAA_HAM[mac_no(m)] = {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
+                                for p_ in en.get("m") or [] for o in p_.get("o") or [] if (o.get("odd") or 0) > 1.01}
         pazar, iddaa_p = {}, {}
         for p_ in en.get("m") or []:
             kod_, sov_ = f"{p_.get('t')}_{p_.get('st')}", _sov(p_.get("sov"))
@@ -8842,6 +8846,52 @@ def _p_dilimi(p):
         else "%35-50" if p >= 0.35 else "%35 altı"
 
 
+def yeni_bakis_tani(havuz, ham):
+    """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
+    ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
+    ev sahibi / deplasman gol yemeden kazanır mı: Pinnacle'a uydurulmuş skor modeliyle eşleşiyor mu."""
+    kart, temiz = [], []
+    for m, sec in havuz:
+        h_ = IDDAA_HAM.get(mac_no(m))
+        if not h_:
+            continue
+        o_u, o_a = h_.get("2_49|4.5|Üst"), h_.get("2_49|4.5|Alt")
+        if o_u and o_a:
+            t = istatistik_tahmini(ham.get(m["Div"], []), m["HomeTeam"], m["AwayTeam"], "HY", "AY", (4.5,),
+                                   m.get("hakem_carpan", 1.0))
+            if t:
+                p_biz = t[1] if t[0].endswith("Üst") else 1 - t[1]
+                p_id = arindir([o_u, o_a])[0]
+                kart.append((p_biz, p_id, o_u, o_a, m))
+        l_ = piyasa_beklentisi(m) if m.get("oran") else None
+        if l_:
+            D = skor_dagilimi(l_[0], l_[1], 0.45)
+            p_ev = sum(q for sk, q in D.items() if sk[0] > 0 and sk[1] == 0)
+            p_dep = sum(q for sk, q in D.items() if sk[1] > 0 and sk[0] == 0)
+            for kod_, p_ in (("2_69", p_ev), ("2_72", p_dep)):
+                o_e = h_.get(f"{kod_}||Evet")
+                if o_e:
+                    temiz.append((kod_, p_, 1 / o_e, o_e, m))
+    if kart:
+        fark = [b - a for a, b, *_ in kart]
+        ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
+        en = sorted(kart, key=lambda z: -max(z[0] * z[2], (1 - z[0]) * z[3]))[:4]
+        print(f"Yeni bakış - İddaa kart 4.5 (2_49): {len(kart)} maç; İddaa'nın 'Üst' ihtimali bizim sarı kart modelimizden "
+              f"ortalama {100 * statistics.mean(fark):+.1f} puan farklı (sapma {100 * statistics.pstdev(fark):.1f}); bizim "
+              f"modele göre en iyi tarafın beklenen dönüşü ort. {statistics.mean(ev_):.2f}, 1 üstü {sum(e >= 1 for e in ev_)}; "
+              "en iyiler: " + "; ".join(f"{m['HomeTeam']}-{m['AwayTeam']} biz %{100 * a:.0f} İddaa %{100 * b:.0f} "
+                                         f"(Ü {ou:.2f} / A {oa:.2f}, hakem çarpanı {m.get('hakem_carpan', 1.0):.2f})"
+                                         for a, b, ou, oa, m in en))
+    if temiz:
+        for kod_ in ("2_69", "2_72"):
+            v_ = [(p, q, o) for k_, p, q, o, m in temiz if k_ == kod_]
+            if len(v_) >= 10:
+                print(f"Yeni bakış - {kod_} (gol yemeden kazanma?): {len(v_)} maç; model ihtimali ort. %{100 * statistics.mean(p for p, _, _ in v_):.0f}, "
+                      f"İddaa ham ihtimali ort. %{100 * statistics.mean(q for _, q, _ in v_):.0f}, ilişki "
+                      f"{statistics.correlation([p for p, _, _ in v_], [q for _, q, _ in v_]):.2f}; model × İddaa oranı ort. "
+                      f"{statistics.mean(p * o for p, _, o in v_):.2f}, en iyi {max(p * o for p, _, o in v_):.2f}")
+
+
 def iddaa_deger(havuz, ham, klasor, simdi):
     """İddaa'nın her bahsinde beklenen dönüş: yabancı sitelerin payı ayıklanmış ihtimali × İddaa oranı (1 = başa baş,
     0.85 = 100 TL'de ortalama 15 TL kayıp). Günlük özet bahis türüne ve ihtimal dilimine göre yazılır; her bahis maç
@@ -8883,6 +8933,10 @@ def iddaa_deger(havuz, ham, klasor, simdi):
                                          for m, s, o, mbs, ev, _ in ev_t[:5])
               + " | türe göre: " + ", ".join(f"{a} {statistics.mean(v):.2f} ({len(v)})" for a, v in
                                              sorted(g_.items(), key=lambda z: -statistics.mean(z[1]))[:8] if len(v) >= 10))
+    try:
+        yeni_bakis_tani(havuz, ham)
+    except Exception as h:
+        print(f"Yeni bakış tanısı yapılamadı: {type(h).__name__}: {h}")
     populer = ("galatasaray", "fenerbahce", "besiktas", "trabzonspor")
     pt = {"popüler takım lehine": [], "popülerin rakibi lehine": []}
     for m, s, o, mbs, ev, _ in satir:
