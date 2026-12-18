@@ -7858,6 +7858,16 @@ def iddaa_esle(havuz, klasor):
             if anahtar_ in iddaa_p:
                 IDDAA_P[(mac_no(m), s[0])] = iddaa_p[anahtar_]
     IDDAA_KAPSAM[:] = [len(IDDAA_MAC), len(havuz)]
+    eslesmeyen = [m for m, _ in havuz if mac_no(m) not in IDDAA_MAC]
+    if eslesmeyen:  # tanı: eşleşmeyen maçlar ve İddaa'daki en yakın aday
+        ornek = []
+        for m in eslesmeyen[:8]:
+            bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+            yakin_ = sorted(((_benzerlik(e.get("hn", ""), m["HomeTeam"]) + _benzerlik(e.get("an", ""), m["AwayTeam"])) / 2,
+                             e.get("hn"), e.get("an"), round((e.get("d", 0) - bas.timestamp()) / 3600, 1)) for e in olaylar)[-1:]
+            ornek.append(f"{m['Div']} {m['Date']} {m['Time']} {m['HomeTeam']} - {m['AwayTeam']} (en yakın: "
+                         + (f"{yakin_[0][1]} - {yakin_[0][2]}, benzerlik {yakin_[0][0]:.2f}, saat farkı {yakin_[0][3]}" if yakin_ else "yok") + ")")
+        print("İddaa'da eşleşmeyen maçlar: " + " | ".join(ornek))
     print(f"İddaa: havuzdaki {len(havuz)} maçtan {len(IDDAA_MAC)} tanesi, {len(IDDAA)} bahis eşleşti")
     try:  # tanı: bizim adlarla eşlenmeyen İddaa pazarları (yeni pazar eşlemesi için örnek: maç, çizgi, seçenek ve oran)
         bilinmeyen = {}
