@@ -8485,14 +8485,42 @@ def iddaa_deger(havuz, ham, klasor, simdi):
     başlayana kadar güncellenerek kaydedilir, sonuçlandıkça gerçek dönüş ölçülür (İddaa karnesi). Böylece İddaa'nın
     hangi bahislerde en az kaybettirdiği tahminle değil gerçek sonuçla görülür."""
     IDDAA_DEGER.clear()
-    satir = []
+    satir, turev = [], []
     for m, sec in havuz:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
         for s in sec:
             x = IDDAA.get((mac_no(m), s[0]))
-            if not x or s[7] or len(s) < 10 or not s[9] or not 1.05 <= x[0] <= 15:
+            if not x or not 1.05 <= x[0] <= 15:
+                continue
+            if s[7]:  # İddaa'nın birleşik bahisleri: ihtimal bizim skor modelimizden (Pinnacle'a uydurulmuş)
+                if s[5] in (0, 1, 2):
+                    turev.append((m, s, x[0], x[1], s[2] * x[0], bas))
+                continue
+            if len(s) < 10 or not s[9]:
                 continue
             satir.append((m, s, x[0], x[1], s[9] * x[0], bas))
+    if turev:  # özgün sınama: İddaa birleşik bahisleri bağımsızlık varsayımıyla mı fiyatlıyor?
+        ev_t = sorted(turev, key=lambda z: -z[4])
+        g_ = {}
+        for m, s, o, mbs, ev, _ in turev:
+            g_.setdefault(re.sub(r"[\d.]+|\b(1|X|2)\b", "#", s[0]), []).append(ev)
+        print(f"İddaa birleşik bahisleri (skor modeline göre): {len(turev)} bahis, ortalama {statistics.mean(z[4] for z in turev):.3f}; "
+              f"en iyiler: " + "; ".join(f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} İddaa {o:.2f} p%{100 * s[2]:.0f} → {ev:.2f}"
+                                         for m, s, o, mbs, ev, _ in ev_t[:5])
+              + " | türe göre: " + ", ".join(f"{a} {statistics.mean(v):.2f} ({len(v)})" for a, v in
+                                             sorted(g_.items(), key=lambda z: -statistics.mean(z[1]))[:8] if len(v) >= 10))
+    populer = ("galatasaray", "fenerbahce", "besiktas", "trabzonspor")
+    pt = {"popüler takım lehine": [], "popülerin rakibi lehine": []}
+    for m, s, o, mbs, ev, _ in satir:
+        if s[5] != 0:
+            continue
+        p_ = [any(w in ad_anahtari(m[t_]) for w in populer) for t_ in ("HomeTeam", "AwayTeam")]
+        y_ = bahis_tarafi(s[0])
+        if sum(p_) == 1 and y_ is not None:
+            pt["popüler takım lehine" if p_[y_] else "popülerin rakibi lehine"].append(ev)
+    if any(pt.values()):
+        print("İddaa popüler takım farkı (beklenen dönüş): " + ", ".join(
+            f"{a} {statistics.mean(v):.3f} ({len(v)})" for a, v in pt.items() if v))
     if satir:
         def ozet(anahtar):
             g = {}
