@@ -4775,8 +4775,8 @@ def iddaa_suzgeci(bolum, ozet=None):
     (ör. bilgisayardaki uygulama Türkiye dışından açıldıysa) kuponlar eskisi gibi kurulur."""
     if not IDDAA_MAC:
         return bolum
-    if IDDAA_KAPSAM and IDDAA_KAPSAM[0] < 0.4 * IDDAA_KAPSAM[1]:
-        # bülten eksik gelmiş olabilir (eşleşen maç çok az): kuponlar boş kalmasın diye süzgeç uygulanmaz
+    if len(IDDAA_KAPSAM) > 2 and IDDAA_KAPSAM[2] < 30:
+        # bülten eksik gelmiş (çok az maç): kuponlar boş kalmasın diye süzgeç uygulanmaz
         if ozet is not None:
             ozet["iddaa eksik"] = 1
         return bolum
@@ -7728,7 +7728,7 @@ IDDAA_PAZAR_AD = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "Alt/Ü
                   "2_77": "İlk yarı çifte şans", "2_100": "Handikaplı maç sonucu", "2_7": "Maç sonucu ve alt/üst",
                   "2_698": "Maç sonucu ve karşılıklı gol", "2_90": "İlk yarı/maç sonucu", "2_6": "En çok gol olan yarı",
                   "2_4": "Toplam gol aralığı", "2_700": "Karşılıklı gol ve alt/üst", "2_48": "Korner alt/üst"}
-_IDDAA_TAKMA = {"kopenhag": "kobenhavn", "kizil yildiz": "red star belgrade", "cska sofya": "cska sofia",
+_IDDAA_TAKMA = {"avs futebol": "afs", "kopenhag": "kobenhavn", "kizil yildiz": "red star belgrade", "cska sofya": "cska sofia",
                 "banja luka": "borac", "sporting lizbon": "sporting", "benfika": "benfica", "porto": "porto",
                 "bayern munih": "bayern munich", "atletico madrid": "atletico madrid", "inter": "internazionale",
                 "manchester united": "manchester united", "manchester city": "manchester city",
@@ -7857,7 +7857,7 @@ def iddaa_esle(havuz, klasor):
                 IDDAA[(mac_no(m), s[0])] = pazar[anahtar_]
             if anahtar_ in iddaa_p:
                 IDDAA_P[(mac_no(m), s[0])] = iddaa_p[anahtar_]
-    IDDAA_KAPSAM[:] = [len(IDDAA_MAC), len(havuz)]
+    IDDAA_KAPSAM[:] = [len(IDDAA_MAC), len(havuz), len(olaylar)]
     eslesmeyen = [m for m, _ in havuz if mac_no(m) not in IDDAA_MAC]
     if eslesmeyen:  # tanı: eşleşmeyen maçlar ve İddaa'daki en yakın aday
         ornek = []
