@@ -4565,6 +4565,12 @@ def tablo(baslik, kupon, detay):
               f"yönde; ya da yüksek oranlı olup takımların verisiyle gerekçeli (gerekçesi bahsin altında). Bizim "
               f"hesabımıza göre bu kupon yaklaşık {1 / p:.0f} denemede bir tutar; 100 TL'den ortalama "
               f"{100 * p * oran:.0f} TL döner.</small></p>" if "100+" in baslik else "")
+    io_ = [IDDAA.get((mac_no(m), s[0]), (None,))[0] for m, s in sec]
+    if all(io_):  # İddaa'da oynanırsa gerçek bedel: İddaa her bahiste pay keser, maç sayısı arttıkça katlanır
+        ioran = math.prod(io_)
+        siklik += (f"<p class='fis-not'><small>İddaa oranlarıyla toplam {ioran:.2f}: bizim ihtimallerimizle 100 TL'den "
+                   f"ortalama {100 * p * ioran:.0f} TL geri döner (İddaa'nın her bahiste kestiği pay maç sayısıyla "
+                   "katlanır; az maçlı kupon daha az kaybettirir).</small></p>")
     return (f"<section class='fis'{tur}><div class='fis-ust'><div><h2>{baslik}</h2>"
             f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
             f"<div class='fis-oran'><span>Toplam oran</span><b class='toplam'>{'≈' if any(s[7] for _, s in sec) else ''}"
@@ -7644,15 +7650,18 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
 
 
 def iddaa_kuponu(havuz):
-    """Toplam İDDAA oranı en az 5, 3-5 maç; MBS kuralına uyar; her bahis %50+ tutar. İddaa'nın payı her bahiste
-    benzer olduğu için en yüksek tutma ihtimali, aynı zamanda İddaa'da en az beklenen kayıp demektir."""
+    """Toplam İDDAA oranı en az 5, 3-5 maç; MBS kuralına uyar; her bahis %50+ tutar. İddaa'nın kestiği pay pazara
+    göre değişiyor (ana pazarlarda ~%21, handikap ve birleşik bahislerde %27-31): günün tipik payından 2 puandan
+    fazla pay kesilen pazarlar bu kupona alınmaz. Kalanlar arasında aynı toplam oranda en yüksek tutma ihtimali,
+    İddaa'da en az beklenen kayıp demektir."""
     en = None
     for n in (3, 4, 5):
         h = []
         for m, sec in havuz:
             v = [(s[0], IDDAA[(mac_no(m), s[0])][0], s[2], s[3], s[4], s[5], s[6], False)
                  + (tuple(s[8:10]) if len(s) > 9 else (s[2], s[2]))
-                 for s in sec if (mac_no(m), s[0]) in IDDAA and IDDAA[(mac_no(m), s[0])][1] <= n]
+                 for s in sec if (mac_no(m), s[0]) in IDDAA and IDDAA[(mac_no(m), s[0])][1] <= n
+                 and (iddaa_pay_farki(s[0]) or 0) <= 0.02]
             if v:
                 h.append((m, v))
         if len(h) < n:
