@@ -9239,11 +9239,9 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                         temiz.append((kod_ + " " + tn, p_, 1 / o_e, o_e, m))
     if t699:  # 2_699: 6 seçenek "sonuç ve Var/Yok"; hangi tanım İddaa'nın oranlarıyla örtüşüyor
         snc = lambda p, q: "1" if p > q else "0" if p == q else "2"
-        tan = {"İlk yarı sonucu ve ilk yarı karşılıklı gol": lambda h, a, x, y: (snc(x, y), x > 0 and y > 0),
-               "Maç sonucu ve ilk yarı karşılıklı gol": lambda h, a, x, y: (snc(h, a), x > 0 and y > 0),
-               "İlk yarı sonucu ve maç karşılıklı gol": lambda h, a, x, y: (snc(x, y), h > 0 and a > 0),
-               "Maç sonucu ve karşılıklı gol": lambda h, a, x, y: (snc(h, a), h > 0 and a > 0),
-               "Maç sonucu ve ikinci yarı karşılıklı gol": lambda h, a, x, y: (snc(h, a), h - x > 0 and a - y > 0)}
+        # 19 Ara 2026: 114 maçta ilişki 0.999, fark 0.3 puan -> 2_699 = İlk yarı sonucu ve ilk yarı karşılıklı gol; İddaa
+        # bunu gol modeliyle tam fiyatlıyor (100 TL'den ort. 80, en iyi 88): fırsat yok, yalnız izleniyor
+        tan = {"İlk yarı sonucu ve ilk yarı karşılıklı gol": lambda h, a, x, y: (snc(x, y), x > 0 and y > 0)}
         for tn, f in tan.items():
             mp, ip, ev_, sec_ev = [], [], [], {}
             for D, o699, m in t699:
@@ -9455,12 +9453,17 @@ def iddaa_deger(havuz, ham, klasor, simdi):
             sonuc = bahis_sonucu(bahis, r)
             v[3] = None if sonuc is None else int(bool(sonuc))
     IDDAA_KARNE.clear()
+    gunler_ = sorted({tarih(a.split("|")[0]) for a in kayit} - {None})
+    print(f"İddaa kaydı: {len(kayit)} bahis, {len({a.rsplit('|', 1)[0] for a in kayit})} maç"
+          + (f", {gunler_[0]:%d.%m}–{gunler_[-1]:%d.%m}" if gunler_ else "")
+          + f"; sonuçlanan {sum(v[3] is not None for v in kayit.values())}")
     for a, v in kayit.items():
         o, p, mbs, sonuc = v[:4]
         if sonuc is None:
             continue
-        bahis = a.split("|", 4)[4]
-        for an in ("genel", "aile:" + bahis_ailesi(bahis), "p:" + _p_dilimi(p)):
+        lig_, bahis = a.split("|")[1], a.split("|", 4)[4]
+        for an in ("genel", "aile:" + bahis_ailesi(bahis), "p:" + _p_dilimi(p), "lig:" + LIGLER.get(lig_, lig_),
+                   "aile-lig:" + bahis_ailesi(bahis) + " / " + LIGLER.get(lig_, lig_)):
             n, t, e, don, edon = IDDAA_KARNE.get(an, (0, 0, 0.0, 0.0, 0.0))
             IDDAA_KARNE[an] = (n + 1, t + sonuc, e + p, don + o * sonuc, edon + o * p)
     try:
@@ -9472,6 +9475,18 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         n, t, e, don, edon = IDDAA_KARNE["genel"]
         print(f"İddaa karnesi: {n} sonuçlanan bahis; tutan %{100 * t / n:.1f} (piyasa %{100 * e / n:.1f} bekliyordu); "
               f"100 TL'den dönen {100 * don / n:.0f} TL (beklenen {100 * edon / n:.0f} TL)")
+        # pazar × lig: kart pazarındaki gibi İddaa'nın bir ligi yanlış fiyatladığı yer var mı (gerçek dönüş beklenenden
+        # anlamlı ölçüde yüksekse yazılır; çok sayıda grup bakıldığı için eşik sıkı: en az 100 bahis ve z >= 3)
+        bulgu = []
+        for an, (n, t, e, don, edon) in IDDAA_KARNE.items():
+            if an.startswith("aile-lig:") and n >= 100:
+                ort = don / n
+                kare = sum((v[0] * v[3]) ** 2 for a, v in kayit.items() if v[3] is not None
+                           and "aile-lig:" + bahis_ailesi(a.split("|", 4)[4]) + " / " + LIGLER.get(a.split("|")[1], a.split("|")[1]) == an) / n
+                sap = math.sqrt(max(1e-9, kare - ort ** 2) / n)
+                if (ort - edon / n) / sap >= 3:
+                    bulgu.append(f"{an[9:]}: {n} bahis, 100 TL'den {100 * ort:.0f} (beklenen {100 * edon / n:.0f})")
+        print("İddaa pazar × lig taraması: " + ("; ".join(bulgu) if bulgu else "beklenenden anlamlı yüksek dönen grup yok"))
 
 
 def iddaa_karnesi_html():
@@ -9487,7 +9502,7 @@ def iddaa_karnesi_html():
     n, t, e, don, edon = IDDAA_KARNE["genel"]
     return (f"<div class='karne'><p><b>İddaa karnesi</b> (İddaa'daki bütün bahislerin gerçek sonucu, {n} bahis)</p>"
             f"<ul><li>100 TL'den ortalama <b>{100 * don / n:.0f} TL</b> döndü (beklenen {100 * edon / n:.0f})</li>"
-            + satirlar("p:") + satirlar("aile:") + "</ul><p>Her bahis İddaa oranıyla ve maç başlamadan önceki son "
+            + satirlar("p:") + satirlar("aile:") + satirlar("lig:") + "</ul><p>Her bahis İddaa oranıyla ve maç başlamadan önceki son "
             "haliyle kaydedilir. Hangi bahis türünde ve ihtimal diliminde İddaa'nın en az kaybettirdiği burada "
             "gerçek sonuçla görülür.</p></div>")
 
