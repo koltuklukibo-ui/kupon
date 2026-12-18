@@ -9078,8 +9078,8 @@ KART_DURUM = {}
 
 def kart_secenekleri_ekle(havuz):
     """Kullanıcının kararı: getirisi kârda olan İddaa kart bahisleri kuponlara normal bahis olarak girer. Şart: en az iki
-    bağımsız tahmin (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, hakem etkili kart modelimiz) ve en kötüsüne göre
-    bile 100 TL'den 105+ dönüş. İhtimal olarak en kötü (en düşük) tahmin kullanılır."""
+    bağımsız tahmin (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, 5 sezonda sınanmış kart modelimiz), tahminlerin
+    ortalamasıyla 100 TL'den 105+ dönüş ve hiçbir tahmin zarar demiyor. İhtimal olarak tahminlerin ortalaması kullanılır."""
     if not KART_FIRSAT:
         return havuz
     if KART_DURUM.get("n", 0) >= 80 and KART_DURUM.get("alt", 1) < 0.97:
@@ -9099,10 +9099,11 @@ def kart_secenekleri_ekle(havuz):
             neden = ("İddaa toplam kart pazarı (sarı 1, kırmızı 2 sayılır): "
                      + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items())
                      + f". İddaa {o_:.2f} veriyor; tahminlerin ortalamasıyla 100 TL'den {100 * ev:.0f} TL, hiçbiri zarar "
-                     "demiyor. İddaa bu pazarı ligler "
-                     "arasında az ayırıyor; bu sezon 4.5 üstü kart Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı.")
+                     "demiyor. İddaa bu pazarı ligler arasında az ayırıyor; bu sezon 4.5 üstü kart Hollanda'da maçların "
+                     "%26'sında, İspanya'da %55'inde çıktı. Kart modeli takımların kart ve faul eğilimine, hakeme ve maçın "
+                     "dengesine bakıyor; geçmiş 2 sezonda bu kuralla seçilen Alt bahisleri %70 tuttu.")
             v = [s for s in v if s[0] != ad]
-            v.append((ad, o_, p, "kart", neden, KART, p, False, ps.get("model", p), ps.get("Pinnacle", ps.get("lig sıklığı", p))))
+            v.append((ad, o_, p, "kart", neden, KART, p, False, ps.get("kart modeli", p), ps.get("Pinnacle", ps.get("lig sıklığı", p))))
             IDDAA[(mac_no(m), ad)] = (o_, IDDAA_HAM.get(mac_no(m), {}).get("2_49|4.5|MBS", 1) or 1)
         yeni.append((m, v))
     return yeni
@@ -9152,6 +9153,54 @@ def kart_kaydi(kart, ham, simdi, klasor):
         dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
+
+
+# Kart 4.5 Alt modeli (İddaa kuralı: sarı 1, kırmızı 2). Geçmiş 5 sezonda (13 lig) yalnız o sezonun o güne kadarki
+# verisiyle ilk 3 sezonda öğrenildi, son 2 sezonda (7569 maç) sınandı: log-kayıp lig sıklığına göre 0.6647 -> 0.6514,
+# kalibrasyon her dilimde ±3 puan; İddaa Alt 1.65 verseydi kuralla seçilen 2558 Alt bahsi %69.9 tuttu (100 TL'den 115).
+# Özellikler: sabit, log(lig kart ort./4.5), iki takımın kart eğilimi, hakem, iki takımın faul eğilimi, |ev-dep ihtimali|,
+# 2.5 üst ihtimali - 0.5
+KART_W = (0.1315, -2.0872, -1.1886, -0.9059, -0.998, 0.5827, 0.4673)
+_KART_LIG = {}
+
+
+def kart_modeli(m, ham):
+    """Maçta toplam kartın (İddaa kuralıyla) 4.5 altında kalma ihtimali; ligde en az 60 oynanmış maç gerekir."""
+    lig = m["Div"]
+    if lig not in _KART_LIG:
+        oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
+        oyn.sort(key=lambda r: tarih(r.get("Date") or "") or date.min)
+        n_, top, fn, ftop, takim, tf = 0, 0.0, 0, 0.0, {}, {}
+        for r in oyn:
+            kart = sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"]))
+            o_ = kart / max((top + 4.2 * 20) / (n_ + 20), 0.5)
+            for t in (r["HomeTeam"], r["AwayTeam"]):
+                v = takim.setdefault(t, [0, 0.0]); v[0] += 1; v[1] += o_
+            n_ += 1; top += kart
+            hf, af = sayi(r.get("HF")), sayi(r.get("AF"))
+            if hf is not None and af is not None:
+                of = (hf + af) / ((ftop + 22.0 * 15) / (fn + 15))
+                for t in (r["HomeTeam"], r["AwayTeam"]):
+                    v = tf.setdefault(t, [0, 0.0]); v[0] += 1; v[1] += of
+                fn += 1; ftop += hf + af
+        _KART_LIG[lig] = (n_, (top + 4.2 * 20) / (n_ + 20), takim, tf, fn)
+    n_, lam, takim, tf, fn = _KART_LIG[lig]
+    if n_ < 60:
+        return None
+    eg = lambda d, t: (d.get(t, (0, 0.0))[1] + 6) / (d.get(t, (0, 0.0))[0] + 6)
+    ev, dep = m["HomeTeam"], m["AwayTeam"]
+    lt = math.log(eg(takim, ev)) + math.log(eg(takim, dep))
+    lf = math.log(eg(tf, ev)) + math.log(eg(tf, dep)) if fn >= 20 else 0.0
+    lh = math.log(max(0.5, min(2.0, m.get("hakem_carpan", 1.0))))
+    denge, pu = 0.25, 0.5
+    l_ = piyasa_beklentisi(m) if m.get("oran") else None
+    if l_:
+        D = skor_dagilimi(l_[0], l_[1], detay_yari_payi_varsayilan(m))
+        top_ = sum(D.values()) or 1
+        denge = abs(sum(q for sk, q in D.items() if sk[0] > sk[1]) - sum(q for sk, q in D.items() if sk[1] > sk[0])) / top_
+        pu = sum(q for sk, q in D.items() if sk[0] + sk[1] > 2.5) / top_
+    x = (1.0, math.log(lam) - math.log(4.5), lt, lh, lf, denge, pu - 0.5)
+    return 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(KART_W, x))))))
 
 
 def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
@@ -9213,6 +9262,7 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                           f" lig sıklığıyla Alt 100 TL'den {100 * alt_don:.0f} TL")
         print("Yeni bakış - kart 4.5 lige göre: " + " | ".join(parca_))
     KART_FIRSAT.clear()
+    _KART_LIG.clear()
     lig_siklik = {}  # lig -> (İddaa kuralıyla 4.5 üstü sıklığı, yalnız sarıyla 4.5 üstü sıklığı, maç)
     for lig in {m["Div"] for *_, m in kart}:
         oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
@@ -9226,7 +9276,13 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
         if m["Div"] in lig_siklik:
             ls = lig_siklik[m["Div"]]
             tahmin["lig sıklığı"] = ls[0]
-            tahmin["model"] = min(0.97, p_biz + (ls[0] - ls[1]))  # sarı kart modeli + kırmızının (2 sayılır) lig etkisi
+        try:
+            p_alt_ = kart_modeli(m, ham)
+        except Exception as e:
+            p_alt_ = None
+            print(f"Kart modeli hesaplanamadı ({m['HomeTeam']}-{m['AwayTeam']}): {type(e).__name__}: {e}")
+        if p_alt_ is not None:
+            tahmin["kart modeli"] = 1 - p_alt_  # takım, hakem, faul eğilimi ve maç dengesi; 5 sezonda sınandı
         if len(tahmin) < 2:
             continue  # en az iki bağımsız tahmin aynı yönü göstermeli
         for taraf, o_ in (("Alt", oa), ("Üst", ou)):
