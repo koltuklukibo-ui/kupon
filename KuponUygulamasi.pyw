@@ -7773,8 +7773,9 @@ def taze_oranlar(havuz, detay):
             TAZE[(mn, s[0])] = (p0, p1)
             s = list(s)
             s[2] = p1
-            s[4] = s[4] + (f" Maça yakın keskin orana göre güncellendi: sabah %{100 * p0:.0f}, şimdi %{100 * p1:.0f}."
-                           if abs(p1 - p0) >= 0.005 else "")
+            kay_ = KESKIN_KAYNAK.get((mn, s[0])) if kp is not None else "maç sonucu ve gol oranları"
+            s[4] = s[4] + (f" Güncel keskin orana ({kay_ or 'Pinnacle'}) göre güncellendi: sabahki oranlarla "
+                           f"%{100 * p0:.0f}, şimdi %{100 * p1:.0f}." if abs(p1 - p0) >= 0.005 else "")
             s[6] = min(max(s[6] + (p1 - p0), 0.01), 0.99)
             if s[7]:
                 s[1] = round(0.92 / p1, 2)
@@ -7971,6 +7972,42 @@ def _pinn_isle(m, e):
     return say
 
 
+def _pinn_korner(m, e):
+    """Pinnacle'ın korner olayı (ana maça parent_id ile bağlı): toplam ve takım korner çizgileri."""
+    mn, say = mac_no(m), 0
+    n0 = (e.get("periods") or {}).get("num_0") or {}
+
+    def iki(ust, alt):
+        o = [_pinn_fiyat(ust), _pinn_fiyat(alt)]
+        return arindir(o) if all(o) and 1.0 <= sum(1 / x for x in o) <= 1.12 else None
+    for anahtar_, v in (n0.get("totals") or {}).items() if isinstance(n0.get("totals"), dict) else ():
+        try:
+            c = float(v.get("points", anahtar_))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        q = iki(v.get("over"), v.get("under")) if c % 1 == 0.5 else None
+        if q:
+            for ad, p in ((f"Korner {c:g} Üst", q[0]), (f"Korner {c:g} Alt", q[1])):
+                KESKIN_P[(mn, ad)] = p
+                KESKIN_KAYNAK[(mn, ad)] = "Pinnacle"
+                say += 1
+    tts = n0.get("team_totals") if isinstance(n0.get("team_totals"), dict) else {}
+    for t_, takim in (("home", "Ev sahibi korner"), ("away", "Deplasman korner")):
+        v_ = tts.get(t_) or {}
+        for v in (v_.values() if isinstance(v_, dict) else v_ if isinstance(v_, list) else []):
+            try:
+                c = float(v.get("points"))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            q = iki(v.get("over"), v.get("under")) if c % 1 == 0.5 else None
+            if q:
+                for ad, p in ((f"{takim} {c:g} Üst", q[0]), (f"{takim} {c:g} Alt", q[1])):
+                    KESKIN_P[(mn, ad)] = p
+                    KESKIN_KAYNAK[(mn, ad)] = "Pinnacle"
+                    say += 1
+    return say
+
+
 def pinnacle_tahtasi(havuz, simdi, klasor=None):
     PINN_MAC.clear()
     PINN_DURUM.clear()
@@ -8030,7 +8067,14 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
         return
     olaylar = veri.get("events") if isinstance(veri, dict) else veri
     olaylar = [e for e in (olaylar or []) if isinstance(e, dict) and e.get("event_type", "prematch") == "prematch"]
+    kornerler = {}
+    for e in olaylar:
+        if str(e.get("units")) == "Corners" and e.get("parent_id") is not None:
+            kornerler[e.get("parent_id")] = e
+    olaylar_tum = olaylar
+    olaylar = [e for e in olaylar if str(e.get("units")) in ("None", "", "Regular")]
     zamanli = [(t, e) for e in olaylar if (t := _pinn_zaman(e.get("starts", e.get("start_ts"))))]
+    korner_say = 0
     eslesen, bahis, red = 0, 0, 0
     for m, _ in havuz:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
@@ -8057,6 +8101,10 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
                 red += 1
                 continue
         n_ = _pinn_isle(m, en)
+        if en.get("event_id") in kornerler:
+            k_ = _pinn_korner(m, kornerler[en["event_id"]])
+            n_ += k_
+            korner_say += bool(k_)
         if n_:
             PINN_MAC.add(mac_no(m))
             eslesen += 1
@@ -8064,18 +8112,10 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
     PINN_DURUM.update(mac=eslesen, bahis=bahis)
     ligler = len({e.get("league_id") or e.get("league_name") for e in olaylar})
     print(f"Pinnacle tahtası ({nereden}): {len(olaylar)} maç öncesi maç, {ligler} lig; bizim maçlardan {eslesen} tanesi "
-          f"eşleşti ({red} tanesi oranları tutmadığı için reddedildi), {bahis} bahis ihtimali alındı"
+          f"eşleşti ({red} tanesi oranları tutmadığı için reddedildi), {bahis} bahis ihtimali alındı; {korner_say} maçta korner çizgileri de"
           + ("" if anahtar else ". Kişisel ücretsiz anahtar yok: PINN_ANAHTAR eklenirse her çalışmada güncellenir"))
-    birim = Counter(str(e.get("units")) for e in olaylar)
-    if len(birim) > 1:  # tanı: korner / kart olayları nasıl geliyor
-        for u_ in [x for x in birim if x not in ("None", "", "Regular")][:3]:
-            e = next(x for x in olaylar if str(x.get("units")) == u_)
-            n0 = (e.get("periods") or {}).get("num_0") or {}
-            ana = next((x for x in olaylar if x.get("event_id") == e.get("parent_id")), {})
-            print(f"Pinnacle birim {u_}: {birim[u_]} olay; örnek: {e.get('home')} - {e.get('away')} (ana: {ana.get('home')} - "
-                  f"{ana.get('away')}, ana birimi {ana.get('units')}) | dönemler {list((e.get('periods') or {}).keys())} | "
-                  f"pazarlar {list(n0.keys())} | toplam çizgileri {list((n0.get('totals') or {}).keys())[:10]} | "
-                  f"takım: {json.dumps(n0.get('team_total'))[:160]} | takım çizgileri: {json.dumps(n0.get('team_totals'))[:200]}")
+    birim = Counter(str(e.get("units")) for e in olaylar_tum)
+    if len(birim) > 1:
         print("Pinnacle birim türleri: " + ", ".join(f"{a_} {n_}" for a_, n_ in birim.most_common()))
     if olaylar and not eslesen:
         print("Pinnacle tahtası örnek: " + json.dumps({a_: olaylar[0].get(a_) for a_ in ("league_name", "home", "away", "starts")},
