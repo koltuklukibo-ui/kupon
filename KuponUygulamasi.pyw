@@ -8974,7 +8974,6 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
             ligler_.setdefault(m["Div"], []).append((p_id, PINN_KART.get((mac_no(m), 4.5)), ou, oa))
         parca_ = []
         for lig, v_ in sorted(ligler_.items(), key=lambda z: -len(z[1])):
-            say_ = [sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR"))]
             oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
             if len(oyn) < 30:
                 parca_.append(f"{lig}: İddaa ort. %{100 * statistics.mean(x[0] for x in v_):.0f} ({len(v_)} maç), sezon verisi yok")
