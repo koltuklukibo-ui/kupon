@@ -3273,6 +3273,8 @@ def adaylar(fikstur, stats, detay, ham):
         if not beklenti:
             continue
         dagilim = skor_dagilimi(*beklenti, detay.ilk_yari.get(m["Div"], 0.45))
+        piyasa_gol = piyasa_beklentisi(m)
+        piyasa_dagilimi = skor_dagilimi(*piyasa_gol, detay.ilk_yari.get(m["Div"], 0.45)) if piyasa_gol else None
         secenekler = []
         for tur, toplam, liste in BAHISLER:
             oranlar = [m["oran"].get(k) for _, k, _ in liste]
@@ -3286,7 +3288,15 @@ def adaylar(fikstur, stats, detay, ham):
                 model = sum(q for skor, q in dagilim.items() if kosul(*skor))
                 piyasa = min(q_, 0.98)
                 p = piyasa  # geçmiş sınamada oranlar modelden daha isabetli çıktı
-                neden = (f"Modelin ihtimali %{model * 100:.0f}, oranların gösterdiği %{piyasa * 100:.0f}. "
+                yari_not = ""
+                if anahtar[1] in ("first_half", "second_half") and piyasa_dagilimi:
+                    # yarı pazarlarında (az oynanan, payı yüksek) kendi oranı bu sezon daha az isabetli: 470 maçta maç
+                    # sonucu + gol oranlarından gelen skor dağılımı sonuca göre daha iyi (log-kayıp farkı -0.018/maç)
+                    pd_ = sum(q for skor, q in piyasa_dagilimi.items() if kosul(*skor))
+                    p = piyasa = min(2 / 3 * pd_ + 1 / 3 * piyasa, 0.98)
+                    yari_not = (f" Yarı oranları bu sezon maç oranlarından daha az isabetli çıktığı için maç sonucu ve "
+                                f"gol oranlarından hesaplanan %{pd_ * 100:.0f} ile harmanlandı: %{p * 100:.0f}.")
+                neden = (f"Modelin ihtimali %{model * 100:.0f}, oranların gösterdiği %{min(q_, 0.98) * 100:.0f}.{yari_not} "
                          f"Gol beklentisi: {m['HomeTeam']} {beklenti[0]:.1f}, {m['AwayTeam']} {beklenti[1]:.1f}. "
                          + gerceklesme(detay, m, kosul))
                 ilk = m.get("acilis", {}).get(anahtar)
@@ -3294,9 +3304,7 @@ def adaylar(fikstur, stats, detay, ham):
                     neden += f" Oran açılışta {ilk:.2f} idi, şimdi {o:.2f}."
                 isabet, mac = gecmis_sayisi(detay, m, kosul)
                 secenekler.append((ad, o, p, tur, neden, kategori(ad), (isabet + 6 * piyasa) / (mac + 6), False, model, piyasa))
-        piyasa_gol = piyasa_beklentisi(m)
         if piyasa_gol:
-            piyasa_dagilimi = skor_dagilimi(*piyasa_gol, detay.ilk_yari.get(m["Div"], 0.45))
             for ad, kosul in TUREV:
                 p = sum(q for skor, q in piyasa_dagilimi.items() if kosul(*skor))
                 if 0.15 <= p <= 0.80:
