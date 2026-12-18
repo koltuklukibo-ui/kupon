@@ -1770,7 +1770,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "tersine aktı. <b>Ek şart:</b> asıl beklenti doğru çıktı ama bahsin ek şartı (ilk yarı, fark, "
                  "ikinci parça) tutmadı. <b>Kıl payı:</b> kart, korner ya da şut çizgisi 1 farkla kaçtı.</p></details>"
                  "</div>")
-    ozet += yorumcu_karnesi_html() + iddaa_karnesi_html()
+    ozet += yorumcu_karnesi_html() + iddaa_karnesi_html() + keskin_karnesi_html()
     return (f"<section><h2>Geçmiş kuponlar: tuttu mu?</h2>{ozet}{satirlar}<p><small>✅ tuttu · ❌ yattı · "
             "⏳ sonuç bekleniyor. Sonuçlar genelde ertesi akşam gelir. 100+ kuponlar takip edilmez.</small></p></section>")
 
@@ -7468,10 +7468,10 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"Yapay zeka {len(YZ_BULGU)} maçı web'de araştırdı; “çıkar” dediği bahisler kuponlara alınmadı "
                     f"({ozet['yz']} bahis).")
     if KESKIN_DURUM and KESKIN_DURUM[0]:
-        yazi.append(f"Maça yakın keskin oran (Pinnacle, yoksa bahis borsası) kontrolü açık: maça 3 saatten az kalan maçlarda İddaa ile "
+        yazi.append(f"Maça yakın keskin oran (Pinnacle, yoksa bahis borsası) kontrolü açık: maç gününde (büyük liglerde ve Avrupa kupalarında 10, diğerlerinde 3 saat kala) İddaa ile "
                     f"karşılaştırılıyor. Bu ay kalan ücretsiz kredi: {KESKIN_DURUM[1]}."
                     + (f" Şu an {len({k[0] for k in KESKIN_P})} maçın keskin oranı alındı." if KESKIN_P else
-                       " Şu an maça 3 saatten az kalan uygun maç yok."))
+                       " Şu an keskin oranı alınacak yakın maç yok."))
     if ozet["keskin"]:
         yazi.append(f"Maça yakın keskin oranlar (Pinnacle ya da bahis borsası) {ozet['keskin']} bahiste bizim oranlardan düşük ihtimal verdi; "
                     "son dakika bilgisi olabileceği için bu bahisler kuponlara alınmadı.")
@@ -7785,6 +7785,81 @@ def taze_oranlar(havuz, detay):
     return yeni
 
 
+KESKIN_KARNE = {}  # "genel" / "aile:..." -> [bahis, sabah log-kayıp, keskin log-kayıp, sabah Brier, keskin Brier]
+
+
+def keskin_kaydet(havuz, ham, simdi, klasor):
+    """Keskin oranı alınan her bahsin sabahki (İngiliz bahis şirketleri ortalaması) ve maça yakın keskin ihtimali
+    sonuçla birlikte saklanır: taze oran katmanının gerçekten daha isabetli olup olmadığı burada ölçülür; yeterli veri
+    birikince sabah oranlarının keskin orana göre sistematik sapması (ör. beraberlik) da buradan öğrenilebilir."""
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "keskin_kayit.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for m, sec in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if simdi >= bas:
+            continue
+        for s in sec:
+            kp = KESKIN_P.get((mac_no(m), s[0]))
+            if kp is None:
+                continue
+            a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"
+            eski_ = kayit.get(a_)
+            p0 = eski_[0] if eski_ else TAZE.get((mac_no(m), s[0]), (s[2],))[0]
+            kayit[a_] = [round(p0, 4), round(kp, 4), round((bas - simdi).total_seconds() / 3600, 1), None]
+    sinir = simdi.date() - timedelta(days=150)
+    kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
+    gunluk = {}
+    for a, v in kayit.items():
+        if v[3] is not None:
+            continue
+        gun, lig, ev_, dep_, bahis = a.split("|", 4)
+        if lig not in gunluk:
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+                           if sayi(r.get("FTHG")) is not None}
+        r = gunluk[lig].get((ev_, dep_, tarih(gun)))
+        if r:
+            sonuc = bahis_sonucu(bahis, r)
+            v[3] = None if sonuc is None else int(bool(sonuc))
+    KESKIN_KARNE.clear()
+    for a, (p0, kp, _, t) in kayit.items():
+        if t is None:
+            continue
+        bahis = a.split("|", 4)[4]
+        p0, kp = min(max(p0, 0.01), 0.99), min(max(kp, 0.01), 0.99)
+        for an in ("genel", "aile:" + bahis_ailesi(bahis)):
+            z = KESKIN_KARNE.setdefault(an, [0, 0.0, 0.0, 0.0, 0.0])
+            z[0] += 1
+            z[1] += -math.log(p0 if t else 1 - p0)
+            z[2] += -math.log(kp if t else 1 - kp)
+            z[3] += (p0 - t) ** 2
+            z[4] += (kp - t) ** 2
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+    g = KESKIN_KARNE.get("genel")
+    print(f"Keskin oran kaydı: {len(kayit)} bahis, sonuçlanan {g[0] if g else 0}"
+          + (f"; log-kayıp sabah {g[1] / g[0]:.4f}, keskin {g[2] / g[0]:.4f}" if g else ""))
+
+
+def keskin_karnesi_html():
+    g = KESKIN_KARNE.get("genel")
+    if not g or g[0] < 60:
+        return ""
+    iyi = g[2] < g[1]
+    satir = "".join(f"<li>{html.escape(a[5:])}: {z[0]} bahis, keskin oran {'daha isabetli' if z[2] < z[1] else 'daha isabetsiz'} "
+                    f"(hata payı farkı %{100 * abs(z[1] - z[2]) / z[1]:.1f})</li>"
+                    for a, z in sorted(KESKIN_KARNE.items()) if a.startswith("aile:") and z[0] >= 30)
+    return (f"<div class='karne'><p><b>Maça yakın keskin oran karnesi</b> ({g[0]} sonuçlanan bahis)</p><ul>"
+            f"<li>Maça yakın keskin oran (Pinnacle / borsa) sabahki oranlarımızdan "
+            f"<b>{'daha isabetli' if iyi else 'daha isabetsiz'}</b>: hata payı %{100 * abs(g[1] - g[2]) / g[1]:.1f} "
+            f"{'az' if iyi else 'fazla'}.</li>{satir}</ul><p>Keskin oran geldiğinde bahislerin ihtimali ona göre "
+            "güncelleniyor; bu karne o güncellemenin gerçekte işe yarayıp yaramadığını gösterir.</p></div>")
+
+
 def keskin_adi(m, ad):
     return KESKIN_KAYNAK.get((mac_no(m), ad), "Pinnacle")
 KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_italy_serie_a",
@@ -7833,10 +7908,11 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
     yakin = {}
     for m, _ in havuz:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
-        if m["Div"] in KESKIN_LIG and timedelta(0) < bas - simdi <= timedelta(hours=3):
+        pencere = timedelta(hours=10 if m["Div"] in BUYUK + AVRUPA else 3)
+        if m["Div"] in KESKIN_LIG and timedelta(0) < bas - simdi <= pencere:
             yakin.setdefault(m["Div"], []).append(m)
     if not yakin:
-        print("Keskin oran: maça 3 saatten az kalan, keskin oranı aranan ligde maç yok")
+        print("Keskin oran: keskin oranı aranacak yakın maç yok")
     # günlük kredi bütçesi: ayda 500 ücretsiz kredi ay sonuna kadar yetsin (her istek 2 kredi)
     bugun_ = simdi.date().isoformat()
     butce = onbellek.get("_butce") if isinstance(onbellek.get("_butce"), dict) else {}
@@ -7858,7 +7934,13 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
         nereden, kalan = "önbellek", "?"
         ilk_mac = _ilk((lig, maclar))
         yas_ = simdi.timestamp() - k["an"] if k else 1e9
-        gerek = yas_ > 100 * 60 or (ilk_mac - simdi <= timedelta(minutes=90) and yas_ > 45 * 60)
+        uzak = ilk_mac - simdi > timedelta(hours=3)
+        if uzak:  # maç günü erken oran: sabahki İngiliz ortalamasından taze ve keskin; bütçenin en çok yarısı
+            gerek = yas_ > 4 * 3600 and (klasor or butce["harcanan"] + 2 <= gunluk_sinir / 2)
+            if not gerek and (not k or yas_ > 10 * 3600):
+                continue
+        else:
+            gerek = yas_ > 100 * 60 or (ilk_mac - simdi <= timedelta(minutes=90) and yas_ > 45 * 60)
         if gerek and not klasor and butce["harcanan"] + 2 > gunluk_sinir:
             atlanan.append(lig)
             if not k or yas_ > 3 * 3600:
@@ -8939,6 +9021,10 @@ def calistir(a):
     if keskin_:
         keskin_oranlar(havuz, keskin_, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)
         havuz = taze_oranlar(havuz, detay)
+        try:
+            keskin_kaydet(havuz, ham, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)
+        except Exception as h:
+            print(f"Keskin oran kaydı yapılamadı: {h}")
         print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın keskin ihtimal alındı ("
               + ", ".join(f"{a} {n}" for a, n in sorted(__import__('collections').Counter(KESKIN_KAYNAK.values()).items()))
               + ")")
