@@ -1,7 +1,7 @@
 """Günlük kupon uygulaması.
 Veri: github.com/oladeeayo/open-matchday (yalnızca bu sezon), Premier League sakatlıkları: fantasy.premierleague.com.
 Çift tıklayınca kendini kurar: açılışta, her gün 12.00 ve 21.30'da yenilenir."""
-import argparse, csv, html, io, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, csv, gzip, html, io, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -7084,7 +7084,7 @@ def mantik_kontrolu(detay, m, s):
     ip = IDDAA_P.get((mac_no(m), s[0]))
     kp = KESKIN_P.get((mac_no(m), s[0]))
     p0_ = TAZE.get((mac_no(m), s[0]), (s[2],))[0]  # sabahki ihtimal: büyük düşüş son dakika haberi olabilir
-    if kp is not None and kp <= p0_ - 0.03:
+    if kp is not None and kp <= p0_ - 0.05:
         cikar = True
         uyari.insert(0, f"Maça yakın keskin oran ({keskin_adi(m, s[0])}) bu bahse sabahkinden düşük ihtimal veriyor "
                         f"(%{100 * kp:.0f}, sabah %{100 * p0_:.0f}); kuponlara alınmadı.")
@@ -7467,6 +7467,12 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     if YZ_BULGU:
         yazi.append(f"Yapay zeka {len(YZ_BULGU)} maçı web'de araştırdı; “çıkar” dediği bahisler kuponlara alınmadı "
                     f"({ozet['yz']} bahis).")
+    if PINN_DURUM.get("mac"):
+        yazi.append(f"Pinnacle oranları (en isabetli bahis şirketi, maç öncesi güncel) {PINN_DURUM['mac']} maçta "
+                    "bahislerin ihtimaline işlendi; sabahki İngiliz bahis şirketleri ortalamasının yerine geçti.")
+    elif PINN_DURUM and not PINN_DURUM.get("anahtar"):
+        yazi.append("Pinnacle tahtası için ücretsiz kişisel anahtar yok (PINN_ANAHTAR); eklenirse bütün maçlarda "
+                    "Pinnacle oranı her çalışmada kullanılır.")
     if KESKIN_DURUM and KESKIN_DURUM[0]:
         yazi.append(f"Maça yakın keskin oran (Pinnacle, yoksa bahis borsası) kontrolü açık: maç gününde (büyük liglerde ve Avrupa kupalarında 10, diğerlerinde 3 saat kala) İddaa ile "
                     f"karşılaştırılıyor. Bu ay kalan ücretsiz kredi: {KESKIN_DURUM[1]}."
@@ -7860,6 +7866,210 @@ def keskin_karnesi_html():
             "güncelleniyor; bu karne o güncellemenin gerçekte işe yarayıp yaramadığını gösterir.</p></div>")
 
 
+# ---------- Pinnacle tahtası (PinnWire): her çalışmada bütün maçlar için Pinnacle oranı ----------
+# Pinnacle'ın kendi API'si 2025'te kapandı; PinnWire tek istekte maç öncesi bütün futbol maçlarının Pinnacle oranlarını
+# (maç sonucu, alt/üst çizgileri, takım golleri, ilk yarı) verir. Ücretsiz kişisel anahtar günde 100 istek: her çalışmada
+# 1 istek yeter. Anahtar yoksa herkese açık deneme anahtarıyla günde en fazla bir kez denenir.
+PINN_SITE = "https://pinnwire.com/kit/v1/prematch/fixtures?sport_id=1"
+PINN_MAC = set()   # Pinnacle tahtasıyla eşleşen maçlar
+PINN_DURUM = {}
+
+
+def pinn_anahtari():
+    k_ = os.environ.get("PINN_ANAHTAR", "").strip()
+    if not k_:
+        d_ = veri_klasoru() / "pinn.txt"
+        k_ = d_.read_text(encoding="utf-8").strip() if d_.exists() else ""
+    return k_
+
+
+def _pinn_zaman(x):
+    try:
+        if isinstance(x, (int, float)) or (isinstance(x, str) and x.strip().isdigit()):
+            v = float(x)
+            return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
+        t = datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _pinn_fiyat(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 1.0 else None
+
+
+def _pinn_isle(m, e):
+    """Bir Pinnacle maçının oranlarını bizim bahis adlarımızla KESKIN_P'ye yazar; yazılan bahis sayısı."""
+    mn, say = mac_no(m), 0
+
+    def koy(ad, p):
+        nonlocal say
+        if 0 < p < 1:
+            KESKIN_P[(mn, ad)] = p
+            KESKIN_KAYNAK[(mn, ad)] = "Pinnacle"
+            say += 1
+
+    def iki(ust, alt):
+        o = [_pinn_fiyat(ust), _pinn_fiyat(alt)]
+        if all(o) and 1.0 <= sum(1 / x for x in o) <= 1.12:
+            return arindir(o)
+        return None
+    donem = e.get("periods") or {}
+    for per, on, sonuc_on in (("num_0", "", "Maç sonucu "), ("num_1", "İlk yarı ", "İlk yarı sonucu "),
+                              ("num_2", "İkinci yarı ", "İkinci yarı sonucu ")):
+        pz = donem.get(per) or {}
+        if not isinstance(pz, dict):
+            continue
+        ml = pz.get("money_line") or {}
+        o = [_pinn_fiyat(ml.get(x)) for x in ("home", "draw", "away")] if isinstance(ml, dict) else [None]
+        if all(o) and 1.0 <= sum(1 / x for x in o) <= 1.12:
+            q = arindir(o)
+            for ad, p in zip("1X2", q):
+                koy(sonuc_on + ad, p)
+            for ad, p in (("1X", q[0] + q[1]), ("X2", q[1] + q[2]), ("12", q[0] + q[2])):
+                koy(on + "Çifte şans " + ad, p)
+        for anahtar_, v in (pz.get("totals") or {}).items() if isinstance(pz.get("totals"), dict) else ():
+            try:
+                c = float(v.get("points", anahtar_)) if isinstance(v, dict) else None
+            except (TypeError, ValueError):
+                c = None
+            if c is None or c % 1 != 0.5:
+                continue
+            q = iki(v.get("over"), v.get("under"))
+            if q:
+                koy(f"{on}{c:g} Üst", q[0])
+                koy(f"{on}{c:g} Alt", q[1])
+        if per == "num_0":
+            adaylar_ = []
+            tt = pz.get("team_total")
+            if isinstance(tt, dict):
+                adaylar_ += [(t_, tt.get(t_)) for t_ in ("home", "away")]
+            tts = pz.get("team_totals")
+            if isinstance(tts, dict):
+                for t_ in ("home", "away"):
+                    v_ = tts.get(t_)
+                    if isinstance(v_, dict):
+                        adaylar_ += [(t_, x) for x in v_.values()]
+                    elif isinstance(v_, list):
+                        adaylar_ += [(t_, x) for x in v_]
+            for t_, v in adaylar_:
+                if not isinstance(v, dict):
+                    continue
+                try:
+                    c = float(v.get("points"))
+                except (TypeError, ValueError):
+                    continue
+                q = iki(v.get("over"), v.get("under")) if c % 1 == 0.5 else None
+                if q:
+                    takim = "Ev sahibi" if t_ == "home" else "Deplasman"
+                    koy(f"{takim} {c:g} Üst", q[0])
+                    koy(f"{takim} {c:g} Alt", q[1])
+    return say
+
+
+def pinnacle_tahtasi(havuz, simdi, klasor=None):
+    PINN_MAC.clear()
+    PINN_DURUM.clear()
+    anahtar = pinn_anahtari()
+    veri, nereden = None, ""
+    if klasor:
+        p_ = Path(klasor) / "pinn_tahta.json"
+        if p_.exists():
+            veri, nereden = json.loads(p_.read_text(encoding="utf-8")), "test dosyası"
+    else:
+        onb = veri_klasoru() / "pinn_onbellek.json"
+        tahta = veri_klasoru() / "pinn_tahta.json"
+        try:
+            o = json.loads(onb.read_text(encoding="utf-8"))
+        except Exception:
+            o = {}
+        if o.get("gun") != simdi.date().isoformat():
+            o = {"gun": simdi.date().isoformat(), "istek": 0, "demo": 0, "an": o.get("an", 0)}
+        yas = simdi.timestamp() - o.get("an", 0)
+        demo = not anahtar and o.get("demo", 0) < 1
+        if (anahtar or demo) and yas > 25 * 60 and o["istek"] < 90:
+            try:
+                istek = urllib.request.Request(PINN_SITE, headers={
+                    "x-api-key": anahtar or "demo", "User-Agent": "kupon-uygulamasi/1.0", "Accept-Encoding": "gzip"})
+                with urllib.request.urlopen(istek, timeout=90) as r:
+                    ham_ = r.read()
+                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                        ham_ = gzip.decompress(ham_)
+                veri = json.loads(ham_)
+                o["istek"] += 1
+                o["an"] = simdi.timestamp()
+                nereden = "istek" + ("" if anahtar else " (herkese açık deneme anahtarı)")
+                try:
+                    tahta.write_text(json.dumps(veri), encoding="utf-8")
+                except Exception:
+                    pass
+            except urllib.error.HTTPError as h:
+                nereden = f"HTTP {h.code}"
+            except Exception as h:
+                nereden = type(h).__name__
+            if not anahtar:
+                o["demo"] = o.get("demo", 0) + 1
+        if veri is None and tahta.exists() and simdi.timestamp() - o.get("an", 0) < 3 * 3600:
+            try:
+                veri = json.loads(tahta.read_text(encoding="utf-8"))
+                nereden = (nereden + ", " if nereden else "") + "önbellek"
+            except Exception:
+                pass
+        try:
+            onb.write_text(json.dumps(o), encoding="utf-8")
+        except Exception:
+            pass
+    PINN_DURUM.update(anahtar=bool(anahtar), nereden=nereden)
+    if not veri:
+        print(f"Pinnacle tahtası: alınmadı ({nereden or ('anahtar yok' if not anahtar else 'yeni istek zamanı gelmedi')})")
+        return
+    olaylar = veri.get("events") if isinstance(veri, dict) else veri
+    olaylar = [e for e in (olaylar or []) if isinstance(e, dict) and e.get("event_type", "prematch") == "prematch"]
+    zamanli = [(t, e) for e in olaylar if (t := _pinn_zaman(e.get("starts", e.get("start_ts"))))]
+    eslesen, bahis, red = 0, 0, 0
+    for m, _ in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if bas <= simdi:
+            continue
+        en, puan = None, 0.0
+        for t, e in zamanli:
+            if abs((t - bas).total_seconds()) > 3 * 3600:
+                continue
+            ev_, dep_ = str(e.get("home", "")), str(e.get("away", ""))
+            if any(w in (ev_ + dep_).lower() for w in ("corner", "booking", "(cards)")):
+                continue
+            p = (_benzerlik(ev_, m["HomeTeam"]) + _benzerlik(dep_, m["AwayTeam"])) / 2
+            if p >= 0.75 and p > puan:
+                en, puan = e, p
+        if not en:
+            continue
+        # doğrulama: maç sonucu ihtimalleri bizim oranlarla çok farklıysa yanlış maç eşleşmiştir
+        bizim = [m["oran"].get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
+        ml = ((en.get("periods") or {}).get("num_0") or {}).get("money_line") or {}
+        onun = [_pinn_fiyat(ml.get(x)) for x in ("home", "draw", "away")] if isinstance(ml, dict) else []
+        if all(bizim) and len(onun) == 3 and all(onun):
+            if max(abs(a_ - b_) for a_, b_ in zip(arindir(bizim), arindir(onun))) > 0.15:
+                red += 1
+                continue
+        n_ = _pinn_isle(m, en)
+        if n_:
+            PINN_MAC.add(mac_no(m))
+            eslesen += 1
+            bahis += n_
+    PINN_DURUM.update(mac=eslesen, bahis=bahis)
+    ligler = len({e.get("league_id") or e.get("league_name") for e in olaylar})
+    print(f"Pinnacle tahtası ({nereden}): {len(olaylar)} maç öncesi maç, {ligler} lig; bizim maçlardan {eslesen} tanesi "
+          f"eşleşti ({red} tanesi oranları tutmadığı için reddedildi), {bahis} bahis ihtimali alındı"
+          + ("" if anahtar else ". Kişisel ücretsiz anahtar yok: PINN_ANAHTAR eklenirse her çalışmada güncellenir"))
+    if olaylar and not eslesen:
+        print("Pinnacle tahtası örnek: " + json.dumps({a_: olaylar[0].get(a_) for a_ in ("league_name", "home", "away", "starts")},
+                                                       ensure_ascii=False)[:300])
+
+
 def keskin_adi(m, ad):
     return KESKIN_KAYNAK.get((mac_no(m), ad), "Pinnacle")
 KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_italy_serie_a",
@@ -7898,8 +8108,6 @@ def keskin_dogrula(anahtar):
 def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
     """Maçı 3 saatten az kalan liglerde Pinnacle oranlarını alır (lig başına en fazla 100 dakikada bir;
     ücretsiz kota ayda 500 kredi, her istek 2 kredi)."""
-    KESKIN_P.clear()
-    KESKIN_KAYNAK.clear()
     dosya = veri_klasoru() / "keskin_onbellek.json"
     try:
         onbellek = json.loads(dosya.read_text(encoding="utf-8"))
@@ -7909,7 +8117,7 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
     for m, _ in havuz:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
         pencere = timedelta(hours=10 if m["Div"] in BUYUK + AVRUPA else 3)
-        if m["Div"] in KESKIN_LIG and timedelta(0) < bas - simdi <= pencere:
+        if m["Div"] in KESKIN_LIG and timedelta(0) < bas - simdi <= pencere and mac_no(m) not in PINN_MAC:
             yakin.setdefault(m["Div"], []).append(m)
     if not yakin:
         print("Keskin oran: keskin oranı aranacak yakın maç yok")
@@ -9018,8 +9226,16 @@ def calistir(a):
         if not ok:
             UYARILAR.append(f"Keskin oran anahtarı çalışmıyor ({bilgi}); anahtarı kontrol et.")
             keskin_ = ""
+    an_ = simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR)
+    KESKIN_P.clear()
+    KESKIN_KAYNAK.clear()
+    try:
+        pinnacle_tahtasi(havuz, an_, a.klasor)
+    except Exception as h:
+        print(f"Pinnacle tahtası okunamadı: {type(h).__name__}: {h}")
     if keskin_:
-        keskin_oranlar(havuz, keskin_, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)
+        keskin_oranlar(havuz, keskin_, an_, a.klasor)
+    if KESKIN_P:
         havuz = taze_oranlar(havuz, detay)
         try:
             keskin_kaydet(havuz, ham, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)

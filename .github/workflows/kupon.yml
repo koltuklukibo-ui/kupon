@@ -38,6 +38,7 @@ jobs:
           GEMINI_ANAHTAR: ${{ secrets.GEMINI_ANAHTAR }}
           NTFY_KONU: ${{ secrets.NTFY_KONU }}
           FD_ANAHTAR: ${{ secrets.FD_ANAHTAR }}
+          PINN_ANAHTAR: ${{ secrets.PINN_ANAHTAR }}
         run: python3 yayinla.py
       - name: Geçmiş kuponları kaydet   # yayın adımı aksasa da kupon geçmişi ve bildirim kaydı kaybolmasın
         if: always()

@@ -60,7 +60,7 @@ def main():
     klasor.mkdir(exist_ok=True)
     for ortam, dosya in (("BBS_ANAHTAR", "anahtar.txt"), ("YZ_ANAHTAR", "yz.txt"),
                          ("KESKIN_ANAHTAR", "keskin.txt"), ("GEMINI_ANAHTAR", "gemini.txt"),
-                         ("NTFY_KONU", "ntfy.txt"), ("FD_ANAHTAR", "fd.txt")):  # isteğe bağlı gizli değerler
+                         ("NTFY_KONU", "ntfy.txt"), ("FD_ANAHTAR", "fd.txt"), ("PINN_ANAHTAR", "pinn.txt")):  # isteğe bağlı gizli değerler
         anahtar = os.environ.get(ortam, "").strip()
         if anahtar:
             (klasor / dosya).write_text(anahtar, encoding="utf-8")
