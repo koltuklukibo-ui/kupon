@@ -8846,6 +8846,10 @@ def _p_dilimi(p):
         else "%35-50" if p >= 0.35 else "%35 altı"
 
 
+def detay_yari_payi_varsayilan(m):
+    return 0.445
+
+
 def yeni_bakis_tani(havuz, ham):
     """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
     ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
@@ -8865,13 +8869,18 @@ def yeni_bakis_tani(havuz, ham):
                 kart.append((p_biz, p_id, o_u, o_a, m))
         l_ = piyasa_beklentisi(m) if m.get("oran") else None
         if l_:
-            D = skor_dagilimi(l_[0], l_[1], 0.45)
-            p_ev = sum(q for sk, q in D.items() if sk[0] > 0 and sk[1] == 0)
-            p_dep = sum(q for sk, q in D.items() if sk[1] > 0 and sk[0] == 0)
-            for kod_, p_ in (("2_69", p_ev), ("2_72", p_dep)):
-                o_e = h_.get(f"{kod_}||Evet")
-                if o_e:
-                    temiz.append((kod_, p_, 1 / o_e, o_e, m))
+            D = skor_dagilimi(l_[0], l_[1], detay_yari_payi_varsayilan(m))
+            tanimlar = {  # aynı Evet/Hayır pazarı için olası tanımlar: hangisi İddaa'nın öbür pazarlarındaki gibi ~0.8 verirse o
+                "gol yemeden kazanır": (lambda h, a, x, y: h > 0 and a == 0, lambda h, a, x, y: a > 0 and h == 0),
+                "iki yarıyı da kazanır": (lambda h, a, x, y: x > y and h - x > a - y, lambda h, a, x, y: y > x and a - y > h - x),
+                "iki yarıda da gol atar": (lambda h, a, x, y: x > 0 and h - x > 0, lambda h, a, x, y: y > 0 and a - y > 0)}
+            for tn, (f_ev, f_dep) in tanimlar.items():
+                p_ev = sum(q for sk, q in D.items() if f_ev(*sk))
+                p_dep = sum(q for sk, q in D.items() if f_dep(*sk))
+                for kod_, p_ in (("2_69", p_ev), ("2_72", p_dep)):
+                    o_e = h_.get(f"{kod_}||Evet")
+                    if o_e:
+                        temiz.append((kod_ + " " + tn, p_, 1 / o_e, o_e, m))
     if kart:
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
@@ -8883,10 +8892,10 @@ def yeni_bakis_tani(havuz, ham):
                                          f"(Ü {ou:.2f} / A {oa:.2f}, hakem çarpanı {m.get('hakem_carpan', 1.0):.2f})"
                                          for a, b, ou, oa, m in en))
     if temiz:
-        for kod_ in ("2_69", "2_72"):
+        for kod_ in sorted({z[0] for z in temiz}):
             v_ = [(p, q, o) for k_, p, q, o, m in temiz if k_ == kod_]
             if len(v_) >= 10:
-                print(f"Yeni bakış - {kod_} (gol yemeden kazanma?): {len(v_)} maç; model ihtimali ort. %{100 * statistics.mean(p for p, _, _ in v_):.0f}, "
+                print(f"Yeni bakış - {kod_}: {len(v_)} maç; model ihtimali ort. %{100 * statistics.mean(p for p, _, _ in v_):.1f}, "
                       f"İddaa ham ihtimali ort. %{100 * statistics.mean(q for _, q, _ in v_):.0f}, ilişki "
                       f"{statistics.correlation([p for p, _, _ in v_], [q for _, q, _ in v_]):.2f}; model × İddaa oranı ort. "
                       f"{statistics.mean(p * o for p, _, o in v_):.2f}, en iyi {max(p * o for p, _, o in v_):.2f}")
