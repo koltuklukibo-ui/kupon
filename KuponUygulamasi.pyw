@@ -3998,10 +3998,10 @@ def yari_tahmini_hesap(maclar, ev, dep, ad, s1):
     return tut / top, (lh + la) * s1, (lh + la) * (1 - s1), (fe, ae, fd, yd)
 
 
-# Takımın kendi ilk yarı gol payı. 5 sezonda (23 bin maç, Pinnacle kapanış oranları) 13 ligin hepsinde lig payından
-# daha isabetli çıktı (ilk yarıda gol olur mu: binde 6 daha az hata, t=9); ama bu sezonun ilk 470 maçında ve eski bir
-# 21 sezonluk sınamada tersi görüldü. Bu yüzden "gölge" modunda: her maç için iki tahmin de kaydedilir, gerçek
-# sonuçla en az 150 maçta takım payı daha isabetli çıkarsa kendiliğinden devreye girer.
+# Takımın kendi ilk yarı gol payı. İlk 5 sezonluk sınamada çok güçlü göründü ama sınamada geleceği gören bir hata
+# vardı (takım toplamları sonraki maçlarla güncellenen listeydi); düzeltilince etkisi sıfır çıktı (t=-0.2), bu sezonun
+# 470 maçında ve eski 21 sezonluk sınamada da yok. "Gölge" modunda kalır: iki tahmin de kaydedilir, yalnız gerçek
+# sonuçla en az 300 maçta açıkça (t≥2) daha isabetli çıkarsa devreye girer.
 YARI_TAKIM = {"acik": False, "n": 0, "fark": 0.0, "t": 0.0}
 
 
@@ -4066,7 +4066,7 @@ def yari_golge_kaydet(havuz, detay, ham, simdi, klasor):
         o_ = sum(farklar) / len(farklar)
         sd = math.sqrt(sum((x - o_) ** 2 for x in farklar) / (len(farklar) - 1)) or 1e-9
         YARI_TAKIM.update(n=len(farklar), fark=o_, t=o_ / (sd / math.sqrt(len(farklar))))
-        YARI_TAKIM["acik"] = len(farklar) >= 150 and YARI_TAKIM["t"] >= 1.5
+        YARI_TAKIM["acik"] = len(farklar) >= 300 and YARI_TAKIM["t"] >= 2.0
     else:
         YARI_TAKIM.update(n=len(farklar))
     try:
@@ -4075,7 +4075,7 @@ def yari_golge_kaydet(havuz, detay, ham, simdi, klasor):
         pass
     print(f"Takım ilk yarı payı (gölge sınama): {len(kayit)} maç kayıtlı, sonuçlanan {YARI_TAKIM['n']}"
           + (f"; takım payı lig payından binde {1000 * YARI_TAKIM['fark']:+.1f} (t={YARI_TAKIM['t']:+.1f})" if YARI_TAKIM['n'] >= 30 else "")
-          + ("; DEVREDE" if YARI_TAKIM["acik"] else "; henüz devrede değil (en az 150 maç ve t≥1.5 gerekir)"))
+          + ("; DEVREDE" if YARI_TAKIM["acik"] else "; devrede değil (en az 300 maç ve t≥2 gerekir)"))
 
 
 def ilk_yari_payi(detay):
