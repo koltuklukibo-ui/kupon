@@ -821,7 +821,7 @@ _PIYASA_BEK = {}
 _PIYASA_POIS = {i: [math.exp(-i / 20) * (i / 20) ** k / math.factorial(k) for k in range(10)] for i in range(4, 81)}
 
 
-def piyasa_beklentisi(m):
+def piyasa_beklentisi(m, taze=True):
     """Oranlara en iyi uyan (ev, deplasman) gol beklentisi. Maç sonucu ve 2.5 alt/üstün yanında, varsa 1.5 ve 3.5
     alt/üst ile karşılıklı gol oranları da kullanılır (yalnız iki pazara uydurulan dağılım öbür pazarlarda piyasadan
     daha çok sapıyordu); skor dağılımında düşük skor düzeltmesi var."""
@@ -839,6 +839,15 @@ def piyasa_beklentisi(m):
     o = [m["oran"].get(("both_teams_to_score", "full_time", None, x)) for x in ("yes", "no")]
     if all(o) and 0.98 <= sum(1 / v for v in o) <= 1.3:
         hedef["KG"] = arindir(o)[0]
+    if taze and KESKIN_P:  # maça yakın keskin oran (Pinnacle / borsa) sabahki konsensüs oranından daha isabetli
+        mn_ = mac_no(m)
+        k1 = [KESKIN_P.get((mn_, f"Maç sonucu {x}")) for x in "1X2"]
+        if all(v is not None for v in k1):
+            hedef["1"], hedef["X"], hedef["2"] = k1
+        for c in (1.5, 2.5, 3.5):
+            v = KESKIN_P.get((mn_, f"{c:g} Üst"))
+            if v is not None:
+                hedef[f"Ü{c}"] = v
     anahtar_ = (mac_no(m), tuple(sorted((a, round(v, 5)) for a, v in hedef.items())))
     if anahtar_ in _PIYASA_BEK:
         return _PIYASA_BEK[anahtar_]
@@ -6680,7 +6689,8 @@ def kaynak_uyumu(detay, m, s):
         destek.append("yapay zeka haber kontrolü")
     kp = KESKIN_P.get((mac_no(m), s[0]))
     if kp is not None:
-        (destek if kp >= s[2] - 0.01 else karsi).append(f"maça yakın keskin oran ({keskin_adi(m, s[0])} %{100 * kp:.0f})")
+        p0_ = TAZE.get((mac_no(m), s[0]), (s[2],))[0]
+        (destek if kp >= p0_ - 0.01 else karsi).append(f"maça yakın keskin oran ({keskin_adi(m, s[0])} %{100 * kp:.0f})")
     ip = IDDAA_P.get((mac_no(m), s[0]))
     if ip is not None:
         if ip >= s[2] + 0.03:
@@ -7065,10 +7075,11 @@ def mantik_kontrolu(detay, m, s):
         uyari += haber_
     ip = IDDAA_P.get((mac_no(m), s[0]))
     kp = KESKIN_P.get((mac_no(m), s[0]))
-    if kp is not None and kp <= s[2] - 0.03:
+    p0_ = TAZE.get((mac_no(m), s[0]), (s[2],))[0]  # sabahki ihtimal: büyük düşüş son dakika haberi olabilir
+    if kp is not None and kp <= p0_ - 0.03:
         cikar = True
-        uyari.insert(0, f"Maça yakın keskin oran ({keskin_adi(m, s[0])}) bu bahse daha düşük ihtimal veriyor (%{100 * kp:.0f}, bizde "
-                        f"%{100 * s[2]:.0f}); kuponlara alınmadı.")
+        uyari.insert(0, f"Maça yakın keskin oran ({keskin_adi(m, s[0])}) bu bahse sabahkinden düşük ihtimal veriyor "
+                        f"(%{100 * kp:.0f}, sabah %{100 * p0_:.0f}); kuponlara alınmadı.")
     elif ip is not None and ip <= s[2] - (0.08 if s[7] else 0.04) and not (kp is not None and abs(kp - s[2]) <= 0.02):
         # İddaa piyasayı ±2 puan içinde izler; 4+ puan düşükse oranlarımız eskimiş ya da yeni bir haber gelmiştir
         cikar = True
@@ -7705,6 +7716,67 @@ KESKIN_KITAP = (("pinnacle", "Pinnacle", 1.08), ("betfair_ex_eu", "Betfair borsa
                 ("matchbook", "Matchbook borsası", 1.05))
 
 
+TAZE = {}  # (maç no, bahis adı) -> (sabahki ihtimal, maça yakın ihtimal)
+# maç sonucundan bağımsız gol pazarları: sabah/akşam gol oranı farkı bu sezon sonuca bir şey katmadı (sınama), bunlara
+# yalnız kendi keskin oranı varsa dokunulur
+_YONSUZ = re.compile(r"^(İlk yarı |İkinci yarı )?(\d+\.5 (Alt|Üst)|Karşılıklı gol (Var|Yok)|Toplam gol.*)$|^İki yarıda|^Toplam gol")
+
+
+def taze_oranlar(havuz, detay):
+    """Maça 3 saatten az kalan maçlarda keskin oran (Pinnacle, yoksa bahis borsası) bahislerin ihtimaline işlenir.
+    Oranımız sabah bir kez alınan İngiliz bahis şirketleri ortalaması; bu sezonun 609 maçında maça 12 saatten az
+    kalan oranlar 24+ saat önceki oranlardan maç sonucunda %0.7-1.3 daha isabetli çıktı (sakatlık, ilk 11 haberleri).
+    Keskin oranı olan bahis doğrudan o ihtimali alır; çifte şans, handikap, sonuç+gol gibi bahislere skor modelinden
+    gelen fark eklenir (sabahki piyasa ihtimali + taze maç sonucunun getirdiği değişim)."""
+    TAZE.clear()
+    if not KESKIN_P:
+        return havuz
+    keskin_mac = {no for no, _ in KESKIN_P}
+    yeni = []
+    for m, sec in havuz:
+        mn = mac_no(m)
+        if mn not in keskin_mac:
+            yeni.append((m, sec))
+            continue
+        eski_l, taze_l = piyasa_beklentisi(m, taze=False), piyasa_beklentisi(m)
+        pay = detay.ilk_yari.get(m["Div"], 0.45)
+        De = skor_dagilimi(*eski_l, pay) if eski_l and taze_l and taze_l != eski_l else None
+        Dt = skor_dagilimi(*taze_l, pay) if De else None
+        v = []
+        for s in sec:
+            p0, p1 = s[2], None
+            kp = KESKIN_P.get((mn, s[0]))
+            if kp is not None:
+                p1 = kp
+            elif De and s[5] in (0, 1, 2) and not _YONSUZ.match(s[0]):
+                kosul = bahis_kosulu(s[0])
+                if kosul:
+                    fark = sum(q for sk, q in Dt.items() if kosul(*sk)) - sum(q for sk, q in De.items() if kosul(*sk))
+                    p1 = min(max(p0 + fark, 0.02), 0.98)
+            if p1 is None or abs(p1 - p0) < 0.003:
+                v.append(s)
+                continue
+            TAZE[(mn, s[0])] = (p0, p1)
+            s = list(s)
+            s[2] = p1
+            s[4] = s[4] + (f" Maça yakın keskin orana göre güncellendi: sabah %{100 * p0:.0f}, şimdi %{100 * p1:.0f}."
+                           if abs(p1 - p0) >= 0.005 else "")
+            s[6] = min(max(s[6] + (p1 - p0), 0.01), 0.99)
+            if s[7]:
+                s[1] = round(0.92 / p1, 2)
+            if len(s) > 9:
+                s[9] = p1
+            v.append(tuple(s))
+        yeni.append((m, v))
+        detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
+        _DAGILIM.pop((mn, m.get("Date")), None)
+    if TAZE:
+        kay = [abs(b - a) for a, b in TAZE.values()]
+        print(f"Taze oran: {len({x[0] for x in TAZE})} maçta {len(TAZE)} bahsin ihtimali maça yakın keskin orana göre "
+              f"güncellendi (ortalama kayma {100 * sum(kay) / len(kay):.1f}, en büyük {100 * max(kay):.1f} puan)")
+    return yeni
+
+
 def keskin_adi(m, ad):
     return KESKIN_KAYNAK.get((mac_no(m), ad), "Pinnacle")
 KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_italy_serie_a",
@@ -7713,7 +7785,8 @@ KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_i
               "UECL": "soccer_uefa_europa_conference_league", "N1": "soccer_netherlands_eredivisie",
               "P1": "soccer_portugal_primeira_liga", "E1": "soccer_efl_champ", "SC0": "soccer_spl",
               "B1": "soccer_belgium_first_div", "G1": "soccer_greece_super_league", "CH": "soccer_switzerland_superleague",
-              "PL": "soccer_poland_ekstraklasa", "JP": "soccer_japan_j_league"}
+              "PL": "soccer_poland_ekstraklasa", "JP": "soccer_japan_j_league",
+              "E2": "soccer_england_league1", "E3": "soccer_england_league2"}
 
 
 def keskin_anahtari():
@@ -7756,10 +7829,34 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
             yakin.setdefault(m["Div"], []).append(m)
     if not yakin:
         print("Keskin oran: maça 3 saatten az kalan, keskin oranı aranan ligde maç yok")
-    for lig, maclar in yakin.items():
+    # günlük kredi bütçesi: ayda 500 ücretsiz kredi ay sonuna kadar yetsin (her istek 2 kredi)
+    bugun_ = simdi.date().isoformat()
+    butce = onbellek.get("_butce") if isinstance(onbellek.get("_butce"), dict) else {}
+    if butce.get("gun") != bugun_:
+        butce = {"gun": bugun_, "harcanan": 0}
+    try:
+        kalan_ay = float(KESKIN_DURUM[1]) if KESKIN_DURUM and KESKIN_DURUM[0] else 500.0
+    except (TypeError, ValueError):
+        kalan_ay = 500.0
+    ay_sonu = (simdi.replace(day=28) + timedelta(days=4)).replace(day=1).date()
+    gunluk_sinir = max(6.0, (kalan_ay + butce["harcanan"]) / max(1, (ay_sonu - simdi.date()).days))
+    atlanan = []
+
+    def _ilk(x):
+        return min(datetime.strptime(f"{y['Date']} {y['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR) for y in x[1])
+    # önce Süper Lig + 5 büyük lig ve Avrupa kupaları, sonra en yakın maç
+    for lig, maclar in sorted(yakin.items(), key=lambda x: (x[0] not in BUYUK + AVRUPA, _ilk(x))):
         k = onbellek.get(lig)
         nereden, kalan = "önbellek", "?"
-        if not k or simdi.timestamp() - k["an"] > 100 * 60:
+        ilk_mac = _ilk((lig, maclar))
+        yas_ = simdi.timestamp() - k["an"] if k else 1e9
+        gerek = yas_ > 100 * 60 or (ilk_mac - simdi <= timedelta(minutes=90) and yas_ > 45 * 60)
+        if gerek and not klasor and butce["harcanan"] + 2 > gunluk_sinir:
+            atlanan.append(lig)
+            if not k or yas_ > 3 * 3600:
+                continue
+            gerek = False
+        if gerek:
             try:
                 if klasor:
                     veri_ = json.loads((Path(klasor) / f"keskin_{lig}.json").read_text(encoding="utf-8"))
@@ -7771,6 +7868,10 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
                         veri_ = json.loads(r.read())
                         kalan = r.headers.get("x-requests-remaining")
                         nereden = f"istek (harcanan kredi {r.headers.get('x-requests-last', '?')})"
+                        try:
+                            butce["harcanan"] += float(r.headers.get("x-requests-last") or 2)
+                        except ValueError:
+                            butce["harcanan"] += 2
                         if kalan and float(kalan) < 20:
                             UYARILAR.append(f"Keskin oran kotası bitmek üzere (kalan {kalan}).")
                 onbellek[lig] = k = {"an": simdi.timestamp(), "veri": veri_}
@@ -7829,6 +7930,10 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
         print(f"Keskin oran {lig}: {nereden}, kalan kredi {kalan}; gelen {len(k['veri'])} maç, kitaplar "
               + (", ".join(f"{a} {n}" for a, n in sorted(kitap_say.items())) or "yok")
               + f"; bizim {len(maclar)} maçtan {eslesen} eşleşti, {len(KESKIN_P) - once} bahis ihtimali alındı")
+    onbellek["_butce"] = butce
+    if yakin:
+        print(f"Keskin oran bütçesi: bugün {butce['harcanan']:.0f} kredi harcandı, günlük sınır {gunluk_sinir:.0f}"
+              + (f"; bütçe yüzünden yenilenmeyen: {', '.join(atlanan)}" if atlanan else ""))
     try:
         dosya.write_text(json.dumps(onbellek), encoding="utf-8")
     except Exception:
@@ -7886,8 +7991,11 @@ def iddaa_deger(havuz, ham, klasor, simdi):
     for m, s, o, mbs, ev, bas in satir:
         if simdi >= bas:
             continue  # maç başladıktan sonra yazılan oran sayılmaz
-        kayit[f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"] = [
-            round(o, 2), round(s[9], 4), mbs, None]
+        a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"
+        eski_ = kayit.get(a_)
+        # 5. alan: İddaa'da ilk görülen oran (sonradan İddaa oranının kayması bir şey söylüyor mu, ölçmek için)
+        ilk_ = (eski_[4] if len(eski_) > 4 else eski_[0]) if eski_ else round(o, 2)
+        kayit[a_] = [round(o, 2), round(s[9], 4), mbs, None, ilk_]
     sinir = simdi.date() - timedelta(days=120)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gunluk = {}
@@ -7903,7 +8011,8 @@ def iddaa_deger(havuz, ham, klasor, simdi):
             sonuc = bahis_sonucu(bahis, r)
             v[3] = None if sonuc is None else int(bool(sonuc))
     IDDAA_KARNE.clear()
-    for a, (o, p, mbs, sonuc) in kayit.items():
+    for a, v in kayit.items():
+        o, p, mbs, sonuc = v[:4]
         if sonuc is None:
             continue
         bahis = a.split("|", 4)[4]
@@ -8821,6 +8930,7 @@ def calistir(a):
             keskin_ = ""
     if keskin_:
         keskin_oranlar(havuz, keskin_, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)
+        havuz = taze_oranlar(havuz, detay)
         print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın keskin ihtimal alındı ("
               + ", ".join(f"{a} {n}" for a, n in sorted(__import__('collections').Counter(KESKIN_KAYNAK.values()).items()))
               + ")")
