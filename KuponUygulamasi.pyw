@@ -1870,6 +1870,21 @@ def hareket_sekmesi(havuz, simdi):
                      f"<p>{cumle}</p><table><tr><th>Bahis</th><th>Açılış</th><th>Sabah</th><th>Bugün ilk</th><th>Şimdi</th>"
                      f"<th>Değişim</th><th>İddaa</th></tr>{tablo_}</table>"
                      f"<details><summary>Haberler</summary><p>{haber(m)}</p></details></section>")
+    if KART_FIRSAT:
+        n_ = KART_DURUM.get("n", 0)
+        olcum = (f"Şu ana kadar {n_} maç sonuçlandı; İddaa kuralıyla (sarı 1, kırmızı 2) Alt 100 TL'den "
+                 f"{100 * KART_DURUM['alt']:.0f} TL, Üst {100 * KART_DURUM['ust']:.0f} TL döndü."
+                 if n_ else "Henüz sonuçlanan maç yok.")
+        bolum.append("<section><h2>Deneysel: İddaa kart 4.5 fırsatları</h2><p><small>İddaa'nın toplam kart pazarında "
+                     "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) 'Üst' ihtimali Pinnacle'dan ve bizim "
+                     "hakem etkili modelimizden sürekli yüksek. Aşağıdakiler Pinnacle'ın kart çizgisine göre 100 TL'den 105+ "
+                     "dönmesi beklenenler. Kuponlara alınmadı: gerçek sonuçla en az 100 maçta doğrulanana kadar deneysel. "
+                     f"{olcum}</small></p><table><tr><th>Maç</th><th>Bahis</th><th>Pinnacle</th><th>Bizim model</th>"
+                     "<th>İddaa</th><th>100 TL'den</th></tr>"
+                     + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
+                               f"{e(m['AwayTeam'])}</td><td>Kart 4.5 {taraf}</td><td>%{100 * p_:.0f}</td>"
+                               f"<td>%{100 * pb:.0f}</td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
+                               for ev, m, taraf, o_, p_, pb in KART_FIRSAT[:10]) + "</table></section>")
     # değer tarayıcı: İddaa'da oranı yüksek (1.60+) ama ihtimali makul (%40+) bahisler, beklenen dönüşe göre
     tar = []
     for m, sec in havuz:
@@ -8864,6 +8879,10 @@ def detay_yari_payi_varsayilan(m):
     return 0.445
 
 
+KART_FIRSAT = []  # deneysel: İddaa kart 4.5'te Pinnacle'a göre 100 TL'den 105+ dönen taraf
+KART_DURUM = {}
+
+
 def kart_kaydi(kart, ham, simdi, klasor):
     """İddaa kart 4.5 (2_49) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
     sarı + 2×kırmızı) 'Alt' ve 'Üst' bahislerinin gerçek dönüşünü ölçer. İddaa'nın oranı Pinnacle'dan ve bizim
@@ -8898,6 +8917,7 @@ def kart_kaydi(kart, ham, simdi, klasor):
                 say = s_ + (k_ if kural == 1 else 2 * k_)
                 t_ += (ou if say > 4.5 else 0) if taraf == "Üst" else (oa if say < 4.5 else 0)
             return t_ / len(son)
+        KART_DURUM.update(n=len(son), alt=don(2, "Alt"), ust=don(2, "Üst"))
         print(f"İddaa kart kaydı: {len(kayit)} maç, sonuçlanan {len(son)}; 100 TL'den gerçek dönüş — sarı+kırmızı sayımıyla: "
               f"Alt {100 * don(1, 'Alt'):.0f}, Üst {100 * don(1, 'Üst'):.0f}; sarı + 2×kırmızı sayımıyla: Alt {100 * don(2, 'Alt'):.0f}, "
               f"Üst {100 * don(2, 'Üst'):.0f}" + (" (az veri, en az 100 maç beklenmeli)" if len(son) < 100 else ""))
@@ -8948,6 +8968,15 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
               f"en iyi {max(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}")
     if kart and simdi is not None:
         kart_kaydi(kart, ham, simdi, klasor)
+    KART_FIRSAT.clear()
+    for p_biz, p_id, ou, oa, m in kart:
+        pp = PINN_KART.get((mac_no(m), 4.5))
+        if pp is None:
+            continue
+        for taraf, p_, o_ in (("Alt", 1 - pp, oa), ("Üst", pp, ou)):
+            if p_ * o_ >= 1.05:
+                KART_FIRSAT.append((p_ * o_, m, taraf, o_, p_, p_biz if taraf == "Üst" else 1 - p_biz))
+    KART_FIRSAT.sort(key=lambda z: -z[0])
     if kart:
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
