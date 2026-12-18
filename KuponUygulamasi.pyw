@@ -2381,7 +2381,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v2.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v3.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2508,7 +2508,7 @@ def profesyonel_sinama(klasor=None):
         ky = (z["s"], z["l"])
         lg = lig_y.get(ky, [0.0, 0.0])
         t1, t2 = tak_y.get(ky + (z["ev"],), [0.0, 0.0]), tak_y.get(ky + (z["dep"],), [0.0, 0.0])
-        if lg[1] >= 60 and t1[1] >= 8 and t2[1] >= 8:
+        if lg[1] >= 60 and t1[1] >= 8 and t2[1] >= 8 and len(t1) > 2 and t1[2] >= 6 and t2[2] >= 6:
             lo, hi = 0.3, 6.0
             for _ in range(30):
                 md = (lo + hi) / 2
@@ -2516,16 +2516,17 @@ def profesyonel_sinama(klasor=None):
                     lo = md
                 else:
                     hi = md
-            yari_veri.append((z["s"], md, lg[0] / lg[1], t1, t2, z["hth"] + z["hta"]))
+            yari_veri.append((z["s"], md, lg[0] / lg[1], t1, t2, z["hth"] + z["hta"], z["l"]))
         ilk_, top_ = z["hth"] + z["hta"], z["h"] + z["a"]
         for anahtar_ in (ky, ky + (z["ev"],), ky + (z["dep"],)):
-            d_ = (lig_y if len(anahtar_) == 2 else tak_y).setdefault(anahtar_, [0.0, 0.0])
+            d_ = (lig_y if len(anahtar_) == 2 else tak_y).setdefault(anahtar_, [0.0, 0.0, 0])
             d_[0] += ilk_
             d_[1] += top_
+            d_[2] += 1
 
     def yari_kayip(veri, kk):
         v_ = []
-        for s_, mu, pl, t1, t2, iy in veri:
+        for s_, mu, pl, t1, t2, iy, _l in veri:
             if kk is None:
                 pay = pl
             else:
@@ -2540,6 +2541,13 @@ def profesyonel_sinama(klasor=None):
         a_, b_ = yari_kayip(sina_y, None), yari_kayip(sina_y, kk)
         sonuc["sinyaller"]["takim_yari_payi"] = {"b": kk, "egitim_kazanc": (sum(yari_kayip(egit_y, None)) - sum(yari_kayip(egit_y, kk))) / len(egit_y),
                                                  "sinama_kazanc": (sum(a_) - sum(b_)) / len(a_), "t": t_degeri(a_, b_)}
+        ligk = {}
+        for x_, a1, b1 in zip(sina_y, a_, b_):
+            ligk.setdefault(x_[6], []).append((a1, b1))
+        sonuc["yari_lig"] = {l_: (len(v_), 1000 * sum(p - q for p, q in v_) / len(v_), t_degeri([p for p, _ in v_], [q for _, q in v_]))
+                             for l_, v_ in ligk.items()}
+        sonuc["yari_ornek"] = {"ilk_yari_golsuz_orani": sum(x_[5] == 0 for x_ in sina_y) / len(sina_y),
+                               "lig_payi_ort": sum(x_[2] for x_ in sina_y) / len(sina_y)}
     try:
         dosya.write_text(json.dumps(sonuc), encoding="utf-8")
     except Exception:
@@ -9688,6 +9696,10 @@ def calistir(a):
             print(f"Profesyonel sinyal sınaması ({ps_['mac']} maç; ayar {ps_['egitim']}, sınama {ps_['sinama']}): " + "; ".join(
                 f"{ad_}: katsayı {v_['b']:+.2f}, eğitimde kazanç {1000 * v_['egitim_kazanc']:+.2f}, sınamada "
                 f"{1000 * v_['sinama_kazanc']:+.2f} (binde log-kayıp, t={v_.get('t', 0):+.1f})" for ad_, v_ in ps_["sinyaller"].items()))
+            if ps_.get("yari_lig"):
+                print("Takım ilk yarı payı, lige göre sınama kazancı (binde): " + ", ".join(
+                    f"{l_} {g_:+.1f} (n={n_}, t={t_:+.1f})" for l_, (n_, g_, t_) in sorted(ps_["yari_lig"].items()))
+                      + f" | örnek: {ps_.get('yari_ornek')}")
     except Exception as h:
         print(f"Profesyonel sinyal sınaması yapılamadı: {type(h).__name__}: {h}")
     haberleri_topla(havuz, a.klasor)
