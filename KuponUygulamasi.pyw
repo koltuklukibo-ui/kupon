@@ -243,6 +243,7 @@ class Detay:
         self.yalniz_isim = set()  # mevki/durum yok: tahmine katılmaz
         self.lig_maclari, self.gucler, self.tum = {}, {}, {}
         self.xg, self.ilk11, self.xg_kaynak = {}, {}, {}
+        self.xpuan = {}  # (lig, takım) -> (puan, xG'ye göre hak edilen puan): Football Edge
         self.oyuncu = {}
         self.oyuncu_aday, self.hakemler, self.lig_sari = {}, [], 0
         self.baglam = {}
@@ -2877,7 +2878,8 @@ def bbs_kadrolar(havuz, anahtar, al=bbs_al):
 # ---- Football Edge: La Liga, Serie A, Bundesliga, Ligue 1 takım xG'leri ----
 # Sitenin indirme notu: "free to reuse, a credit to Football Edge is appreciated"
 XG_CSV = "https://footballedgeuk.co.uk/data/ratings.csv"
-XG_LIGLER = {"La Liga": "SP1", "Serie A": "I1", "Bundesliga": "D1", "Ligue 1": "F1"}
+XG_LIGLER = {"La Liga": "SP1", "Serie A": "I1", "Bundesliga": "D1", "Ligue 1": "F1", "Premier League": "E0",
+             "Championship": "E1"}
 XG_AD = dict(x.split("=") for x in (  # Football Edge adı=bizdeki ad
     "Barcelona=FC Barcelona|Atletico Madrid=Atlético de Madrid|Alaves=Deportivo Alavés|Sevilla=Sevilla FC|"
     "Espanyol=RCD Espanyol de Barcelona|Osasuna=CA Osasuna|Celta Vigo=Celta|Deportivo La Coruna=RC Deportivo|"
@@ -2905,15 +2907,30 @@ def xg_ekle(detay, sezon, al=xg_al):
     try:
         satirlar = list(csv.DictReader(io.StringIO(al())))
         yil = f"20{sezon[:2]}/{sezon[2:]}"
+        bizim = {}
+        for (l_, t_) in detay.gecmis:
+            bizim.setdefault(l_, set()).add(t_)
+        es = {}  # Football Edge adı -> bizdeki ad (önce elle yazılan karşılıklar, sonra ad eşleme)
+        for lig in set(XG_LIGLER.values()):
+            onlar = {x["team"] for x in satirlar if XG_LIGLER.get(x["league"]) == lig}
+            for t_, v in ad_esle(bizim.get(lig, set()), onlar - set(XG_AD)).items():
+                if len(v) == 1:
+                    es[(lig, v[0])] = t_
         for x in satirlar:
             lig = XG_LIGLER.get(x["league"])
             if not lig or x["season"] != yil:
                 continue
-            takim = XG_AD.get(x["team"], x["team"])
+            takim = XG_AD.get(x["team"]) or es.get((lig, x["team"])) or x["team"]
             n = len(detay.gecmis.get((lig, takim), []))
-            if n:
+            if not n:
+                continue
+            if (lig, takim) not in detay.xg:  # Premier Lig'de resmi FPL verisi öncelikli
                 detay.xg[(lig, takim)] = (float(x["xgf_per_game"]) * n, float(x["xga_per_game"]) * n)
-                detay.xg_kaynak[lig] = "Football Edge"
+                detay.xg_kaynak.setdefault(lig, "Football Edge")
+            try:
+                detay.xpuan[(lig, takim)] = (float(x["points"]), float(x["xpoints"]), int(float(x["played"])))
+            except (KeyError, ValueError):
+                pass
     except Exception as h:
         UYARILAR.append(f"xG verisi alınamadı: {h}")
 
@@ -3837,6 +3854,18 @@ def _yorum_maclari_(detay, m, i):
     return v, (f"son {len(v)} maçında" if m["Div"] in AVRUPA else ("evinde", "deplasmanda")[i]), rakip, sut, xg
 
 
+def sezon_xg(detay, m, i):
+    """Takımın bu sezonki gol beklentisi (xG; Premier Lig'de resmi FPL, diğer büyük liglerde ve Championship'te
+    Football Edge): (attığı, ürettiği xG, yediği, verdiği xG, maç) maç başına ya da None. Yalnız yorumda bilgi:
+    geçmişe dönük sınanamadığı için bahis seçimini etkilemez."""
+    t = (m["HomeTeam"], m["AwayTeam"])[i]
+    x, g = detay.xg.get((m["Div"], t)), detay.gecmis.get((m["Div"], t), [])
+    if not x or len(g) < 5 or m["Div"] in AVRUPA:
+        return None
+    n = len(g)
+    return sum(z[1] for z in g) / n, x[0] / n, sum(z[2] for z in g) / n, x[1] / n, n
+
+
 def sans_payi(detay, m, i):
     """Takımın yorumdaki maçlarında gol ile isabetli şuta göre beklenen gol: (attığı, beklenen, yediği, beklenen,
     maç) maç başına; isabetli şut başına gol ligin ortalamasından (Avrupa'da 0.31). En az 5 maç, yoksa None.
@@ -4167,6 +4196,18 @@ def uzman_yorumu(detay, m, s):
         if re.search(r"(?i)artific|synthet|plastic|suni", zemin_):  # suni çim: deplasman takımı zemine alışık değil
             (durum if y == 0 else risk).append(f"{ev} suni çimde oynuyor: deplasman takımları bu zemine alışık "
                                                "değildir" + ("." if y == 0 else ""))
+        xp = {i: detay.xpuan.get((m["Div"], takim[i])) for i in (0, 1)}
+        for i, xp_ in xp.items():  # sonuçlar oyunun önünde mi gerisinde mi (xG'ye göre hak edilen puan)
+            if not xp_ or abs(xp_[0] - xp_[1]) < 4:
+                continue
+            sansli = xp_[0] > xp_[1]
+            cumle = (f"{takim[i]} bu sezon {xp_[2]} maçta {xp_[0]:.0f} puan topladı ama oyununa (xG) göre "
+                     f"{xp_[1]:.0f} puan hak etti: sonuçlar oyunun " + ("önünde, bu şans sürmeyebilir" if sansli
+                                                                        else "gerisinde, toparlanma beklenir"))
+            if (i == y) != sansli:  # tuttuğumuz takım şanssız gidiyor ya da rakip şanslı: destek
+                durum.append(cumle + ".")
+            else:
+                risk.append(cumle)
         km = deplasman_yolu(m) if avrupa else None
         if km and km >= 1500:  # uzun deplasman yolculuğu deplasman takımını yorar
             if y == 0:
@@ -4225,6 +4266,18 @@ def uzman_yorumu(detay, m, s):
             else:
                 durum.append(cumle + ": " + ("pozisyon üretiliyor, goller gelebilir." if yukari else
                                              "skorlar şansla şişmiş, gol sayısı düşebilir."))
+    sx = {i: sezon_xg(detay, m, i) for i in (0, 1)}
+    if yukari is not None and s[5] not in (3, 4) and sx[0] and sx[1]:
+        bek_ = (sx[0][1] + sx[1][3]) / 2 + (sx[1][1] + sx[0][3]) / 2  # iki takımın ürettiği ve verdiği xG'den
+        cumle = (f"Bu sezonki gol beklentisi (xG): {ev} maç başına {sx[0][1]:.2f} üretip {sx[0][3]:.2f} veriyor, {dep} "
+                 f"{sx[1][1]:.2f} üretip {sx[1][3]:.2f} veriyor; buna göre bu maçta yaklaşık {bek_:.1f} gol beklenir")
+        cizgi_ = re.search(r"(\d+)\.5 (Üst|Alt)$", ad)
+        if cizgi_ and not ad.startswith(("İlk yarı", "İkinci yarı", "Ev sahibi", "Deplasman")):
+            n_ = int(cizgi_.group(1)) + 0.5
+            (durum if (bek_ > n_) == (cizgi_.group(2) == "Üst") else risk).append(
+                cumle + ("." if (bek_ > n_) == (cizgi_.group(2) == "Üst") else ""))
+        else:
+            durum.append(cumle + ".")
     if m.get("hava") and "zorlu hava" in m["hava"] and (yukari is not None or s[5] == 4):
         hava_ = m["hava"].split(" (")[0]
         if yukari is False:
