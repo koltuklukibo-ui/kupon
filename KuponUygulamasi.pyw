@@ -1875,16 +1875,18 @@ def hareket_sekmesi(havuz, simdi):
         olcum = (f"Şu ana kadar {n_} maç sonuçlandı; İddaa kuralıyla (sarı 1, kırmızı 2) Alt 100 TL'den "
                  f"{100 * KART_DURUM['alt']:.0f} TL, Üst {100 * KART_DURUM['ust']:.0f} TL döndü."
                  if n_ else "Henüz sonuçlanan maç yok.")
-        bolum.append("<section><h2>Deneysel: İddaa kart 4.5 fırsatları</h2><p><small>İddaa'nın toplam kart pazarında "
-                     "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) 'Üst' ihtimali Pinnacle'dan ve bizim "
-                     "hakem etkili modelimizden sürekli yüksek. Aşağıdakiler Pinnacle'ın kart çizgisine göre 100 TL'den 105+ "
-                     "dönmesi beklenenler. Kuponlara alınmadı: gerçek sonuçla en az 100 maçta doğrulanana kadar deneysel. "
-                     f"{olcum}</small></p><table><tr><th>Maç</th><th>Bahis</th><th>Pinnacle</th><th>Bizim model</th>"
-                     "<th>İddaa</th><th>100 TL'den</th></tr>"
+        bolum.append("<section><h2>Deneysel: İddaa kart 4.5 fırsatları</h2><p><small>İddaa toplam kart pazarını "
+                     "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) hemen her ligde yaklaşık yarı yarıya "
+                     "fiyatlıyor; oysa bu sezon 4.5 üstü kart, Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı. "
+                     "Aşağıdakiler en az iki bağımsız tahmine (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, hakem "
+                     "etkili kart modelimiz) göre en kötü ihtimalle bile 100 TL'den 105+ dönmesi beklenenler. Kuponlara "
+                     f"alınmadı: gerçek sonuçla en az 100 maçta doğrulanana kadar deneysel. {olcum}</small></p><table>"
+                     "<tr><th>Maç</th><th>Bahis</th><th>Tahminler</th><th>İddaa</th><th>100 TL'den (en kötü)</th></tr>"
                      + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
-                               f"{e(m['AwayTeam'])}</td><td>Kart 4.5 {taraf}</td><td>%{100 * p_:.0f}</td>"
-                               f"<td>%{100 * pb:.0f}</td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
-                               for ev, m, taraf, o_, p_, pb in KART_FIRSAT[:10]) + "</table></section>")
+                               f"{e(m['AwayTeam'])}</td><td>Kart 4.5 {taraf}</td><td><small>"
+                               + "<br>".join(f"{e(a_)} %{100 * p_:.0f}" for a_, p_ in ps.items())
+                               + f"</small></td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
+                               for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12]) + "</table></section>")
     # değer tarayıcı: İddaa'da oranı yüksek (1.60+) ama ihtimali makul (%40+) bahisler, beklenen dönüşe göre
     tar = []
     for m, sec in havuz:
@@ -8988,14 +8990,33 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                           f" lig sıklığıyla Alt 100 TL'den {100 * alt_don:.0f} TL")
         print("Yeni bakış - kart 4.5 lige göre: " + " | ".join(parca_))
     KART_FIRSAT.clear()
+    lig_siklik = {}  # lig -> (İddaa kuralıyla 4.5 üstü sıklığı, yalnız sarıyla 4.5 üstü sıklığı, maç)
+    for lig in {m["Div"] for *_, m in kart}:
+        oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
+        if len(oyn) >= 60:
+            lig_siklik[lig] = (sum(sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])) > 4.5 for r in oyn) / len(oyn),
+                               sum(sayi(r["HY"]) + sayi(r["AY"]) > 4.5 for r in oyn) / len(oyn), len(oyn))
     for p_biz, p_id, ou, oa, m in kart:
-        pp = PINN_KART.get((mac_no(m), 4.5))
-        if pp is None:
-            continue
-        for taraf, p_, o_ in (("Alt", 1 - pp, oa), ("Üst", pp, ou)):
-            if p_ * o_ >= 1.05:
-                KART_FIRSAT.append((p_ * o_, m, taraf, o_, p_, p_biz if taraf == "Üst" else 1 - p_biz))
+        tahmin = {}
+        if (mac_no(m), 4.5) in PINN_KART:
+            tahmin["Pinnacle"] = PINN_KART[(mac_no(m), 4.5)]
+        if m["Div"] in lig_siklik:
+            ls = lig_siklik[m["Div"]]
+            tahmin["lig sıklığı"] = ls[0]
+            tahmin["model"] = min(0.97, p_biz + (ls[0] - ls[1]))  # sarı kart modeli + kırmızının (2 sayılır) lig etkisi
+        if len(tahmin) < 2:
+            continue  # en az iki bağımsız tahmin aynı yönü göstermeli
+        for taraf, o_ in (("Alt", oa), ("Üst", ou)):
+            ps = {a_: (1 - v_ if taraf == "Alt" else v_) for a_, v_ in tahmin.items()}
+            en_kotu = min(p_ * o_ for p_ in ps.values())
+            if en_kotu >= 1.05:
+                KART_FIRSAT.append((en_kotu, m, taraf, o_, ps, p_id))
     KART_FIRSAT.sort(key=lambda z: -z[0])
+    if lig_siklik:
+        print("Yeni bakış - kart fırsatı (her tahmine göre 100 TL'den 105+): " + "; ".join(
+            f"{m['HomeTeam']}-{m['AwayTeam']} {taraf} {o_:.2f} en kötü {100 * ev:.0f} TL ("
+            + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items()) + ")" for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12])
+              + f" | toplam {len(KART_FIRSAT)}")
     if kart:
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
