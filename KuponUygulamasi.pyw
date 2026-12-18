@@ -2415,8 +2415,14 @@ def _understat_indir(us, yil):
     try:
         with urllib.request.urlopen(urllib.request.Request(f"https://understat.com/getLeagueData/{us}/{yil}",
                                                            headers=bas), timeout=30) as r:
-            maclar = json.loads(r.read()).get("dates")
-    except Exception:
+            ham_ = r.read()
+            try:
+                maclar = json.loads(ham_).get("dates")
+            except ValueError:
+                XG["teshis"] = f"veri adresi JSON değil ({len(ham_)} bayt: {ham_[:60]!r})"
+                maclar = None
+    except Exception as h:
+        XG["teshis"] = f"veri adresi: {str(h)[:90]}"
         maclar = None
     if not maclar:
         try:
@@ -2424,6 +2430,8 @@ def _understat_indir(us, yil):
                                                                headers=bas), timeout=30) as r:
                 s = r.read().decode("utf-8", "replace")
             g = re.search(r"datesData\s*=\s*JSON\.parse\('(.+?)'\)", s)
+            if not g:
+                XG["teshis"] = XG.get("teshis", "") + f"; sayfa {len(s)} karakter, maç verisi bulunamadı"
             if g:
                 ham_ = g[1].encode("latin-1", "backslashreplace").decode("unicode_escape")
                 try:
@@ -2431,7 +2439,8 @@ def _understat_indir(us, yil):
                 except UnicodeError:
                     pass
                 maclar = json.loads(ham_)
-        except Exception:
+        except Exception as h:
+            XG["teshis"] = XG.get("teshis", "") + f"; sayfa: {str(h)[:90]}"
             maclar = None
     cikti = []
     for x in maclar or []:
@@ -8304,7 +8313,8 @@ def calistir(a):
     try:
         xs = xg_sinamasi([m_ for l_, m_ in list(ham.items()) + list(ham_ek.items()) if l_ in UNDERSTAT_LIG])
         print("Gol beklentisi (xG, Understat): " + ", ".join(f"{LIGLER[l_]} {n_} maç" for l_, n_ in XG.items()
-                                                             if l_ in LIGLER) + (f"; {XG['not']}" if XG["not"] else "")
+                                                             if l_ in LIGLER and isinstance(n_, int)) + (f"; {XG['not']}" if XG["not"] else "")
+              + (f" ({XG['teshis']})" if XG.get("teshis") else "")
               + (f". Sınama ({xs[1]} maç, maçın golünü önceki maçlardan tahmin, ortalama kare hata): "
                  + ", ".join(f"{a_} {b_:.2f}" for a_, b_ in xs[0].items())
                  + (" → yorumda ve kontrollerde xG kullanılıyor" if XG["gecerli"] else " → xG kullanılmıyor")
@@ -8380,6 +8390,22 @@ def calistir(a):
                      if any(t not in ELO for t in avr_) else ""))
     except Exception as h:
         UYARILAR.append(f"Güç puanı (Elo) alınamadı: {h}")
+    if not a.klasor and not UEFA_BILGI:  # bugün Avrupa maçı yok: bir maçın alanlarına bak (stadyum konumu, istatistik)
+        try:
+            gun_ = simdi.date()
+            j = json.loads(_hakem_indir(UEFA_LISTE.format(UEFA_KOD["UECL"], 2000 + int(kod[2:]), gun_ - timedelta(days=21),
+                                                          gun_, 0).replace("limit=100", "limit=5"), None, ""))
+            liste = j if isinstance(j, list) else (j.get("data") or j.get("matches") or [])
+            st_ = (liste[0].get("stadium") or {}) if liste else {}
+            print(f"UEFA teşhis: {len(liste)} maç; stadyum alanları: {sorted(st_)[:12]}; konum: "
+                  f"{(st_.get('geolocation') or {})}")
+            bit = [x for x in liste if x.get("status") == "FINISHED"]
+            if bit:
+                js = json.loads(_hakem_indir(UEFA_ISTAT.format(bit[0]["id"]), None, ""))
+                print("UEFA istatistik alanları: " + ", ".join(sorted({str(s_.get("name")) for t in (
+                    js if isinstance(js, list) else []) for s_ in (t.get("statistics") or [])}))[:600])
+        except Exception as h:
+            print(f"UEFA teşhis yapılamadı: {str(h)[:120]}")
     if not a.klasor and UEFA_BILGI:
         print("UEFA resmi verisi: " + "; ".join(
             f"{LIGLER[l]} {v.get('mac', 0)} oynanmış maç, devre skoru {v.get('iy', 0)}, şut/korner/kart {v.get('ist', 0)} "
