@@ -4561,6 +4561,16 @@ def uzman_yorumu(detay, m, s):
                 cumle += (f". Yakın güçteki rakiplere karşı bu sonuç {ev} {ys[0][1]} maçın {ys[0][0]}'"
                           f"{_bulunma(ys[0][0])}, {dep} {ys[1][1]} maçın {ys[1][0]}'{_bulunma(ys[1][0])} oldu")
             durum.append(cumle + ".")
+    tz_ = TAZE.get((mac_no(m), ad))
+    if tz_ and abs(tz_[1] - tz_[0]) >= 0.03:  # profesyonellerin izlediği şey: keskin piyasanın sabahtan bu yana yönü
+        p0_, p1_ = tz_
+        kay_ = KESKIN_KAYNAK.get((mac_no(m), ad), "Pinnacle")
+        if p1_ > p0_:
+            durum.append(f"Keskin piyasa ({kay_}) bu bahse sabahki oranlardan {100 * (p1_ - p0_):.0f} puan daha fazla şans "
+                         f"veriyor (%{100 * p0_:.0f} → %{100 * p1_:.0f}): bilgili para bu yöne gelmiş.")
+        else:
+            risk.append(f"keskin piyasa ({kay_}) bu bahse sabahkinden {100 * (p0_ - p1_):.0f} puan az şans veriyor "
+                        f"(%{100 * p0_:.0f} → %{100 * p1_:.0f})")
     metin = " ".join(durum) + (" " if durum else "") + f"Tercihimiz: {dil}."
     skor = _kaybettiren_skorlar(detay, m, ad)
     yari = 1 if ad.startswith("İlk yarı ") else 2 if ad.startswith("İkinci yarı ") else None
@@ -5591,7 +5601,7 @@ STIL = """
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font-family:var(--govde);font-size:16px;line-height:1.55;color:var(--yazi);background:var(--zemin);min-height:100vh;
  font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
-main,.ust-ic,nav .nav-dis,footer{max-width:760px;margin:0 auto;padding:0 16px}
+main,.ust-ic,nav .nav-dis,footer{max-width:none;margin:0;padding:0 clamp(8px,2.2vw,36px)}
 a{color:var(--vurgu)}
 :focus-visible{outline:2px solid var(--vurgu);outline-offset:2px;border-radius:6px}
 /* başlık ve sekmeler */
@@ -5730,11 +5740,20 @@ details[open]>summary{margin-bottom:6px}
 th[data-sirala]{cursor:pointer}
 footer{margin-top:36px;padding-bottom:48px;color:var(--soluk);font-size:12px;line-height:1.6}
 td details{max-width:calc(100vw - 76px)}
+/* geniş ekran: boşluk kalmasın; kuponlar yan yana dizilir, yazı biraz büyür */
+@media(min-width:900px){
+ body{font-size:17px}
+ h2{font-size:21px}
+ #s-kupon{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:0 18px;align-items:start}
+ #s-kupon>*{grid-column:1/-1}
+ #s-kupon>section.fis{grid-column:auto}
+}
+@media(min-width:1600px){body{font-size:18px}}
 @media(max-width:560px){
  body{font-size:15px}
  h3{font-size:23px}
  .imza{font-size:21px}
- section{padding:16px;border-radius:18px}
+ section{padding:14px;border-radius:16px;margin:12px 0}
  .fis{padding:0}
  .fis-ust{padding:16px 16px 10px}.fis-risk{padding:0 16px 12px}.fis .bacaklar{padding:0 16px}.fis-alt-kisim{padding:12px 16px 16px}
  .fis-bos{padding:0 16px 16px} .fis-not{padding:0 16px 8px}
