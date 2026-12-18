@@ -8389,6 +8389,7 @@ def keskin_karnesi_html():
 # 1 istek yeter. Anahtar yoksa herkese açık deneme anahtarıyla günde en fazla bir kez denenir.
 PINN_SITE = "https://pinnwire.com/kit/v1/prematch/fixtures?sport_id=1&include_alt_units=1"
 PINN_MAC = set()   # Pinnacle tahtasıyla eşleşen maçlar
+PINN_KART = {}     # (maç no, çizgi) -> Pinnacle kart (bookings) üst ihtimali
 PINN_DURUM = {}
 
 
@@ -8555,6 +8556,7 @@ def pinn_ilk_guncelle(havuz, simdi, klasor=None):
 def pinnacle_tahtasi(havuz, simdi, klasor=None):
     PINN_MAC.clear()
     PINN_DURUM.clear()
+    PINN_KART.clear()
     anahtar = pinn_anahtari()
     veri, nereden = None, ""
     if klasor:
@@ -8611,10 +8613,12 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
         return
     olaylar = veri.get("events") if isinstance(veri, dict) else veri
     olaylar = [e for e in (olaylar or []) if isinstance(e, dict) and e.get("event_type", "prematch") == "prematch"]
-    kornerler = {}
+    kornerler, kartlar = {}, {}
     for e in olaylar:
         if str(e.get("units")) == "Corners" and e.get("parent_id") is not None:
             kornerler[e.get("parent_id")] = e
+        if str(e.get("units")) == "Bookings" and e.get("parent_id") is not None:
+            kartlar[e.get("parent_id")] = e
     olaylar_tum = olaylar
     olaylar = [e for e in olaylar if str(e.get("units")) in ("None", "", "Regular")]
     zamanli = [(t, e) for e in olaylar if (t := _pinn_zaman(e.get("starts", e.get("start_ts"))))]
@@ -8645,6 +8649,16 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
                 red += 1
                 continue
         n_ = _pinn_isle(m, en)
+        if en.get("event_id") in kartlar:  # Pinnacle kart (bookings) çizgileri: İddaa kart pazarıyla kıyas için
+            n0_ = (kartlar[en["event_id"]].get("periods") or {}).get("num_0") or {}
+            for a_, v_ in (n0_.get("totals") or {}).items() if isinstance(n0_.get("totals"), dict) else ():
+                try:
+                    c_ = float(v_.get("points", a_))
+                    o_ = [_pinn_fiyat(v_.get("over")), _pinn_fiyat(v_.get("under"))]
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                if c_ % 1 == 0.5 and all(o_):
+                    PINN_KART[(mac_no(m), c_)] = arindir(o_)[0]
         if en.get("event_id") in kornerler:
             k_ = _pinn_korner(m, kornerler[en["event_id"]])
             n_ += k_
@@ -8881,6 +8895,12 @@ def yeni_bakis_tani(havuz, ham):
                     o_e = h_.get(f"{kod_}||Evet")
                     if o_e:
                         temiz.append((kod_ + " " + tn, p_, 1 / o_e, o_e, m))
+    pk = [(PINN_KART[(mac_no(m), 4.5)], b, ou, oa, m) for a, b, ou, oa, m in kart if (mac_no(m), 4.5) in PINN_KART]
+    if pk:
+        print(f"Yeni bakış - İddaa kart 4.5 ile Pinnacle kart 4.5: {len(pk)} maç; İddaa 'Üst' ihtimali Pinnacle'dan ortalama "
+              f"{100 * statistics.mean(b - a for a, b, *_ in pk):+.1f} puan farklı (sapma {100 * statistics.pstdev([b - a for a, b, *_ in pk]):.1f}); "
+              f"Pinnacle'a göre en iyi tarafın beklenen dönüşü ort. {statistics.mean(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}, "
+              f"en iyi {max(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}")
     if kart:
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
