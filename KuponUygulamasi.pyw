@@ -4592,6 +4592,31 @@ def bacak_ayrinti(detay, m, s):
     return metin + mac_dosyasi(detay, m)
 
 
+def iddaa_suzgeci(bolum, ozet=None):
+    """Kullanıcının kararı: İddaa bülteni alınabildiyse kuponlara yalnız İddaa'da oynanabilen bahisler girer (ikinci
+    yarı golü, sarı kart gibi İddaa'da olmayan bahisler ve bültende bulunmayan maçlar çıkar). Bülten alınamadıysa
+    (ör. bilgisayardaki uygulama Türkiye dışından açıldıysa) kuponlar eskisi gibi kurulur."""
+    if not IDDAA_MAC:
+        return bolum
+    if IDDAA_KAPSAM and IDDAA_KAPSAM[0] < 0.4 * IDDAA_KAPSAM[1]:
+        # bülten eksik gelmiş olabilir (eşleşen maç çok az): kuponlar boş kalmasın diye süzgeç uygulanmaz
+        if ozet is not None:
+            ozet["iddaa eksik"] = 1
+        return bolum
+    v, cikan, mac_yok = [], 0, 0
+    for m, sec in bolum:
+        kalan = [s for s in sec if (mac_no(m), s[0]) in IDDAA]
+        cikan += len(sec) - len(kalan)
+        if kalan:
+            v.append((m, kalan))
+        else:
+            mac_yok += 1
+    if ozet is not None:
+        ozet["iddaa dışı bahis"] += cikan
+        ozet["iddaa dışı maç"] += mac_yok
+    return v
+
+
 IDDAA_OYNANIR = []  # tanı: (bahis sayısı, bültende olmayan, MBS'ye uymayan, olmayanların adları) her kupon için
 
 
@@ -4690,6 +4715,7 @@ function secenekler(dugme){
  var satir=dugme.closest('tr').previousElementSibling, liste=VERI[satir.dataset.mac].slice();
  if(satir.closest('section').dataset.tur==='iddaa') liste=liste.filter(function(s){return s[6]}).map(function(s){s=s.slice();s[1]=s[6];s[4]=0;return s});
  liste=liste.filter(function(s){return !s[7]});  // gerekçesiz (yalnız oranı yükseltecek) bahis önerilmez
+ if(typeof IDDAA_VAR!=='undefined'&&IDDAA_VAR) liste=liste.filter(function(s){return s[6]});  // yalnız İddaa'da oynanabilenler
  liste.sort(function(a,b){return b[2]-a[2]});
  liste.forEach(function(s){
   var d=document.createElement('div'); d.className='secenek';
@@ -7468,6 +7494,11 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"Avrupa maçı arasındaki takımların lehine {ozet['rotasyon']} taraf bahsi kuponlara alınmadı.")
     if ozet["eski oran"]:
         yazi.append(f"{ozet['eski oran']} maçın oranı 36 saattir güncellenmediği için kupona alınmadı.")
+    if ozet["iddaa dışı bahis"]:
+        yazi.append("Kuponlara yalnız İddaa'da oynanabilen bahisler alındı: İddaa bülteninde olmayan "
+                    f"{ozet['iddaa dışı bahis']} bahis (ikinci yarı golü, sarı kart gibi)"
+                    + (f" ve bültende bulunamayan {ozet['iddaa dışı maç']} maç" if ozet["iddaa dışı maç"] else "")
+                    + " kuponlara girmedi.")
     yazi.append("Kuponlarda oranı tahmini (≈) olan en fazla 1 bahis var; o bahsi İddaa'da bulamazsan ya da oranı "
                 "değer sınırının altındaysa kuponu oynama.")
     tek = next((k for b, k in kayit if b.endswith("Az kayıplı: tek maç") and k), None)
@@ -7490,6 +7521,7 @@ IDDAA_SITE = "https://sportsbookv2.iddaa.com/sportsbook"
 IDDAA = {}        # (maç no, bahis adı) -> (İddaa oranı, MBS)
 IDDAA_MAC = {}    # maç no -> İddaa'daki maç adı
 IDDAA_P = {}      # (maç no, bahis adı) -> İddaa'nın payı ayıklanmış güncel ihtimali
+IDDAA_KAPSAM = []  # [İddaa'yla eşleşen maç, havuzdaki maç]
 IDDAA_PAY = {}    # İddaa pazar kodu -> o gün eşleşen maçlardaki payların listesi (1.17 = %17 pay)
 IDDAA_PAZAR_AD = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "Alt/Üst", "2_60": "İlk yarı alt/üst",
                   "2_88": "İlk yarı sonucu", "2_36": "İkinci yarı sonucu", "2_89": "Karşılıklı gol",
@@ -7627,7 +7659,8 @@ def iddaa_esle(havuz, klasor):
                 IDDAA[(mac_no(m), s[0])] = pazar[anahtar_]
             if anahtar_ in iddaa_p:
                 IDDAA_P[(mac_no(m), s[0])] = iddaa_p[anahtar_]
-    print(f"İddaa: {len(IDDAA_MAC)} maç, {len(IDDAA)} bahis eşleşti")
+    IDDAA_KAPSAM[:] = [len(IDDAA_MAC), len(havuz)]
+    print(f"İddaa: havuzdaki {len(havuz)} maçtan {len(IDDAA_MAC)} tanesi, {len(IDDAA)} bahis eşleşti")
     try:  # tanı: bizim adlarla eşlenmeyen İddaa pazarları (yeni pazar eşlemesi için örnek: maç, çizgi, seçenek ve oran)
         bilinmeyen = {}
         for e in olaylar:
@@ -8856,6 +8889,7 @@ def calistir(a):
             eski = [x for x in bolum_k if simdi - datetime.fromisoformat(x[0]["guncelleme"].replace("Z", "+00:00")) > timedelta(hours=36)]
             ozet["eski oran"] += len(eski)
             bolum_k = [x for x in bolum_k if x not in eski]
+        bolum_k = iddaa_suzgeci(bolum_k, ozet)
         if ligler == AVRUPA:
             govde += ("<p><small>Avrupa kupalarında takım başına yalnızca 5-6 maçlık veri var; kart ve şut "
                       "verisi yok; bahisler oranlara ve gol verisine dayanır. Liglere göre daha az güvenilir.</small></p>")
@@ -8910,7 +8944,7 @@ def calistir(a):
     sekmeler = "".join(f"<div class='sekme' id='s-{k}'{'' if k == 'kupon' else ' hidden'}>{icerik[k]}</div>"
                        for k, _ in SEKMELER)
     betik_ek = js("KIMLIK", kimlik) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
-    betik = betik_ek + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK
+    betik = betik_ek + f"var IDDAA_VAR={'true' if IDDAA_MAC else 'false'};" + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK
     uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
