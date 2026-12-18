@@ -8066,14 +8066,17 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
     print(f"Pinnacle tahtası ({nereden}): {len(olaylar)} maç öncesi maç, {ligler} lig; bizim maçlardan {eslesen} tanesi "
           f"eşleşti ({red} tanesi oranları tutmadığı için reddedildi), {bahis} bahis ihtimali alındı"
           + ("" if anahtar else ". Kişisel ücretsiz anahtar yok: PINN_ANAHTAR eklenirse her çalışmada güncellenir"))
-    ek_ = [e for e in olaylar if any(w in (str(e.get("home", "")) + str(e.get("away", ""))).lower() for w in ("corner", "booking", "card"))]
-    if ek_:  # tanı: korner / kart olayları nasıl geliyor
-        e = ek_[0]
-        n0 = (e.get("periods") or {}).get("num_0") or {}
-        print(f"Pinnacle ek birimler: {len(ek_)} olay; örnek: {e.get('home')} - {e.get('away')} | lig {e.get('league_name')} | "
-              f"başlama {e.get('starts')} | dönemler {list((e.get('periods') or {}).keys())} | num_0 pazarları {list(n0.keys())} | "
-              f"toplam çizgileri {list((n0.get('totals') or {}).keys())[:8]} | takım: {json.dumps(n0.get('team_total'))[:200]} | "
-              f"ana olaya bağ: {[a_ for a_ in e.keys() if 'parent' in a_ or 'unit' in a_ or 'alt' in a_]}")
+    birim = Counter(str(e.get("units")) for e in olaylar)
+    if len(birim) > 1:  # tanı: korner / kart olayları nasıl geliyor
+        for u_ in [x for x in birim if x not in ("None", "", "Regular")][:3]:
+            e = next(x for x in olaylar if str(x.get("units")) == u_)
+            n0 = (e.get("periods") or {}).get("num_0") or {}
+            ana = next((x for x in olaylar if x.get("event_id") == e.get("parent_id")), {})
+            print(f"Pinnacle birim {u_}: {birim[u_]} olay; örnek: {e.get('home')} - {e.get('away')} (ana: {ana.get('home')} - "
+                  f"{ana.get('away')}, ana birimi {ana.get('units')}) | dönemler {list((e.get('periods') or {}).keys())} | "
+                  f"pazarlar {list(n0.keys())} | toplam çizgileri {list((n0.get('totals') or {}).keys())[:10]} | "
+                  f"takım: {json.dumps(n0.get('team_total'))[:160]} | takım çizgileri: {json.dumps(n0.get('team_totals'))[:200]}")
+        print("Pinnacle birim türleri: " + ", ".join(f"{a_} {n_}" for a_, n_ in birim.most_common()))
     if olaylar and not eslesen:
         print("Pinnacle tahtası örnek: " + json.dumps({a_: olaylar[0].get(a_) for a_ in ("league_name", "home", "away", "starts")},
                                                        ensure_ascii=False)[:300])
