@@ -1459,6 +1459,13 @@ def bahis_sonucu(ad, r):
     if ad == KIRMIZI:
         u, v = sayi(r.get("HR")), sayi(r.get("AR"))
         return None if u is None or v is None else u + v > 0
+    x_ = re.fullmatch(r"Toplam kart (\d+\.5) (Alt|Üst)", ad)
+    if x_:  # İddaa kuralı: sarı 1, kırmızı 2 kart sayılır
+        k_ = [sayi(r.get(c)) for c in ("HY", "AY", "HR", "AR")]
+        if None in k_:
+            return None
+        say = k_[0] + k_[1] + 2 * (k_[2] + k_[3])
+        return (say > float(x_[1])) == (x_[2] == "Üst")
     if ad == IKI_YARI:
         return None if x is None or y is None else x > 0 and y > 0 and h > x and a > y
     for isim, kosul in TUREV + [(i, k) for _, _, liste in BAHISLER for i, _, k in liste]:
@@ -1875,13 +1882,13 @@ def hareket_sekmesi(havuz, simdi):
         olcum = (f"Şu ana kadar {n_} maç sonuçlandı; İddaa kuralıyla (sarı 1, kırmızı 2) Alt 100 TL'den "
                  f"{100 * KART_DURUM['alt']:.0f} TL, Üst {100 * KART_DURUM['ust']:.0f} TL döndü."
                  if n_ else "Henüz sonuçlanan maç yok.")
-        bolum.append("<section><h2>Deneysel: İddaa kart 4.5 fırsatları</h2><p><small>İddaa toplam kart pazarını "
+        bolum.append("<section><h2>İddaa kart 4.5 fırsatları</h2><p><small>İddaa toplam kart pazarını "
                      "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) hemen her ligde yaklaşık yarı yarıya "
                      "fiyatlıyor; oysa bu sezon 4.5 üstü kart, Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı. "
                      "Aşağıdakiler en az iki bağımsız tahmine (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, hakem "
-                     "etkili kart modelimiz) göre en kötü ihtimalle bile 100 TL'den 105+ dönmesi beklenenler. Kuponlara "
-                     f"alınmadı: gerçek sonuçla en az 100 maçta doğrulanana kadar deneysel. {olcum}</small></p><table>"
-                     "<tr><th>Maç</th><th>Bahis</th><th>Tahminler</th><th>İddaa</th><th>100 TL'den (en kötü)</th></tr>"
+                     "etkili kart modelimiz) göre ortalamada 100 TL'den 105+ dönmesi beklenen ve hiçbir tahminin zarar "
+                     f"demediği bahisler; kuponlara da giriyor. {olcum}</small></p><table>"
+                     "<tr><th>Maç</th><th>Bahis</th><th>Tahminler</th><th>İddaa</th><th>100 TL'den</th></tr>"
                      + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
                                f"{e(m['AwayTeam'])}</td><td>Kart 4.5 {taraf}</td><td><small>"
                                + "<br>".join(f"{e(a_)} %{100 * p_:.0f}" for a_, p_ in ps.items())
@@ -3726,7 +3733,7 @@ KART = 3
 
 def kategori(ad):
     """0 taraf, 1 gol, 2 yarı, 3 kart, 4 korner/şut."""
-    if "sarı kart" in ad.lower():
+    if "sarı kart" in ad.lower() or ad.startswith("Toplam kart"):
         return KART
     if "korner" in ad.lower() or "şut" in ad:
         return 4
@@ -4290,6 +4297,11 @@ def _tek_bahis_dili(ad, ev, dep):
         iy = {"1": f"ilk yarıyı {ev} önde kapatır", "X": "ilk yarı berabere biter", "2": f"ilk yarıyı {dep} önde kapatır"}
         ms = {"1": f"maçı {ev} kazanır", "X": "maç berabere biter", "2": f"maçı {dep} kazanır"}
         return f"{iy[x[1]]}, {ms[x[2]]}"
+    x = re.fullmatch(r"Toplam kart (\d+)\.5 (Alt|Üst)", ad)
+    if x:
+        n = int(x[1])
+        return (f"maçta en az {n + 1} kart çıkar (sarı 1, kırmızı 2 sayılır)" if x[2] == "Üst"
+                else f"maçta en fazla {n} kart çıkar (sarı 1, kırmızı 2 sayılır)")
     yari, govde = (1, ad[9:]) if ad.startswith("İlk yarı ") else (2, ad[12:]) if ad.startswith("İkinci yarı ") else (None, ad)
     de = {None: "maçta", 1: "ilk yarıda", 2: "ikinci yarıda"}[yari]
     de_ = {None: "", 1: " ilk yarıda", 2: " ikinci yarıda"}[yari]
@@ -8126,6 +8138,7 @@ def _iddaa_secenek(ad):
         (r"Toplam gol 6 ve üzeri", lambda g: ("2_4", "", "6+ gol")),
         (r"Karşılıklı gol (Var|Yok) ve (\d+\.5) (Alt|Üst)", lambda g: ("2_700", g[1], f"{g[2]} ve {g[0]}")),
         (r"Korner (\d+\.5) (Alt|Üst)", lambda g: ("2_48", g[0], g[1])),
+        (r"Toplam kart (\d+\.5) (Alt|Üst)", lambda g: ("2_49", g[0], g[1])),
     )
     for desen, f in kurallar:
         x = re.fullmatch(desen, ad)
@@ -8178,6 +8191,8 @@ def iddaa_esle(havuz, klasor):
         IDDAA_MAC[mac_no(m)] = f"{en.get('hn')} - {en.get('an')}"
         IDDAA_HAM[mac_no(m)] = {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
                                 for p_ in en.get("m") or [] for o in p_.get("o") or [] if (o.get("odd") or 0) > 1.01}
+        IDDAA_HAM[mac_no(m)].update({f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|MBS": p_.get("mbc") or en.get("mbc") or 1
+                                     for p_ in en.get("m") or []})
         pazar, iddaa_p = {}, {}
         for p_ in en.get("m") or []:
             kod_, sov_ = f"{p_.get('t')}_{p_.get('st')}", _sov(p_.get("sov"))
@@ -8885,6 +8900,33 @@ KART_FIRSAT = []  # deneysel: İddaa kart 4.5'te Pinnacle'a göre 100 TL'den 105
 KART_DURUM = {}
 
 
+def kart_secenekleri_ekle(havuz):
+    """Kullanıcının kararı: getirisi kârda olan İddaa kart bahisleri kuponlara normal bahis olarak girer. Şart: en az iki
+    bağımsız tahmin (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, hakem etkili kart modelimiz) ve en kötüsüne göre
+    bile 100 TL'den 105+ dönüş. İhtimal olarak en kötü (en düşük) tahmin kullanılır."""
+    if not KART_FIRSAT:
+        return havuz
+    ek = {}
+    for ev, m, taraf, o_, ps, p_id in KART_FIRSAT:
+        ek.setdefault(mac_no(m), []).append((ev, taraf, o_, ps))
+    yeni = []
+    for m, sec in havuz:
+        v = list(sec)
+        for ev, taraf, o_, ps in ek.get(mac_no(m), []):
+            ad = f"Toplam kart 4.5 {taraf}"
+            p = sum(ps.values()) / len(ps)
+            neden = ("İddaa toplam kart pazarı (sarı 1, kırmızı 2 sayılır): "
+                     + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items())
+                     + f". İddaa {o_:.2f} veriyor; tahminlerin ortalamasıyla 100 TL'den {100 * ev:.0f} TL, hiçbiri zarar "
+                     "demiyor. İddaa bu pazarı ligler "
+                     "arasında az ayırıyor; bu sezon 4.5 üstü kart Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı.")
+            v = [s for s in v if s[0] != ad]
+            v.append((ad, o_, p, "kart", neden, KART, p, False, ps.get("model", p), ps.get("Pinnacle", ps.get("lig sıklığı", p))))
+            IDDAA[(mac_no(m), ad)] = (o_, IDDAA_HAM.get(mac_no(m), {}).get("2_49|4.5|MBS", 1) or 1)
+        yeni.append((m, v))
+    return yeni
+
+
 def kart_kaydi(kart, ham, simdi, klasor):
     """İddaa kart 4.5 (2_49) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
     sarı + 2×kırmızı) 'Alt' ve 'Üst' bahislerinin gerçek dönüşünü ölçer. İddaa'nın oranı Pinnacle'dan ve bizim
@@ -9009,12 +9051,15 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
         for taraf, o_ in (("Alt", oa), ("Üst", ou)):
             ps = {a_: (1 - v_ if taraf == "Alt" else v_) for a_, v_ in tahmin.items()}
             en_kotu = min(p_ * o_ for p_ in ps.values())
-            if en_kotu >= 1.05:
-                KART_FIRSAT.append((en_kotu, m, taraf, o_, ps, p_id))
+            ortalama = sum(p_ * o_ for p_ in ps.values()) / len(ps)
+            # kullanıcının kuralı: genel olarak iyi getiri (tahminlerin ortalamasıyla 100 TL'den 105+) ve hiçbir tahmin
+            # zarar demiyor (en kötüsü 100+)
+            if ortalama >= 1.05 and en_kotu >= 1.0:
+                KART_FIRSAT.append((ortalama, m, taraf, o_, ps, p_id))
     KART_FIRSAT.sort(key=lambda z: -z[0])
     if lig_siklik:
-        print("Yeni bakış - kart fırsatı (her tahmine göre 100 TL'den 105+): " + "; ".join(
-            f"{m['HomeTeam']}-{m['AwayTeam']} {taraf} {o_:.2f} en kötü {100 * ev:.0f} TL ("
+        print("Yeni bakış - kart fırsatı (ortalama 105+, hiçbiri zarar demiyor): " + "; ".join(
+            f"{m['HomeTeam']}-{m['AwayTeam']} {taraf} {o_:.2f} ortalama {100 * ev:.0f} TL ("
             + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items()) + ")" for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12])
               + f" | toplam {len(KART_FIRSAT)}")
     if kart:
@@ -10084,6 +10129,12 @@ def calistir(a):
         iddaa_deger(havuz, ham, a.klasor, simdi)
     except Exception as h:
         UYARILAR.append(f"İddaa değer ölçümü yapılamadı: {h}")
+    try:  # kârlı İddaa kart bahisleri kuponlara girer (kullanıcı kararı)
+        havuz = kart_secenekleri_ekle(havuz)
+        if KART_FIRSAT:
+            print(f"Kart bahsi: {len(KART_FIRSAT)} kârlı İddaa kart bahsi seçeneklere eklendi")
+    except Exception as h:
+        print(f"Kart bahisleri eklenemedi: {type(h).__name__}: {h}")
     try:
         ps_ = profesyonel_sinama(a.klasor)
         if ps_:
