@@ -10248,6 +10248,16 @@ def calistir(a):
         print(f"Mantık denetimi: kuponlardaki {sum(len(k_[2]) for _, k_ in kayit if k_)} bahsin {len(denetim_)} "
               "tanesi senaryosuyla çelişiyor ya da gerekçesiz")
         print(f"İddaa'da geride kalan oran: {len(GEC_KALAN)} bahis")
+        kart_bacak = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else []) if s_[0].startswith("Toplam kart")]
+        if KART_FIRSAT:
+            print(f"Kuponlardaki kart bahsi: {len(kart_bacak)}" + (": " + "; ".join(
+                f"{b_.split(' · ')[-1][:30]} → {m['HomeTeam']}-{m['AwayTeam']} {s_[0]}" for b_, m, s_ in kart_bacak[:8]) if kart_bacak else ""))
+            for m, sec in havuz:  # tanı: kart seçeneği kuponlara neden girmedi
+                for s_ in sec:
+                    if s_[0].startswith("Toplam kart"):
+                        neden_ = gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)
+                        if neden_ or not onayli(s_):
+                            print(f"  kart seçeneği elendi: {m['HomeTeam']}-{m['AwayTeam']} {s_[0]}: onaylı={onayli(s_)}; {str(neden_)[:150]}")
         if IDDAA_OYNANIR:
             print(f"İddaa'da oynanırlık: {len(IDDAA_OYNANIR)} kuponun {sum(1 for x in IDDAA_OYNANIR if not x[1] and not x[2])} "
                   f"tanesi bu haliyle oynanabilir; {sum(x[0] for x in IDDAA_OYNANIR)} bahsin {sum(x[1] for x in IDDAA_OYNANIR)} "
