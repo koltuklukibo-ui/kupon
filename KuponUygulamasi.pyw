@@ -2381,7 +2381,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v3.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v6.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2462,12 +2462,12 @@ def profesyonel_sinama(klasor=None):
             v_.append(-(q[i] - math.log(s)))
         return v_
 
-    def kayiplar_gol(veri, b):
+    def kayiplar_gol(veri, b, a=0.0):
         v_ = []
         for z in veri:
             if z["pu"] is None:
                 continue
-            lg = math.log(z["pu"] / (1 - z["pu"])) + b * z["f"]["gol_surpriz"]
+            lg = math.log(z["pu"] / (1 - z["pu"])) + a + b * z["f"]["gol_surpriz"]
             q = 1 / (1 + math.exp(-lg))
             v_.append(-math.log(q if z["h"] + z["a"] > 2.5 else 1 - q))
         return v_
@@ -2476,8 +2476,8 @@ def profesyonel_sinama(klasor=None):
         v_ = kayiplar_taraf(veri, ad, b)
         return sum(v_) / len(v_)
 
-    def ll_gol(veri, b):
-        v_ = kayiplar_gol(veri, b)
+    def ll_gol(veri, b, a=0.0):
+        v_ = kayiplar_gol(veri, b, a)
         return sum(v_) / max(1, len(v_))
 
     def t_degeri(a_, b_):
@@ -2494,10 +2494,12 @@ def profesyonel_sinama(klasor=None):
         sonuc["sinyaller"][ad] = {"b": b, "egitim_kazanc": ll_taraf(egit, ad, 0) - ll_taraf(egit, ad, b),
                                   "sinama_kazanc": ll_taraf(sina, ad, 0) - ll_taraf(sina, ad, b),
                                   "t": t_degeri(kayiplar_taraf(sina, ad, 0), kayiplar_taraf(sina, ad, b))}
-    b = min(izgara, key=lambda x: ll_gol(egit, x))
-    sonuc["sinyaller"]["gol_surpriz"] = {"b": b, "egitim_kazanc": ll_gol(egit, 0) - ll_gol(egit, b),
-                                        "sinama_kazanc": ll_gol(sina, 0) - ll_gol(sina, b),
-                                        "t": t_degeri(kayiplar_gol(sina, 0), kayiplar_gol(sina, b))}
+    kes_izg = [x / 50 for x in range(-10, 11)]
+    a0 = min(kes_izg, key=lambda x: ll_gol(egit, 0, x))  # taban: yalnız kalibrasyon
+    b, a1 = min(((x, y) for x in izgara for y in kes_izg), key=lambda z: ll_gol(egit, z[0], z[1]))
+    sonuc["sinyaller"]["gol_surpriz"] = {"b": b, "egitim_kazanc": ll_gol(egit, 0, a0) - ll_gol(egit, b, a1),
+                                        "sinama_kazanc": ll_gol(sina, 0, a0) - ll_gol(sina, b, a1),
+                                        "t": t_degeri(kayiplar_gol(sina, 0, a0), kayiplar_gol(sina, b, a1))}
     # (5) özgün: takımın golleri ilk yarıya mı yığılıyor? Lig payı yerine takımların kendi ilk yarı gol payı
     # (sezon içi, önceki maçlardan, lig payına doğru büzülmüş) ilk yarı gol ihtimalini iyileştiriyor mu?
     yari_veri = []
@@ -2516,7 +2518,8 @@ def profesyonel_sinama(klasor=None):
                     lo = md
                 else:
                     hi = md
-            yari_veri.append((z["s"], md, lg[0] / lg[1], t1, t2, z["hth"] + z["hta"], z["l"]))
+            # tuple(...): o anki değerlerin kopyası; liste verilirse sonraki maçlarla güncellenir (geleceği görür)
+            yari_veri.append((z["s"], md, lg[0] / lg[1], tuple(t1), tuple(t2), z["hth"] + z["hta"], z["l"]))
         ilk_, top_ = z["hth"] + z["hta"], z["h"] + z["a"]
         for anahtar_ in (ky, ky + (z["ev"],), ky + (z["dep"],)):
             d_ = (lig_y if len(anahtar_) == 2 else tak_y).setdefault(anahtar_, [0.0, 0.0, 0])
@@ -2524,22 +2527,25 @@ def profesyonel_sinama(klasor=None):
             d_[1] += top_
             d_[2] += 1
 
-    def yari_kayip(veri, kk):
+    def yari_kayip(veri, kk, c=1.0):
         v_ = []
         for s_, mu, pl, t1, t2, iy, _l in veri:
             if kk is None:
                 pay = pl
             else:
                 pay = ((t1[0] + kk * pl) / (t1[1] + kk) + (t2[0] + kk * pl) / (t2[1] + kk)) / 2
-            q = min(max(1 - math.exp(-mu * pay), 0.01), 0.99)  # ilk yarıda en az 1 gol
+            q = min(max(1 - math.exp(-mu * pay * c), 0.01), 0.99)  # ilk yarıda en az 1 gol
             v_.append(-math.log(q if iy > 0 else 1 - q))
         return v_
     if len(yari_veri) > 2000:
         egit_y = [x for x in yari_veri if x[0] in sezonlar[:3]]
         sina_y = [x for x in yari_veri if x[0] in sezonlar[3:]]
-        kk = min((5, 10, 20, 40, 80, 160), key=lambda x: sum(yari_kayip(egit_y, x)))
-        a_, b_ = yari_kayip(sina_y, None), yari_kayip(sina_y, kk)
-        sonuc["sinyaller"]["takim_yari_payi"] = {"b": kk, "egitim_kazanc": (sum(yari_kayip(egit_y, None)) - sum(yari_kayip(egit_y, kk))) / len(egit_y),
+        c_izg = [0.80 + 0.02 * i for i in range(21)]
+        c0 = min(c_izg, key=lambda c: sum(yari_kayip(egit_y, None, c)))  # taban: lig payı, kalibre edilmiş
+        kk, c1 = min(((x, c) for x in (5, 10, 20, 40, 80, 160) for c in c_izg), key=lambda z: sum(yari_kayip(egit_y, z[0], z[1])))
+        a_, b_ = yari_kayip(sina_y, None, c0), yari_kayip(sina_y, kk, c1)
+        sonuc["yari_kalibrasyon"] = {"lig_c": c0, "takim_c": c1}
+        sonuc["sinyaller"]["takim_yari_payi"] = {"b": kk, "egitim_kazanc": (sum(yari_kayip(egit_y, None, c0)) - sum(yari_kayip(egit_y, kk, c1))) / len(egit_y),
                                                  "sinama_kazanc": (sum(a_) - sum(b_)) / len(a_), "t": t_degeri(a_, b_)}
         ligk = {}
         for x_, a1, b1 in zip(sina_y, a_, b_):
@@ -2548,6 +2554,94 @@ def profesyonel_sinama(klasor=None):
                              for l_, v_ in ligk.items()}
         sonuc["yari_ornek"] = {"ilk_yari_golsuz_orani": sum(x_[5] == 0 for x_ in sina_y) / len(sina_y),
                                "lig_payi_ort": sum(x_[2] for x_ in sina_y) / len(sina_y)}
+    # (6) özgün: takımın kendi sahasındaki / deplasmandaki ilk yarı payı (yere göre) daha mı iyi?
+    # (7) özgün: takımların beraberlik eğilimi (beraberlik - piyasanın beraberlik ihtimali) oranlara sinmiş mi?
+    # (8) özgün: takımların az gollü maç eğilimi (1.5 Alt - Poisson'un beklediği) piyasa toplamına göre kalıcı mı?
+    yer_y, ber_y, az_y = {}, {}, {}
+    yer_v, ber_v, az_v = [], [], []
+    lig_y2 = {}
+    for z in maclar:
+        ky = (z["s"], z["l"])
+        p = z["p"]
+        ber = int(z["h"] == z["a"])
+        # beraberlik eğilimi
+        b1, b2 = ber_y.get(ky + (z["ev"],), [0.0, 0]), ber_y.get(ky + (z["dep"],), [0.0, 0])
+        if b1[1] >= 6 and b2[1] >= 6:
+            ber_v.append((z["s"], p, b1[0] / b1[1] + b2[0] / b2[1], ber, z["h"], z["a"]))
+        for t_ in (z["ev"], z["dep"]):
+            d_ = ber_y.setdefault(ky + (t_,), [0.0, 0])
+            d_[0] += ber - p[1]
+            d_[1] += 1
+        if z["pu"] is not None:
+            lo, hi = 0.3, 6.0
+            for _ in range(30):
+                md = (lo + hi) / 2
+                if 1 - math.exp(-md) * (1 + md + md * md / 2) < z["pu"]:
+                    lo = md
+                else:
+                    hi = md
+            az = int(z["h"] + z["a"] <= 1)
+            p_az = math.exp(-md) * (1 + md)
+            a1, a2 = az_y.get(ky + (z["ev"],), [0.0, 0]), az_y.get(ky + (z["dep"],), [0.0, 0])
+            if a1[1] >= 6 and a2[1] >= 6:
+                az_v.append((z["s"], p_az, a1[0] / a1[1] + a2[0] / a2[1], az))
+            for t_ in (z["ev"], z["dep"]):
+                d_ = az_y.setdefault(ky + (t_,), [0.0, 0])
+                d_[0] += az - p_az
+                d_[1] += 1
+            if z["hth"] is not None and z["hta"] is not None:
+                lg = lig_y2.get(ky, [0.0, 0.0])
+                y1, y2 = yer_y.get(ky + (z["ev"], "ev"), [0.0, 0.0, 0]), yer_y.get(ky + (z["dep"], "dep"), [0.0, 0.0, 0])
+                t1, t2 = tak_y.get(ky + (z["ev"],)), tak_y.get(ky + (z["dep"],))
+                if lg[1] >= 60 and y1[2] >= 4 and y2[2] >= 4 and t1 and t2:
+                    yer_v.append((z["s"], md, lg[0] / lg[1], tuple(y1), tuple(y2), z["hth"] + z["hta"]))
+                d_ = lig_y2.setdefault(ky, [0.0, 0.0])
+                d_[0] += z["hth"] + z["hta"]
+                d_[1] += z["h"] + z["a"]
+                for anahtar_ in (ky + (z["ev"], "ev"), ky + (z["dep"], "dep")):
+                    d_ = yer_y.setdefault(anahtar_, [0.0, 0.0, 0])
+                    d_[0] += z["hth"] + z["hta"]
+                    d_[1] += z["h"] + z["a"]
+                    d_[2] += 1
+
+    def kayip_ber(veri, b, a0=0.0):
+        v_ = []
+        for s_, p, f, ber, h, a in veri:
+            q = [math.log(p[0]), math.log(p[1]) + a0 + b * f, math.log(p[2])]
+            ss = sum(math.exp(w) for w in q)
+            i = 0 if h > a else 1 if h == a else 2
+            v_.append(-(q[i] - math.log(ss)))
+        return v_
+
+    def kayip_az(veri, b, a0=0.0):
+        v_ = []
+        for s_, p_az, f, az in veri:
+            lg_ = math.log(p_az / (1 - p_az)) + a0 + b * f
+            q = min(max(1 / (1 + math.exp(-lg_)), 0.01), 0.99)
+            v_.append(-math.log(q if az else 1 - q))
+        return v_
+
+    def kayip_yer(veri, kk, a0=1.0):
+        v_ = []
+        for s_, mu, pl, y1, y2, iy in veri:
+            pay = pl if kk is None else ((y1[0] + kk * pl) / (y1[1] + kk) + (y2[0] + kk * pl) / (y2[1] + kk)) / 2
+            q = min(max(1 - math.exp(-mu * pay * a0), 0.01), 0.99)
+            v_.append(-math.log(q if iy > 0 else 1 - q))
+        return v_
+    izg = [x / 10 for x in range(-20, 21)]
+    for ad_, veri_, fonk, aday in (("beraberlik_egilimi", ber_v, kayip_ber, izg), ("az_gol_egilimi", az_v, kayip_az, izg),
+                                    ("yere_gore_yari_payi", yer_v, kayip_yer, [5, 10, 20, 40, 80])):
+        if len(veri_) < 2000:
+            continue
+        eg = [x for x in veri_ if x[0] in sezonlar[:3]]
+        sn = [x for x in veri_ if x[0] in sezonlar[3:]]
+        sifir = None if ad_ == "yere_gore_yari_payi" else 0.0
+        kal = [0.80 + 0.02 * i for i in range(21)] if ad_ == "yere_gore_yari_payi" else [x / 25 for x in range(-10, 11)]
+        k0 = min(kal, key=lambda c: sum(fonk(eg, sifir, c)))  # taban yalnız kalibrasyonla
+        b, k1 = min(((x, c) for x in aday for c in kal), key=lambda z: sum(fonk(eg, z[0], z[1])))
+        a_, b_ = fonk(sn, sifir, k0), fonk(sn, b, k1)
+        sonuc["sinyaller"][ad_] = {"b": b, "egitim_kazanc": (sum(fonk(eg, sifir, k0)) - sum(fonk(eg, b, k1))) / len(eg),
+                                   "sinama_kazanc": (sum(a_) - sum(b_)) / len(a_), "t": t_degeri(a_, b_)}
     try:
         dosya.write_text(json.dumps(sonuc), encoding="utf-8")
     except Exception:
