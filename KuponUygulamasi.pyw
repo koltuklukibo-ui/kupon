@@ -1808,11 +1808,23 @@ def getir_json(url):
 
 def hava_durumu(havuz):
     """Maç saatindeki hava tahmini (Open-Meteo, ücretsiz, anahtarsız). m["hava"] alanına yazar."""
+    def konum_(t):  # Avrupa maçlarında UEFA'nın verdiği stadyum konumu
+        if t in UEFA_KONUM:
+            return UEFA_KONUM[t]
+        aday = [k_ for k_ in UEFA_KONUM if _ayni_takim(t, k_)]
+        return UEFA_KONUM[aday[0]] if len(aday) == 1 else None
+    for m, _ in havuz:
+        if m["HomeTeam"] not in SEHIRLER and m["Div"] in AVRUPA and (kn := konum_(m["HomeTeam"])):
+            SEHIRLER[m["HomeTeam"]] = f"@{kn[0]:.4f},{kn[1]:.4f}"
     sehirler = {SEHIRLER[m["HomeTeam"]] for m, _ in havuz if m["HomeTeam"] in SEHIRLER}
 
     def tahmin(sehir):
-        yer = getir_json("https://geocoding-api.open-meteo.com/v1/search?count=1&name="
-                         + urllib.parse.quote(sehir))["results"][0]
+        if sehir.startswith("@"):  # doğrudan konum (stadyum)
+            enlem, boylam = sehir[1:].split(",")
+            yer = {"latitude": enlem, "longitude": boylam}
+        else:
+            yer = getir_json("https://geocoding-api.open-meteo.com/v1/search?count=1&name="
+                             + urllib.parse.quote(sehir))["results"][0]
         return sehir, getir_json(
             f"https://api.open-meteo.com/v1/forecast?latitude={yer['latitude']}&longitude={yer['longitude']}"
             "&hourly=temperature_2m,precipitation_probability,wind_speed_10m&timezone=Europe%2FIstanbul"
@@ -2482,6 +2494,10 @@ def understat_ekle(lig, maclar, kod, klasor):
                 pass
         else:
             XG["not"] = (XG["not"] + f" {us} alınamadı.").strip()
+            try:
+                dosya.write_text(json.dumps({"zaman": time.time(), "maclar": on.get("maclar") or []}), encoding="utf-8")
+            except Exception:
+                pass
     if not on["maclar"]:
         return 0
     bizim = {t for r in maclar for t in (r["HomeTeam"], r["AwayTeam"])}
@@ -2550,6 +2566,7 @@ def _mesafe(k1, k2):
 
 
 UEFA_KONUM = {}  # takım (UEFA adı) -> kendi sahasının konumu (Avrupa maçlarındaki iç saha maçlarından)
+UEFA_ZEMIN = {}  # takım (UEFA adı) -> stadyumun zemin bilgisi (suni çim mi)
 
 
 def deplasman_yolu(m):
@@ -2602,6 +2619,9 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
                 geo = ((x.get("stadium") or {}).get("geolocation") or {})
                 if geo.get("latitude") is not None and geo.get("longitude") is not None:
                     v["konum"] = [float(geo["latitude"]), float(geo["longitude"])]
+                zemin = (x.get("stadium") or {}).get("pitch")
+                if zemin:
+                    v["zemin"] = str(zemin)[:80]
                 on["maclar"][mid] = v
             if len(liste) < 100:
                 break
@@ -2671,6 +2691,8 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
     for v in on["maclar"].values():  # takımların kendi saha konumu (deplasman yolculuğu için)
         if v.get("konum") and v.get("ev"):
             UEFA_KONUM[v["ev"]] = v["konum"]
+        if v.get("zemin") and v.get("ev"):
+            UEFA_ZEMIN[v["ev"]] = v["zemin"]
     bilgi["konum"] = sum(1 for v in on["maclar"].values() if v.get("konum"))
     return maclar
 
@@ -4153,6 +4175,10 @@ def uzman_yorumu(detay, m, s):
                                  ": fark kağıt üstündeki güçten geliyor.") if guclu == y else "."))
             else:
                 durum.append(f"Formlar yakın ({hangi} {t} {ft}, {r} {fr} puan).")
+        zemin_ = next((z for t_, z in UEFA_ZEMIN.items() if t_ == ev or _ayni_takim(ev, t_)), "") if avrupa else ""
+        if re.search(r"(?i)artific|synthet|plastic|suni", zemin_):  # suni çim: deplasman takımı zemine alışık değil
+            (durum if y == 0 else risk).append(f"{ev} suni çimde oynuyor: deplasman takımları bu zemine alışık "
+                                               "değildir" + ("." if y == 0 else ""))
         km = deplasman_yolu(m) if avrupa else None
         if km and km >= 1500:  # uzun deplasman yolculuğu deplasman takımını yorar
             if y == 0:
@@ -8407,7 +8433,7 @@ def calistir(a):
             liste = j if isinstance(j, list) else (j.get("data") or j.get("matches") or [])
             st_ = (liste[0].get("stadium") or {}) if liste else {}
             print(f"UEFA teşhis: {len(liste)} maç; stadyum alanları: {sorted(st_)[:12]}; konum: "
-                  f"{(st_.get('geolocation') or {})}")
+                  f"{(st_.get('geolocation') or {})}; zemin: {[str((x.get('stadium') or {}).get('pitch'))[:60] for x in liste]}")
             bit = [x for x in liste if x.get("status") == "FINISHED"]
             if bit:
                 js = json.loads(_hakem_indir(UEFA_ISTAT.format(bit[0]["id"]), None, ""))
