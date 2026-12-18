@@ -8202,6 +8202,19 @@ def iddaa_esle(havuz, klasor):
                     if b_[2] is None:
                         b_[2] = (f"{e.get('hn')}-{e.get('an')}", _sov(p_.get("sov")),
                                  [(o.get("n"), o.get("odd")) for o in p_.get("o") or []][:6])
+        # yeni bakış: İddaa bir pazarı her maçta aynı fiyatlıyorsa (maça özgü bilgi kullanmıyorsa) orada fırsat olabilir
+        dagilim_ = {}
+        for e in olaylar:
+            for p_ in e.get("m") or []:
+                kod_ = f"{p_.get('t')}_{p_.get('st')}"
+                if kod_ in ("2_69", "2_72", "2_49", "2_48", "2_89", "1_1", "2_91"):
+                    for o in p_.get("o") or []:
+                        if o.get("odd") and o.get("odd") > 1.01:
+                            dagilim_.setdefault((kod_, _sov(p_.get("sov")), o.get("n")), []).append(o.get("odd"))
+        if dagilim_:
+            print("İddaa pazar oran dağılımı (en düşük / ortanca / en yüksek, maç sayısı): " + " | ".join(
+                f"{a_[0]} {a_[1]} {a_[2]}: {min(v_):.2f}/{statistics.median(v_):.2f}/{max(v_):.2f} ({len(v_)})"
+                for a_, v_ in sorted(dagilim_.items()) if len(v_) >= 15)[:3000])
         if bilinmeyen:
             print("İddaa'da eşlemediğimiz pazarlar: " + " | ".join(
                 f"{k_} x{v[0]} çizgi {sorted(v[1])[:6]} örnek {v[2]}" for k_, v in sorted(bilinmeyen.items(), key=lambda z: -z[1][0])[:25]))
