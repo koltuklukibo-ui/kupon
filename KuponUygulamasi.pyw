@@ -8864,7 +8864,52 @@ def detay_yari_payi_varsayilan(m):
     return 0.445
 
 
-def yeni_bakis_tani(havuz, ham):
+def kart_kaydi(kart, ham, simdi, klasor):
+    """İddaa kart 4.5 (2_49) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
+    sarı + 2×kırmızı) 'Alt' ve 'Üst' bahislerinin gerçek dönüşünü ölçer. İddaa'nın oranı Pinnacle'dan ve bizim
+    hakem etkili modelimizden sürekli 12-15 puan 'Üst' yönünde; ya İddaa kartı farklı sayıyor ya da Alt değerli."""
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "kart_kayit.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for p_biz, p_id, ou, oa, m in kart:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if simdi < bas:
+            kayit[f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}"] = [
+                ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4), None]
+    sinir = simdi.date() - timedelta(days=200)
+    kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
+    gun_ = {}
+    for a, v in kayit.items():
+        if v[4] is not None:
+            continue
+        gun, lig, ev_, dep_ = a.split("|", 3)
+        if lig not in gun_:
+            gun_[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])}
+        r = gun_[lig].get((ev_, dep_, tarih(gun)))
+        if r and None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR"))):
+            v[4] = [sayi(r["HY"]) + sayi(r["AY"]), sayi(r["HR"]) + sayi(r["AR"])]
+    son = [v for v in kayit.values() if v[4] is not None]
+    if son:
+        def don(kural, taraf):
+            t_ = 0.0
+            for ou, oa, *_r, (s_, k_) in son:
+                say = s_ + (k_ if kural == 1 else 2 * k_)
+                t_ += (ou if say > 4.5 else 0) if taraf == "Üst" else (oa if say < 4.5 else 0)
+            return t_ / len(son)
+        print(f"İddaa kart kaydı: {len(kayit)} maç, sonuçlanan {len(son)}; 100 TL'den gerçek dönüş — sarı+kırmızı sayımıyla: "
+              f"Alt {100 * don(1, 'Alt'):.0f}, Üst {100 * don(1, 'Üst'):.0f}; sarı + 2×kırmızı sayımıyla: Alt {100 * don(2, 'Alt'):.0f}, "
+              f"Üst {100 * don(2, 'Üst'):.0f}" + (" (az veri, en az 100 maç beklenmeli)" if len(son) < 100 else ""))
+    else:
+        print(f"İddaa kart kaydı: {len(kayit)} maç, henüz sonuçlanan yok")
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
     """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
     ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
     ev sahibi / deplasman gol yemeden kazanır mı: Pinnacle'a uydurulmuş skor modeliyle eşleşiyor mu."""
@@ -8901,6 +8946,8 @@ def yeni_bakis_tani(havuz, ham):
               f"{100 * statistics.mean(b - a for a, b, *_ in pk):+.1f} puan farklı (sapma {100 * statistics.pstdev([b - a for a, b, *_ in pk]):.1f}); "
               f"Pinnacle'a göre en iyi tarafın beklenen dönüşü ort. {statistics.mean(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}, "
               f"en iyi {max(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}")
+    if kart and simdi is not None:
+        kart_kaydi(kart, ham, simdi, klasor)
     if kart:
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
@@ -8963,7 +9010,7 @@ def iddaa_deger(havuz, ham, klasor, simdi):
               + " | türe göre: " + ", ".join(f"{a} {statistics.mean(v):.2f} ({len(v)})" for a, v in
                                              sorted(g_.items(), key=lambda z: -statistics.mean(z[1]))[:8] if len(v) >= 10))
     try:
-        yeni_bakis_tani(havuz, ham)
+        yeni_bakis_tani(havuz, ham, simdi, klasor)
     except Exception as h:
         print(f"Yeni bakış tanısı yapılamadı: {type(h).__name__}: {h}")
     populer = ("galatasaray", "fenerbahce", "besiktas", "trabzonspor")
