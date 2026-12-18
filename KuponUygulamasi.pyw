@@ -7870,7 +7870,7 @@ def keskin_karnesi_html():
 # Pinnacle'ın kendi API'si 2025'te kapandı; PinnWire tek istekte maç öncesi bütün futbol maçlarının Pinnacle oranlarını
 # (maç sonucu, alt/üst çizgileri, takım golleri, ilk yarı) verir. Ücretsiz kişisel anahtar günde 100 istek: her çalışmada
 # 1 istek yeter. Anahtar yoksa herkese açık deneme anahtarıyla günde en fazla bir kez denenir.
-PINN_SITE = "https://pinnwire.com/kit/v1/prematch/fixtures?sport_id=1"
+PINN_SITE = "https://pinnwire.com/kit/v1/prematch/fixtures?sport_id=1&include_alt_units=1"
 PINN_MAC = set()   # Pinnacle tahtasıyla eşleşen maçlar
 PINN_DURUM = {}
 
@@ -7989,7 +7989,7 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
             o = {}
         if o.get("gun") != simdi.date().isoformat():
             o = {"gun": simdi.date().isoformat(), "istek": 0, "demo": 0, "an": o.get("an", 0)}
-        yas = simdi.timestamp() - o.get("an", 0)
+        yas = simdi.timestamp() - o.get("an", 0) if o.get("url") == PINN_SITE else 1e9
         demo = not anahtar and o.get("demo", 0) < 1
         if (anahtar or demo) and yas > 25 * 60 and o["istek"] < 90:
             try:
@@ -8002,6 +8002,7 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
                 veri = json.loads(ham_)
                 o["istek"] += 1
                 o["an"] = simdi.timestamp()
+                o["url"] = PINN_SITE
                 nereden = "istek" + ("" if anahtar else " (herkese açık deneme anahtarı)")
                 try:
                     tahta.write_text(json.dumps(veri), encoding="utf-8")
@@ -8013,7 +8014,7 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
                 nereden = type(h).__name__
             if not anahtar:
                 o["demo"] = o.get("demo", 0) + 1
-        if veri is None and tahta.exists() and simdi.timestamp() - o.get("an", 0) < 3 * 3600:
+        if veri is None and tahta.exists() and simdi.timestamp() - o.get("an", 0) < 3 * 3600 and o.get("url") == PINN_SITE:
             try:
                 veri = json.loads(tahta.read_text(encoding="utf-8"))
                 nereden = (nereden + ", " if nereden else "") + "önbellek"
@@ -8065,6 +8066,14 @@ def pinnacle_tahtasi(havuz, simdi, klasor=None):
     print(f"Pinnacle tahtası ({nereden}): {len(olaylar)} maç öncesi maç, {ligler} lig; bizim maçlardan {eslesen} tanesi "
           f"eşleşti ({red} tanesi oranları tutmadığı için reddedildi), {bahis} bahis ihtimali alındı"
           + ("" if anahtar else ". Kişisel ücretsiz anahtar yok: PINN_ANAHTAR eklenirse her çalışmada güncellenir"))
+    ek_ = [e for e in olaylar if any(w in (str(e.get("home", "")) + str(e.get("away", ""))).lower() for w in ("corner", "booking", "card"))]
+    if ek_:  # tanı: korner / kart olayları nasıl geliyor
+        e = ek_[0]
+        n0 = (e.get("periods") or {}).get("num_0") or {}
+        print(f"Pinnacle ek birimler: {len(ek_)} olay; örnek: {e.get('home')} - {e.get('away')} | lig {e.get('league_name')} | "
+              f"başlama {e.get('starts')} | dönemler {list((e.get('periods') or {}).keys())} | num_0 pazarları {list(n0.keys())} | "
+              f"toplam çizgileri {list((n0.get('totals') or {}).keys())[:8]} | takım: {json.dumps(n0.get('team_total'))[:200]} | "
+              f"ana olaya bağ: {[a_ for a_ in e.keys() if 'parent' in a_ or 'unit' in a_ or 'alt' in a_]}")
     if olaylar and not eslesen:
         print("Pinnacle tahtası örnek: " + json.dumps({a_: olaylar[0].get(a_) for a_ in ("league_name", "home", "away", "starts")},
                                                        ensure_ascii=False)[:300])
@@ -9214,10 +9223,6 @@ def calistir(a):
             print("UEFA istatistik alanları: " + ", ".join(adlar_[:40]))
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
-    try:
-        iddaa_deger(havuz, ham, a.klasor, simdi)
-    except Exception as h:
-        UYARILAR.append(f"İddaa değer ölçümü yapılamadı: {h}")
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
     if keskin_ and not a.klasor:
         ok, bilgi = keskin_dogrula(keskin_)
@@ -9244,6 +9249,10 @@ def calistir(a):
         print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın keskin ihtimal alındı ("
               + ", ".join(f"{a} {n}" for a, n in sorted(__import__('collections').Counter(KESKIN_KAYNAK.values()).items()))
               + ")")
+    try:  # İddaa değer ölçümü en güncel ihtimallerle (Pinnacle varsa onunla)
+        iddaa_deger(havuz, ham, a.klasor, simdi)
+    except Exception as h:
+        UYARILAR.append(f"İddaa değer ölçümü yapılamadı: {h}")
     haberleri_topla(havuz, a.klasor)
     if not a.klasor:
         hava_durumu(havuz)
