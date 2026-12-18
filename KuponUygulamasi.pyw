@@ -2381,7 +2381,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v1.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v2.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2416,7 +2416,8 @@ def profesyonel_sinama(klasor=None):
                     continue
                 maclar.append({"s": s_, "l": l_, "t": t, "ev": x["HomeTeam"], "dep": x["AwayTeam"], "h": h, "a": a,
                                "p": arindir(o), "pu": arindir(g)[0] if all(g) and all(v > 1 for v in g) else None,
-                               "hst": sayi(x.get("HST")), "ast": sayi(x.get("AST"))})
+                               "hst": sayi(x.get("HST")), "ast": sayi(x.get("AST")),
+                               "hth": sayi(x.get("HTHG")), "hta": sayi(x.get("HTAG"))})
     if len(maclar) < 3000:
         return None
     maclar.sort(key=lambda z: z["t"])
@@ -2497,6 +2498,48 @@ def profesyonel_sinama(klasor=None):
     sonuc["sinyaller"]["gol_surpriz"] = {"b": b, "egitim_kazanc": ll_gol(egit, 0) - ll_gol(egit, b),
                                         "sinama_kazanc": ll_gol(sina, 0) - ll_gol(sina, b),
                                         "t": t_degeri(kayiplar_gol(sina, 0), kayiplar_gol(sina, b))}
+    # (5) özgün: takımın golleri ilk yarıya mı yığılıyor? Lig payı yerine takımların kendi ilk yarı gol payı
+    # (sezon içi, önceki maçlardan, lig payına doğru büzülmüş) ilk yarı gol ihtimalini iyileştiriyor mu?
+    yari_veri = []
+    lig_y, tak_y = {}, {}
+    for z in maclar:
+        if z["hth"] is None or z["hta"] is None or z["pu"] is None:
+            continue
+        ky = (z["s"], z["l"])
+        lg = lig_y.get(ky, [0.0, 0.0])
+        t1, t2 = tak_y.get(ky + (z["ev"],), [0.0, 0.0]), tak_y.get(ky + (z["dep"],), [0.0, 0.0])
+        if lg[1] >= 60 and t1[1] >= 8 and t2[1] >= 8:
+            lo, hi = 0.3, 6.0
+            for _ in range(30):
+                md = (lo + hi) / 2
+                if 1 - math.exp(-md) * (1 + md + md * md / 2) < z["pu"]:
+                    lo = md
+                else:
+                    hi = md
+            yari_veri.append((z["s"], md, lg[0] / lg[1], t1, t2, z["hth"] + z["hta"]))
+        ilk_, top_ = z["hth"] + z["hta"], z["h"] + z["a"]
+        for anahtar_ in (ky, ky + (z["ev"],), ky + (z["dep"],)):
+            d_ = (lig_y if len(anahtar_) == 2 else tak_y).setdefault(anahtar_, [0.0, 0.0])
+            d_[0] += ilk_
+            d_[1] += top_
+
+    def yari_kayip(veri, kk):
+        v_ = []
+        for s_, mu, pl, t1, t2, iy in veri:
+            if kk is None:
+                pay = pl
+            else:
+                pay = ((t1[0] + kk * pl) / (t1[1] + kk) + (t2[0] + kk * pl) / (t2[1] + kk)) / 2
+            q = min(max(1 - math.exp(-mu * pay), 0.01), 0.99)  # ilk yarıda en az 1 gol
+            v_.append(-math.log(q if iy > 0 else 1 - q))
+        return v_
+    if len(yari_veri) > 2000:
+        egit_y = [x for x in yari_veri if x[0] in sezonlar[:3]]
+        sina_y = [x for x in yari_veri if x[0] in sezonlar[3:]]
+        kk = min((5, 10, 20, 40, 80, 160), key=lambda x: sum(yari_kayip(egit_y, x)))
+        a_, b_ = yari_kayip(sina_y, None), yari_kayip(sina_y, kk)
+        sonuc["sinyaller"]["takim_yari_payi"] = {"b": kk, "egitim_kazanc": (sum(yari_kayip(egit_y, None)) - sum(yari_kayip(egit_y, kk))) / len(egit_y),
+                                                 "sinama_kazanc": (sum(a_) - sum(b_)) / len(a_), "t": t_degeri(a_, b_)}
     try:
         dosya.write_text(json.dumps(sonuc), encoding="utf-8")
     except Exception:
@@ -8610,12 +8653,17 @@ def iddaa_deger(havuz, ham, klasor, simdi):
     başlayana kadar güncellenerek kaydedilir, sonuçlandıkça gerçek dönüş ölçülür (İddaa karnesi). Böylece İddaa'nın
     hangi bahislerde en az kaybettirdiği tahminle değil gerçek sonuçla görülür."""
     IDDAA_DEGER.clear()
-    satir, turev = [], []
+    satir, turev, korner_ = [], [], []
     for m, sec in havuz:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
         for s in sec:
             x = IDDAA.get((mac_no(m), s[0]))
             if not x or not 1.05 <= x[0] <= 15:
+                continue
+            if s[5] in (3, 4):  # korner / kart: yalnız Pinnacle'ın kendi oranı varsa ölçülür
+                kp_ = KESKIN_P.get((mac_no(m), s[0]))
+                if kp_ is not None:
+                    korner_.append((m, s, x[0], x[1], kp_ * x[0], bas))
                 continue
             if s[7]:  # İddaa'nın birleşik bahisleri: ihtimal bizim skor modelimizden (Pinnacle'a uydurulmuş)
                 if s[5] in (0, 1, 2):
@@ -8624,6 +8672,12 @@ def iddaa_deger(havuz, ham, klasor, simdi):
             if len(s) < 10 or not s[9]:
                 continue
             satir.append((m, s, x[0], x[1], s[9] * x[0], bas))
+    if korner_:
+        kk_ = sorted(korner_, key=lambda z: -z[4])
+        print(f"İddaa korner (Pinnacle korner ihtimaline göre): {len(korner_)} bahis, ortalama "
+              f"{statistics.mean(z[4] for z in korner_):.3f}; en iyiler: " + "; ".join(
+                  f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} İddaa {o:.2f} p%{100 * KESKIN_P[(mac_no(m), s[0])]:.0f} → {ev:.2f}"
+                  for m, s, o, mbs, ev, _ in kk_[:5]))
     if turev:  # özgün sınama: İddaa birleşik bahisleri bağımsızlık varsayımıyla mı fiyatlıyor?
         ev_t = sorted(turev, key=lambda z: -z[4])
         g_ = {}
