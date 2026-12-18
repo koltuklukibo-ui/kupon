@@ -848,6 +848,11 @@ def piyasa_beklentisi(m, taze=True):
             v = KESKIN_P.get((mn_, f"{c:g} Üst"))
             if v is not None:
                 hedef[f"Ü{c}"] = v
+        for takim, h_ in (("Ev sahibi", "E"), ("Deplasman", "D")):  # takım golleri: iki takımın beklentisini ayırır
+            for c in (0.5, 1.5, 2.5):
+                v = KESKIN_P.get((mn_, f"{takim} {c:g} Üst"))
+                if v is not None:
+                    hedef[f"{h_}{c}"] = v
     anahtar_ = (mac_no(m), tuple(sorted((a, round(v, 5)) for a, v in hedef.items())))
     if anahtar_ in _PIYASA_BEK:
         return _PIYASA_BEK[anahtar_]
@@ -870,6 +875,11 @@ def piyasa_beklentisi(m, taze=True):
                     t["Ü3.5"] += q
                 if "KG" in t and i > 0 and j > 0:
                     t["KG"] += q
+                for c in (0.5, 1.5, 2.5):
+                    if f"E{c}" in t and i > c:
+                        t[f"E{c}"] += q
+                    if f"D{c}" in t and j > c:
+                        t[f"D{c}"] += q
         return sum((t[a_] / top - v) ** 2 for a_, v in hedef.items())
 
     en = min(((a, b) for a in range(4, 81, 4) for b in range(4, 81, 4)), key=lambda x: hata(*x))
@@ -7787,8 +7797,12 @@ def taze_oranlar(havuz, detay):
         _DAGILIM.pop((mn, m.get("Date")), None)
     if TAZE:
         kay = [abs(b - a) for a, b in TAZE.values()]
-        print(f"Taze oran: {len({x[0] for x in TAZE})} maçta {len(TAZE)} bahsin ihtimali maça yakın keskin orana göre "
-              f"güncellendi (ortalama kayma {100 * sum(kay) / len(kay):.1f}, en büyük {100 * max(kay):.1f} puan)")
+        aile_ = {}
+        for (no_, ad_), (a_, b_) in TAZE.items():
+            aile_.setdefault(bahis_ailesi(ad_), []).append(abs(b_ - a_))
+        print(f"Taze oran: {len({x[0] for x in TAZE})} maçta {len(TAZE)} bahsin ihtimali güncel keskin orana göre "
+              f"güncellendi (ortalama kayma {100 * sum(kay) / len(kay):.1f}, en büyük {100 * max(kay):.1f} puan); türe göre "
+              + ", ".join(f"{a_} {100 * sum(v) / len(v):.1f} ({len(v)})" for a_, v in sorted(aile_.items(), key=lambda z: -sum(z[1]) / len(z[1]))))
     return yeni
 
 
