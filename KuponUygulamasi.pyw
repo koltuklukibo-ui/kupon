@@ -2412,9 +2412,18 @@ def _understat_indir(us, yil):
                          "Chrome/131 Safari/537.36", "X-Requested-With": "XMLHttpRequest",
            "Referer": f"https://understat.com/league/{us}/{yil}"}
     maclar = None
+    import http.cookiejar
+    acici = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    try:  # lig sayfası oturum çerezini verir; veri adresi bunu ve tarayıcı başlıklarını ister
+        acici.open(urllib.request.Request(f"https://understat.com/league/{us}/{yil}",
+                                          headers={k_: v_ for k_, v_ in bas.items() if k_ != "X-Requested-With"}),
+                   timeout=30).read()
+    except Exception:
+        pass
     try:
-        with urllib.request.urlopen(urllib.request.Request(f"https://understat.com/getLeagueData/{us}/{yil}",
-                                                           headers=bas), timeout=30) as r:
+        with acici.open(urllib.request.Request(f"https://understat.com/getLeagueData/{us}/{yil}",
+                                               headers=dict(bas, Accept="application/json, text/javascript, */*; q=0.01")),
+                        timeout=30) as r:
             ham_ = r.read()
             try:
                 maclar = json.loads(ham_).get("dates")
@@ -2569,7 +2578,7 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
     if not klasor:
         bugun = simdi.date()
         bas = date(2000 + int(kod[:2]), 8, 15)  # play-off turu ve lig aşaması
-        if on.get("son"):
+        if on.get("son") and any(v.get("konum") for v in on["maclar"].values()):
             bas = max(bas, date.fromisoformat(on["son"]) - timedelta(days=4))
         offset = 0
         while offset < 1000:
@@ -8402,8 +8411,10 @@ def calistir(a):
             bit = [x for x in liste if x.get("status") == "FINISHED"]
             if bit:
                 js = json.loads(_hakem_indir(UEFA_ISTAT.format(bit[0]["id"]), None, ""))
-                print("UEFA istatistik alanları: " + ", ".join(sorted({str(s_.get("name")) for t in (
-                    js if isinstance(js, list) else []) for s_ in (t.get("statistics") or [])}))[:600])
+                adl_ = sorted({str(s_.get("name")) for t in (js if isinstance(js, list) else [])
+                               for s_ in (t.get("statistics") or [])})
+                print(f"UEFA istatistik alanları: {len(adl_)} alan; gol beklentisi: "
+                      + (", ".join(a_ for a_ in adl_ if re.search("expect|xg|_xg", a_.lower())) or "yok"))
         except Exception as h:
             print(f"UEFA teşhis yapılamadı: {str(h)[:120]}")
     if not a.klasor and UEFA_BILGI:
