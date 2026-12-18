@@ -3318,13 +3318,13 @@ def sadelestir(secenekler):
     return list(en.values())
 
 
-def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0):
+def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False):
     """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır).
     p_min: her bahsin en az bu ihtimalle tutması gerekir (5+ oranlı kuponlarda %50: hiçbir bahis kupona yalnızca
     oranı yükseltmek için girmez)."""
     if onay:
         temiz = [(m, t) for m, s in havuz if (t := [x for x in s if onayli(x)])]
-        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min)
+        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger)
         if k and len(k[2]) >= min(min_mac, len(havuz)):
             return k
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
@@ -3348,7 +3348,9 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                     continue
                 yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(secenek[7]),)
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
-                skor = lp + math.log(p) - CEZA.get((mac_no(m), secenek[0]), 0)
+                # değer: tutma ihtimali yerine beklenen dönüş (ihtimal × oran): oranı gerçek ihtimalinden cömert
+                # bahisler ve az maç seçilir (her maç payı yeniden keser)
+                skor = lp + math.log(p) + (math.log(o) if deger else 0) - CEZA.get((mac_no(m), secenek[0]), 0)
                 if anahtar not in yeni or skor > yeni[anahtar][0]:
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
@@ -7651,6 +7653,7 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
 
 IDDAA_KARNE = {}  # "aile:…" / "p:…" / "genel" -> (sonuçlanan, tutan, beklenen tutan, dönen birim, beklenen dönüş)
 IDDAA_DEGER = []  # bugünün en az kaybettiren İddaa bahisleri [(beklenen dönüş, maç, bahis, İddaa oranı, ihtimal)]
+IDDAA_DILIM = {}  # ihtimal dilimi -> (bahis sayısı, ortalama beklenen dönüş): bugünkü İddaa bülteninden
 
 
 def _p_dilimi(p):
@@ -7684,7 +7687,12 @@ def iddaa_deger(havuz, ham, klasor, simdi):
               f"{statistics.mean(evs):.3f}, en iyi {max(evs):.3f}; 1'in üstünde {sum(e >= 1 for e in evs)}, 0.95 üstünde "
               f"{sum(e >= 0.95 for e in evs)}. İhtimal dilimine göre: {ozet(lambda m, s: _p_dilimi(s[9]))}. "
               f"Bahis türüne göre: {ozet(lambda m, s: bahis_ailesi(s[0]))}")
-        en_iyi = sorted((z for z in satir if z[1][9] >= 0.5), key=lambda z: -z[4])[:10]
+        IDDAA_DILIM.clear()
+        for m, s, o, mbs, ev, _ in satir:
+            IDDAA_DILIM.setdefault(_p_dilimi(s[9]), []).append(ev)
+        for a_ in list(IDDAA_DILIM):
+            IDDAA_DILIM[a_] = (len(IDDAA_DILIM[a_]), statistics.mean(IDDAA_DILIM[a_]))
+        en_iyi = sorted((z for z in satir if z[1][9] >= 0.5 and z[2] >= 1.25), key=lambda z: -z[4])[:10]
         IDDAA_DEGER.extend((ev, m, s[0], o, s[9]) for m, s, o, mbs, ev, _ in en_iyi)
     dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "iddaa_kayit.json"
     try:
@@ -7765,9 +7773,9 @@ def iddaa_kuponu(havuz):
                 h.append((m, v))
         if len(h) < n:
             continue
-        k = kupon_kur(h, 5, 60, 1.2, 4.0, n, n, p_min=0.5)
-        if k and len(k[2]) == n and (not en or k[0] > en[0]):
-            en = k
+        k = kupon_kur(h, 5, 60, 1.2, 4.0, n, n, p_min=0.5, deger=True)
+        if k and len(k[2]) == n and (not en or k[0] + math.log(k[1]) > en[0] + math.log(en[1])):
+            en = k  # aynı kurallarla 100 TL'den en çok geri dönmesi beklenen
     return en
 
 
@@ -7786,7 +7794,7 @@ def iddaa_tekleri(havuz, detay, adet=8):
                     continue  # İddaa ile oranlarımız uyuşmuyor: biri eski, değerli sanmak tuzak olabilir
                 else:
                     v.append((s[2] * x[0], m, s, x[0], ""))
-    if not v:
+    if not v and not IDDAA_DEGER:
         return ""
     v.sort(key=lambda a: -a[0])
     satir = "".join(
@@ -7796,11 +7804,23 @@ def iddaa_tekleri(havuz, detay, adet=8):
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         for d, m, s, o, k_ in v[:adet])
     deger = sum(1 for d, *_ in v if d >= 1)
+    dilim = [(a_, x) for a_, x in sorted(IDDAA_DILIM.items(), key=lambda z: -z[1][1]) if x[0] >= 15]
+    kupon_ = "".join(
+        f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
+        f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{e(ad_)}</b></td>"
+        f"<td class='oran'>{o_:.2f}<br><small>100 TL'den {100 * d_:.0f} TL</small></td><td class='risk'>{risk(p_)}</td></tr>"
+        for d_, m, ad_, o_, p_ in IDDAA_DEGER[:8])
+    ek_ = ((f"<p><small>İddaa her ihtimalde aynı payı kesmiyor: bugünkü bültende 100 TL'den ortalama dönüş "
+            + ", ".join(f"{a_} ihtimallilerde {100 * x[1]:.0f} TL" for a_, x in dilim)
+            + ". Düşük ihtimalli (yüksek oranlı) bahisler İddaa'da en çok kaybettirenler; kupon yüksek ihtimalli "
+            "bahislerle ve az maçla kurulursa daha az kaybettirir.</small></p>") if len(dilim) >= 3 else "") + (
+        "<h3>Kupona en az kaybettiren İddaa bahisleri (en az %50 ihtimalli)</h3><table class='bacaklar'>" + kupon_
+        + "</table>" if kupon_ else "")
     return ("<section><h2>İddaa'da tek oynanabilen en az kayıplı bahisler</h2><p><small>Oranın altındaki sayı: bu bahse "
             "100 TL yatırırsan, ihtimaller doğruysa uzun vadede ortalama ne kadar geri döner. 100 TL'nin üstü “değerli” "
             f"demektir. Bugün değerli bahis: {deger}. İddaa ile oranlarımızın uyuşmadığı bahisler listeye alınmadı (biri "
             "eski olabilir); maça yakın keskin oran (Pinnacle) varsa hesap onunla yapıldı.</small></p>"
-            "<table class='bacaklar'>" + satir + "</table>" + iddaa_pay_tablosu() + "</section>")
+            "<table class='bacaklar'>" + satir + "</table>" + ek_ + iddaa_pay_tablosu() + "</section>")
 
 
 def iddaa_pay_ortalamasi():
