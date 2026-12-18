@@ -1391,7 +1391,7 @@ def ozel_surpriz(havuz, stats, detay, ham):
         lig, ev, dep = m["Div"], m["HomeTeam"], m["AwayTeam"]
         maclar = ham.get(lig, [])
         beklenti = beklenen_goller(stats[lig], detay, m)
-        dagilim = skor_dagilimi(*beklenti, detay.ilk_yari.get(lig, 0.45))
+        dagilim = skor_dagilimi(*beklenti, yari_payi(detay, m))
         secim = []  # (lig ortalamasına göre fark, seçenek)
 
         def ekle(ad, p, taban, neden, oran=None):
@@ -3490,7 +3490,7 @@ def anlati(detay, m, s):
         l = detay.beklenti.get((m["Div"], ev, dep))
         if l:
             l = l[1]
-            q = sum(v for sk, v in skor_dagilimi(*l, detay.ilk_yari.get(m["Div"], 0.45)).items()
+            q = sum(v for sk, v in skor_dagilimi(*l, yari_payi(detay, m)).items()
                     if bahis_kosulu(s[0])(*sk))
             yazi.append(f"Rakip güçleri hesaba katılınca beklenen gol {ev} {l[0]:.1f}, {dep} {l[1]:.1f}; "
                         f"bu hesaba göre bahsin ihtimali %{q * 100:.0f} "
@@ -3556,9 +3556,9 @@ def adaylar(fikstur, stats, detay, ham):
         beklenti = st and beklenen_goller(st, detay, m)
         if not beklenti:
             continue
-        dagilim = skor_dagilimi(*beklenti, detay.ilk_yari.get(m["Div"], 0.45))
+        dagilim = skor_dagilimi(*beklenti, yari_payi(detay, m))
         piyasa_gol = piyasa_beklentisi(m)
-        piyasa_dagilimi = skor_dagilimi(*piyasa_gol, detay.ilk_yari.get(m["Div"], 0.45)) if piyasa_gol else None
+        piyasa_dagilimi = skor_dagilimi(*piyasa_gol, yari_payi(detay, m)) if piyasa_gol else None
         secenekler = []
         for tur, toplam, liste in BAHISLER:
             oranlar = [m["oran"].get(k) for _, k, _ in liste]
@@ -3902,6 +3902,86 @@ def yari_tahmini_hesap(maclar, ev, dep, ad, s1):
     if top < 0.9:
         return None
     return tut / top, (lh + la) * s1, (lh + la) * (1 - s1), (fe, ae, fd, yd)
+
+
+# Takımın kendi ilk yarı gol payı. 5 sezonda (23 bin maç, Pinnacle kapanış oranları) 13 ligin hepsinde lig payından
+# daha isabetli çıktı (ilk yarıda gol olur mu: binde 6 daha az hata, t=9); ama bu sezonun ilk 470 maçında ve eski bir
+# 21 sezonluk sınamada tersi görüldü. Bu yüzden "gölge" modunda: her maç için iki tahmin de kaydedilir, gerçek
+# sonuçla en az 150 maçta takım payı daha isabetli çıkarsa kendiliğinden devreye girer.
+YARI_TAKIM = {"acik": False, "n": 0, "fark": 0.0, "t": 0.0}
+
+
+def takim_yari_payi(detay, m, lig_payi):
+    pay = []
+    for t_ in (m["HomeTeam"], m["AwayTeam"]):
+        iy = top = n = 0
+        for yer in ("ev", "dep"):
+            for h, a, hh, ha in detay.skorlar.get((m["Div"], t_, yer), []):
+                if hh is not None and ha is not None:
+                    iy, top, n = iy + hh + ha, top + h + a, n + 1
+        if n < 6:
+            return None
+        pay.append((iy + 5 * lig_payi) / (top + 5))
+    return sinirla(sum(pay) / 2, 0.30, 0.60)
+
+
+def yari_payi(detay, m, varsayilan=0.45):
+    lig_payi = detay.ilk_yari.get(m["Div"], varsayilan)
+    if YARI_TAKIM["acik"]:
+        return takim_yari_payi(detay, m, lig_payi) or lig_payi
+    return lig_payi
+
+
+def yari_golge_kaydet(havuz, detay, ham, simdi, klasor):
+    """Gölge sınama: ilk yarıda gol olur mu, lig payıyla ve takımların kendi payıyla; sonuçla karşılaştırılır."""
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "yari_golge.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for m, _ in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if simdi >= bas:
+            continue
+        l_ = piyasa_beklentisi(m) if m.get("oran") else None
+        lig_p = detay.ilk_yari.get(m["Div"], 0.45)
+        tak_p = takim_yari_payi(detay, m, lig_p)
+        if not l_ or tak_p is None:
+            continue
+        mu = l_[0] + l_[1]
+        kayit[f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}"] = [
+            round(1 - math.exp(-mu * lig_p), 4), round(1 - math.exp(-mu * tak_p), 4), None]
+    sinir = simdi.date() - timedelta(days=200)
+    kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
+    gunluk = {}
+    for a, v in kayit.items():
+        if v[2] is not None:
+            continue
+        gun, lig, ev_, dep_ = a.split("|", 3)
+        if lig not in gunluk:
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+                           if sayi(r.get("HTHG")) is not None and sayi(r.get("HTAG")) is not None}
+        r = gunluk[lig].get((ev_, dep_, tarih(gun)))
+        if r:
+            v[2] = int(sayi(r["HTHG"]) + sayi(r["HTAG"]) > 0)
+    farklar = []
+    for p_l, p_t, t in (v for v in kayit.values() if v[2] is not None):
+        L = lambda p: -math.log(min(max(p, 0.01), 0.99) if t else 1 - min(max(p, 0.01), 0.99))
+        farklar.append(L(p_l) - L(p_t))
+    if len(farklar) >= 30:
+        o_ = sum(farklar) / len(farklar)
+        sd = math.sqrt(sum((x - o_) ** 2 for x in farklar) / (len(farklar) - 1)) or 1e-9
+        YARI_TAKIM.update(n=len(farklar), fark=o_, t=o_ / (sd / math.sqrt(len(farklar))))
+        YARI_TAKIM["acik"] = len(farklar) >= 150 and YARI_TAKIM["t"] >= 1.5
+    else:
+        YARI_TAKIM.update(n=len(farklar))
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+    print(f"Takım ilk yarı payı (gölge sınama): {len(kayit)} maç kayıtlı, sonuçlanan {YARI_TAKIM['n']}"
+          + (f"; takım payı lig payından binde {1000 * YARI_TAKIM['fark']:+.1f} (t={YARI_TAKIM['t']:+.1f})" if YARI_TAKIM['n'] >= 30 else "")
+          + ("; DEVREDE" if YARI_TAKIM["acik"] else "; henüz devrede değil (en az 150 maç ve t≥1.5 gerekir)"))
 
 
 def ilk_yari_payi(detay):
@@ -5352,7 +5432,7 @@ def mac_dagilimi(detay, m):
         if not l:
             l = detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"]))
             l, kaynak = (l[1] if l else None), "rakip güçlerine göre"
-        _DAGILIM[k_] = (l, skor_dagilimi(l[0], l[1], detay.ilk_yari.get(m["Div"], ilk_yari_payi(detay))),
+        _DAGILIM[k_] = (l, skor_dagilimi(l[0], l[1], yari_payi(detay, m, ilk_yari_payi(detay))),
                         kaynak) if l else None
     return _DAGILIM[k_]
 
@@ -5520,7 +5600,7 @@ def tahmin_sekmesi(havuz, stats, detay):
         beklenti = piyasa_beklentisi(m) or beklenen_goller(stats[m["Div"]], detay, m)
         if not beklenti:
             continue
-        dagilim = skor_dagilimi(*beklenti, detay.ilk_yari.get(m["Div"], 0.45))
+        dagilim = skor_dagilimi(*beklenti, yari_payi(detay, m))
         olas = lambda f: sum(q for k, q in dagilim.items() if f(k[0], k[1]))
         yuzdeler = [olas(lambda h, a: h > a), olas(lambda h, a: h == a), olas(lambda h, a: h < a),
                     olas(lambda h, a: h + a > 2), olas(lambda h, a: h > 0 and a > 0)]
@@ -8074,7 +8154,7 @@ def taze_oranlar(havuz, detay):
             yeni.append((m, sec))
             continue
         eski_l, taze_l = piyasa_beklentisi(m, taze=False), piyasa_beklentisi(m)
-        pay = detay.ilk_yari.get(m["Div"], 0.45)
+        pay = yari_payi(detay, m)
         De = skor_dagilimi(*eski_l, pay) if eski_l and taze_l and taze_l != eski_l else None
         Dt = skor_dagilimi(*taze_l, pay) if De else None
         v = []
@@ -9658,6 +9738,10 @@ def calistir(a):
         adlar_ = sorted({a_ for v in UEFA_BILGI.values() for a_ in v.get("adlar", [])})
         if adlar_:
             print("UEFA istatistik alanları: " + ", ".join(adlar_[:40]))
+    try:  # gölge sınamanın sonucu: takımın kendi ilk yarı payı devrede mi (skor dağılımları ondan önce kurulmalı)
+        yari_golge_kaydet([], detay, ham, simdi, a.klasor)
+    except Exception as h:
+        print(f"İlk yarı gölge sınaması okunamadı: {h}")
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
@@ -9686,6 +9770,10 @@ def calistir(a):
         print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın keskin ihtimal alındı ("
               + ", ".join(f"{a} {n}" for a, n in sorted(__import__('collections').Counter(KESKIN_KAYNAK.values()).items()))
               + ")")
+    try:
+        yari_golge_kaydet(havuz, detay, ham, an_, a.klasor)
+    except Exception as h:
+        print(f"İlk yarı gölge kaydı yapılamadı: {h}")
     try:  # İddaa değer ölçümü en güncel ihtimallerle (Pinnacle varsa onunla)
         iddaa_deger(havuz, ham, a.klasor, simdi)
     except Exception as h:
