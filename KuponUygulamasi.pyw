@@ -2367,7 +2367,8 @@ UEFA_LISTE = ("https://match.uefa.com/v5/matches?competitionId={}&seasonYear={}&
               "&order=ASC&offset={}&limit=100")
 UEFA_ISTAT = "https://matchstats.uefa.com/v1/team-statistics/{}"
 _UEFA_ALAN = {"attempts": ("HS", "AS"), "attempts_on_target": ("HST", "AST"), "corners": ("HC", "AC"),
-              "yellow_cards": ("HY", "AY"), "red_cards": ("HR", "AR"), "fouls_committed": ("HF", "AF")}
+              "yellow_cards": ("HY", "AY"), "red_cards": ("HR", "AR"), "fouls_committed": ("HF", "AF"),
+              "expected_goals": ("HxG", "AxG"), "xg": ("HxG", "AxG")}
 UEFA_BILGI = {}
 
 
@@ -2398,6 +2399,151 @@ def _uefa_iy(x):
         if tamam and top == [h, a]:
             return iy
     return None
+
+
+UNDERSTAT_LIG = {"E0": "EPL", "SP1": "La_liga", "I1": "Serie_A", "D1": "Bundesliga", "F1": "Ligue_1"}
+XG = {"gecerli": False, "not": ""}  # xG sınaması sonucu
+
+
+def _understat_indir(us, yil):
+    """Understat lig verisi: bu sezon oynanmış maçlar [(ev, dep, ev xG, dep xG, tarih)]. Önce sitenin kendi veri
+    adresi, olmazsa lig sayfasına gömülü veri."""
+    bas = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131 Safari/537.36", "X-Requested-With": "XMLHttpRequest",
+           "Referer": f"https://understat.com/league/{us}/{yil}"}
+    maclar = None
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"https://understat.com/getLeagueData/{us}/{yil}",
+                                                           headers=bas), timeout=30) as r:
+            maclar = json.loads(r.read()).get("dates")
+    except Exception:
+        maclar = None
+    if not maclar:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"https://understat.com/league/{us}/{yil}",
+                                                               headers=bas), timeout=30) as r:
+                s = r.read().decode("utf-8", "replace")
+            g = re.search(r"datesData\s*=\s*JSON\.parse\('(.+?)'\)", s)
+            if g:
+                ham_ = g[1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+                try:
+                    ham_ = ham_.encode("latin-1").decode("utf-8")
+                except UnicodeError:
+                    pass
+                maclar = json.loads(ham_)
+        except Exception:
+            maclar = None
+    cikti = []
+    for x in maclar or []:
+        try:
+            if x.get("isResult") in (True, "true", 1):
+                cikti.append([x["h"]["title"], x["a"]["title"], float(x["xG"]["h"]), float(x["xG"]["a"]),
+                              str(x.get("datetime", ""))[:10]])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return cikti
+
+
+def understat_ekle(lig, maclar, kod, klasor):
+    """Beş büyük ligde bu sezonun maçlarına gol beklentisi (HxG/AxG). Günde iki kez indirilir. Eşlenen maç sayısı."""
+    us = UNDERSTAT_LIG.get(lig)
+    if not us:
+        return 0
+    dosya = (Path(klasor) if klasor else veri_klasoru()) / f"xg_{lig}_{kod}.json"
+    try:
+        on = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        on = {"zaman": 0, "maclar": []}
+    if not klasor and time.time() - on.get("zaman", 0) > 12 * 3600:
+        yeni = _understat_indir(us, 2000 + int(kod[:2]))
+        if yeni:
+            on = {"zaman": time.time(), "maclar": yeni}
+            try:
+                dosya.write_text(json.dumps(on, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+        else:
+            XG["not"] = (XG["not"] + f" {us} alınamadı.").strip()
+    if not on["maclar"]:
+        return 0
+    bizim = {t for r in maclar for t in (r["HomeTeam"], r["AwayTeam"])}
+    es = ad_esle(bizim, {x[0] for x in on["maclar"]} | {x[1] for x in on["maclar"]})
+    ters = {v[0]: t for t, v in es.items() if len(v) == 1}
+    idx = {(ters.get(x[0]), ters.get(x[1])): x for x in on["maclar"]}
+    n = 0
+    for r in maclar:
+        x = idx.get((r["HomeTeam"], r["AwayTeam"]))
+        if x and sayi(r.get("FTHG")) is not None:
+            r["HxG"], r["AxG"] = x[2], x[3]
+            n += 1
+    return n
+
+
+def xg_sinamasi(ligler):
+    """Bu sezonun xG'si olan maçlarında, her maçın toplam golünü o maçtan önceki maçlardan tahmin: ev sahibinin
+    evindeki, deplasmanın deplasmandaki maçlarının (en az 5) ham gol / isabetli şut / xG ortalaması. Ortalama kare
+    hata karşılaştırılır; xG ham golden ve (ölçülebildiyse) isabetli şuttan iyiyse yorumda ve kontrollerde xG
+    kullanılır."""
+    hata = {"ham": [0.0, 0], "şut": [0.0, 0], "xG": [0.0, 0]}
+    hata_sutlu = {"ham": [0.0, 0], "xG": [0.0, 0]}  # isabetli şut da olan maçlarda (adil kıyas)
+    for maclar in ligler:
+        rows = sorted((r for r in maclar if sayi(r.get("FTHG")) is not None and r.get("HxG") is not None
+                       and tarih(r.get("Date"))), key=lambda r: tarih(r["Date"]))
+        sutlu = [r for r in rows if sayi(r.get("HST")) is not None and sayi(r.get("AST")) is not None]
+        donusum = (sum(sayi(r["FTHG"]) + sayi(r["FTAG"]) for r in sutlu)
+                   / max(1.0, sum(sayi(r["HST"]) + sayi(r["AST"]) for r in sutlu))) if len(sutlu) >= 60 else None
+        if len(rows) < 60:
+            continue
+        ev, dep = {}, {}
+        for r in rows:
+            h, a = sayi(r["FTHG"]), sayi(r["FTAG"])
+            e, d = ev.get(r["HomeTeam"], []), dep.get(r["AwayTeam"], [])
+            if len(e) >= 5 and len(d) >= 5:
+                tahmin = {ad_: (sum(x[j] for x in e) / len(e) + sum(x[j] for x in d) / len(d)) / 2
+                          for ad_, j in (("ham", 0), ("xG", 2))}
+                sut_ok = all(x[1] is not None for x in e + d)
+                if sut_ok:
+                    tahmin["şut"] = (sum(x[1] for x in e) / len(e) + sum(x[1] for x in d) / len(d)) / 2
+                for ad_, p in tahmin.items():
+                    hata[ad_][0] += (p - h - a) ** 2
+                    hata[ad_][1] += 1
+                    if sut_ok and ad_ in hata_sutlu:
+                        hata_sutlu[ad_][0] += (p - h - a) ** 2
+                        hata_sutlu[ad_][1] += 1
+            s_ = (donusum * (sayi(r["HST"]) + sayi(r["AST"])) if donusum and sayi(r.get("HST")) is not None
+                  and sayi(r.get("AST")) is not None else None)
+            satir = (h + a, s_, r["HxG"] + r["AxG"])
+            ev.setdefault(r["HomeTeam"], []).append(satir)
+            dep.setdefault(r["AwayTeam"], []).append(satir)
+    if hata["xG"][1] < 150:
+        return None
+    sonuc = {a: x[0] / x[1] for a, x in hata.items() if x[1]}
+    sut_iyi = hata["şut"][1] >= 100 and hata_sutlu["xG"][1] and \
+        hata["şut"][0] / hata["şut"][1] < hata_sutlu["xG"][0] / hata_sutlu["xG"][1]
+    XG["gecerli"] = sonuc["xG"] < sonuc["ham"] and not sut_iyi
+    return sonuc, hata["xG"][1]
+
+
+def _mesafe(k1, k2):
+    """İki konum arası km (büyük daire)."""
+    from math import radians, sin, cos, asin, sqrt
+    la1, lo1, la2, lo2 = map(radians, (k1[0], k1[1], k2[0], k2[1]))
+    return 2 * 6371 * asin(sqrt(sin((la2 - la1) / 2) ** 2 + cos(la1) * cos(la2) * sin((lo2 - lo1) / 2) ** 2))
+
+
+UEFA_KONUM = {}  # takım (UEFA adı) -> kendi sahasının konumu (Avrupa maçlarındaki iç saha maçlarından)
+
+
+def deplasman_yolu(m):
+    """Avrupa maçında deplasman takımının kendi stadyumundan bu maça yolu (km) ya da None."""
+    def konum(t):
+        if t in UEFA_KONUM:
+            return UEFA_KONUM[t]
+        aday = [k_ for k_ in UEFA_KONUM if _ayni_takim(t, k_)]
+        return UEFA_KONUM[aday[0]] if len(aday) == 1 else None
+    a, b = konum(m["AwayTeam"]), konum(m["HomeTeam"])
+    return _mesafe(a, b) if a and b else None
+
 
 
 def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
@@ -2435,6 +2581,9 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
                          dep=(x.get("awayTeam") or {}).get("internationalName") or "",
                          ev_id=str((x.get("homeTeam") or {}).get("id")), dep_id=str((x.get("awayTeam") or {}).get("id")),
                          iy=_uefa_iy(x))
+                geo = ((x.get("stadium") or {}).get("geolocation") or {})
+                if geo.get("latitude") is not None and geo.get("longitude") is not None:
+                    v["konum"] = [float(geo["latitude"]), float(geo["longitude"])]
                 on["maclar"][mid] = v
             if len(liste) < 100:
                 break
@@ -2449,6 +2598,12 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
             except Exception as h:
                 return mid, h
 
+        if not eksik and on["maclar"]:  # teşhis: istatistik servisindeki alan adları (ör. gol beklentisi var mı)
+            eksik_ = max(on["maclar"], key=lambda mid: on["maclar"][mid]["tarih"])
+            _, j_ = al(eksik_)
+            if not isinstance(j_, Exception):
+                bilgi["adlar"] = sorted({str(s_.get("name")) for t in (j_ if isinstance(j_, list) else [])
+                                         for s_ in (t.get("statistics") or [])})
         with ThreadPoolExecutor(6) as hv:
             gelen = list(hv.map(al, eksik))
         for mid, j in gelen:
@@ -2495,6 +2650,10 @@ def uefa_verisi_ekle(lig, maclar, kod, klasor, simdi):
                     r[k] = deger
             ist_say += 1
     bilgi.update(mac=len(on["maclar"]), iy=iy_say, ist=ist_say)
+    for v in on["maclar"].values():  # takımların kendi saha konumu (deplasman yolculuğu için)
+        if v.get("konum") and v.get("ev"):
+            UEFA_KONUM[v["ev"]] = v["konum"]
+    bilgi["konum"] = sum(1 for v in on["maclar"].values() if v.get("konum"))
     return maclar
 
 
@@ -3623,7 +3782,7 @@ def _yorum_maclari_(detay, m, i):
     """(maçlar, kapsam, rakipler): rakipler [(ad, bugünkü rakibe göre güç farkı ya da None)]. Güç farkı Elo
     ölçeğinde: Avrupa'da güç puanı farkı (takımlar farklı liglerden), ligde maç başına puan farkı × 220 (0.36 puan
     ≈ 80 güç puanı)."""
-    v, rakip, sut = [], [], []
+    v, rakip, sut, xg = [], [], [], []
     hedef = (m["HomeTeam"], m["AwayTeam"])[1 - i]  # bugünkü rakip
     if m["Div"] in AVRUPA:
         b = detay.baglam.get(mac_no(m), ([], {}))[1] or {}
@@ -3645,7 +3804,9 @@ def _yorum_maclari_(detay, m, i):
         rakip.append((o, fark(o)))
         st_ = (sayi(r.get("HST")), sayi(r.get("AST")))
         sut.append(None if None in st_ else (st_ if ic else st_[::-1]))
-    return v, (f"son {len(v)} maçında" if m["Div"] in AVRUPA else ("evinde", "deplasmanda")[i]), rakip, sut
+        xg_ = (sayi(r.get("HxG")), sayi(r.get("AxG")))
+        xg.append(None if None in xg_ else (xg_ if ic else xg_[::-1]))
+    return v, (f"son {len(v)} maçında" if m["Div"] in AVRUPA else ("evinde", "deplasmanda")[i]), rakip, sut, xg
 
 
 def sans_payi(detay, m, i):
@@ -3653,12 +3814,26 @@ def sans_payi(detay, m, i):
     maç) maç başına; isabetli şut başına gol ligin ortalamasından (Avrupa'da 0.31). En az 5 maç, yoksa None.
     Fark kalıcı değildir: pozisyon üretmek sürer, bitiricilikteki fazlalık/eksiklik çoğunlukla ortalamaya döner."""
     v = _yorum_maclari(detay, m, i)
+    if XG["gecerli"]:  # gol beklentisi (xG) sınamada isabetli şuttan iyi çıktıysa ve yeterli maçta varsa o
+        at = ye = bat = bye = n = 0
+        for (f, y, *_), x in zip(v[0], v[4]):
+            if x is not None:
+                at, ye, bat, bye, n = at + f, ye + y, bat + x[0], bye + x[1], n + 1
+        if n >= 5:
+            return at / n, bat / n, ye / n, bye / n, n, "xg"
     oran = 0.31 if m["Div"] in AVRUPA else detay.gol_sut.get(m["Div"], 0.31)
     at = ye = bat = bye = n = 0
     for (f, y, *_), st in zip(v[0], v[3]):
         if st is not None:
             at, ye, bat, bye, n = at + f, ye + y, bat + oran * st[0], bye + oran * st[1], n + 1
-    return (at / n, bat / n, ye / n, bye / n, n) if n >= 5 else None
+    return (at / n, bat / n, ye / n, bye / n, n, "şut") if n >= 5 else None
+
+
+def bek_adi(*sp):
+    """Yorumda beklenen golün kaynağı: hepsi xG ise “gol beklentisine (xG) göre”, değilse isabetli şut."""
+    kay = {x[5] for x in sp if x}
+    return ("gol beklentisine (xG) göre" if kay == {"xg"} else "isabetli şutlara göre" if kay == {"şut"}
+            else "pozisyon verisine (xG ya da isabetli şut) göre")
 
 
 def rakip_elo(b, i, t, o):
@@ -3791,7 +3966,7 @@ def _gol_cumlesi(m, ad, v, l, sp=None):
             o_s = (sp[0][1] + sp[0][3] + sp[1][1] + sp[1][3]) / 2
             o_k = (o + o_s) / 2
             if abs(o_s - o) >= 0.3:
-                sut_ = f", isabetli şutlara göre {o_s:.1f} çıkmalıydı"
+                sut_ = f", {bek_adi(sp[0], sp[1])} {o_s:.1f} çıkmalıydı"
                 cumle += sut_
         if araligi:
             return cumle + ".", [], None
@@ -3847,7 +4022,7 @@ def _gol_cumlesi(m, ad, v, l, sp=None):
         if sp and sp.get(i) and sp.get(1 - i) and yari is None:  # isabetli şuta göre beklenenle ortası
             o_s = (sp[i][1] + sp[1 - i][3]) / 2
             if abs(o_s - o) >= 0.3:
-                cumle = cumle[:-1] + f" (isabetli şutlara göre {o_s:.1f} olmalıydı)."
+                cumle = cumle[:-1] + f" ({bek_adi(sp[i], sp[1 - i])} {o_s:.1f} olmalıydı)."
             o = (o + o_s) / 2
         if (ust and o >= n + 0.6) or (not ust and o <= n + 0.2):
             return cumle, [], None
@@ -3960,6 +4135,13 @@ def uzman_yorumu(detay, m, s):
                                  ": fark kağıt üstündeki güçten geliyor.") if guclu == y else "."))
             else:
                 durum.append(f"Formlar yakın ({hangi} {t} {ft}, {r} {fr} puan).")
+        km = deplasman_yolu(m) if avrupa else None
+        if km and km >= 1500:  # uzun deplasman yolculuğu deplasman takımını yorar
+            if y == 0:
+                durum.append(f"{dep} bu maç için yaklaşık {km:,.0f} km yol yaptı: uzun yolculuk deplasman takımını "
+                             "yorabilir.".replace(",", "."))
+            else:
+                risk.append(f"{dep} yaklaşık {km:,.0f} km yol yaptı".replace(",", "."))
         rot = b.get("rotasyon") or {}
         if rot.get(1 - y):  # rakip yorgun ya da kadrosunu değiştirecek
             durum.append(f"{r} {rot[1 - y]}: yorgunluk ya da rotasyon {t} tarafına yarayabilir.")
@@ -4004,8 +4186,8 @@ def uzman_yorumu(detay, m, s):
             bek = (sp[0][1] + sp[0][3] + sp[1][1] + sp[1][3]) / 2 if olan is not None else None
             kim = "İki takımın maçlarında çıkan goller"
         if olan is not None and abs(olan - bek) >= 0.35:
-            cumle = (f"{kim} isabetli şutlara göre beklenenden {'fazla' if olan > bek else 'az'} (maç başına "
-                     f"{olan:.1f}, şutlara göre {bek:.1f})")
+            cumle = (f"{kim} {bek_adi(*sp.values()).replace(' göre', '')} göre beklenenden "
+                     f"{'fazla' if olan > bek else 'az'} (maç başına {olan:.1f}, beklenen {bek:.1f})")
             if (olan > bek) == yukari:  # gol sayısı şansla şişmiş ve bahis gol istiyor (ya da tersi): risk
                 risk.append(_ilk_kucuk(cumle) + ": bu fark çoğunlukla ortalamaya döner")
             else:
@@ -8090,6 +8272,11 @@ def calistir(a):
     for lig in dict.fromkeys(m["Div"] for m in gelecek):
         try:
             maclar = sonuclar(lig, kod, a.klasor, 3)
+            if lig in UNDERSTAT_LIG:
+                try:
+                    XG[lig] = understat_ekle(lig, maclar, kod, a.klasor)
+                except Exception as h:
+                    XG["not"] = (XG["not"] + f" {lig}: {str(h)[:80]}").strip()
             if lig in AVRUPA:
                 try:
                     maclar = uefa_verisi_ekle(lig, maclar, kod, a.klasor, simdi)
@@ -8108,6 +8295,22 @@ def calistir(a):
         takvim, yurtici, ham_ek = takvim_kur(gelecek, ham, kod, a.klasor)
     except Exception as h:
         UYARILAR.append(f"Kupa ve Avrupa maç takvimi alınamadı, yorgunluk/rotasyon yorumu yapılmadı: {h}")
+    for lig_, maclar_ in ham_ek.items():
+        if lig_ in UNDERSTAT_LIG and lig_ not in XG:
+            try:
+                XG[lig_] = understat_ekle(lig_, maclar_, kod, a.klasor)
+            except Exception as h:
+                XG["not"] = (XG["not"] + f" {lig_}: {str(h)[:80]}").strip()
+    try:
+        xs = xg_sinamasi([m_ for l_, m_ in list(ham.items()) + list(ham_ek.items()) if l_ in UNDERSTAT_LIG])
+        print("Gol beklentisi (xG, Understat): " + ", ".join(f"{LIGLER[l_]} {n_} maç" for l_, n_ in XG.items()
+                                                             if l_ in LIGLER) + (f"; {XG['not']}" if XG["not"] else "")
+              + (f". Sınama ({xs[1]} maç, maçın golünü önceki maçlardan tahmin, ortalama kare hata): "
+                 + ", ".join(f"{a_} {b_:.2f}" for a_, b_ in xs[0].items())
+                 + (" → yorumda ve kontrollerde xG kullanılıyor" if XG["gecerli"] else " → xG kullanılmıyor")
+                 if xs else ". Sınama için yeterli maç yok, xG kullanılmıyor"))
+    except Exception as h:
+        print(f"Gol beklentisi sınaması yapılamadı: {h}")
     if stats.get("E0"):
         try:
             detay.fpl(a.klasor)
@@ -8180,8 +8383,12 @@ def calistir(a):
     if not a.klasor and UEFA_BILGI:
         print("UEFA resmi verisi: " + "; ".join(
             f"{LIGLER[l]} {v.get('mac', 0)} oynanmış maç, devre skoru {v.get('iy', 0)}, şut/korner/kart {v.get('ist', 0)} "
-            f"maçta eklendi" + (f" (sorun: {' | '.join(v['hata'][:2])})" if v.get("hata") else "")
+            f"maçta eklendi, stadyum konumu {v.get('konum', 0)} maçta" + (f" (sorun: {' | '.join(v['hata'][:2])})"
+                                                                         if v.get("hata") else "")
             for l, v in UEFA_BILGI.items()))
+        adlar_ = sorted({a_ for v in UEFA_BILGI.values() for a_ in v.get("adlar", [])})
+        if adlar_:
+            print("UEFA istatistik alanları: " + ", ".join(adlar_[:40]))
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
