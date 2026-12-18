@@ -1698,7 +1698,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "tersine aktı. <b>Ek şart:</b> asıl beklenti doğru çıktı ama bahsin ek şartı (ilk yarı, fark, "
                  "ikinci parça) tutmadı. <b>Kıl payı:</b> kart, korner ya da şut çizgisi 1 farkla kaçtı.</p></details>"
                  "</div>")
-    ozet += yorumcu_karnesi_html()
+    ozet += yorumcu_karnesi_html() + iddaa_karnesi_html()
     return (f"<section><h2>Geçmiş kuponlar: tuttu mu?</h2>{ozet}{satirlar}<p><small>✅ tuttu · ❌ yattı · "
             "⏳ sonuç bekleniyor. Sonuçlar genelde ertesi akşam gelir. 100+ kuponlar takip edilmez.</small></p></section>")
 
@@ -7649,6 +7649,105 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
         pass
 
 
+IDDAA_KARNE = {}  # "aile:…" / "p:…" / "genel" -> (sonuçlanan, tutan, beklenen tutan, dönen birim, beklenen dönüş)
+IDDAA_DEGER = []  # bugünün en az kaybettiren İddaa bahisleri [(beklenen dönüş, maç, bahis, İddaa oranı, ihtimal)]
+
+
+def _p_dilimi(p):
+    return "%80+" if p >= 0.8 else "%70-80" if p >= 0.7 else "%60-70" if p >= 0.6 else "%50-60" if p >= 0.5 \
+        else "%35-50" if p >= 0.35 else "%35 altı"
+
+
+def iddaa_deger(havuz, ham, klasor, simdi):
+    """İddaa'nın her bahsinde beklenen dönüş: yabancı sitelerin payı ayıklanmış ihtimali × İddaa oranı (1 = başa baş,
+    0.85 = 100 TL'de ortalama 15 TL kayıp). Günlük özet bahis türüne ve ihtimal dilimine göre yazılır; her bahis maç
+    başlayana kadar güncellenerek kaydedilir, sonuçlandıkça gerçek dönüş ölçülür (İddaa karnesi). Böylece İddaa'nın
+    hangi bahislerde en az kaybettirdiği tahminle değil gerçek sonuçla görülür."""
+    IDDAA_DEGER.clear()
+    satir = []
+    for m, sec in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        for s in sec:
+            x = IDDAA.get((mac_no(m), s[0]))
+            if not x or s[7] or len(s) < 10 or not s[9] or not 1.05 <= x[0] <= 15:
+                continue
+            satir.append((m, s, x[0], x[1], s[9] * x[0], bas))
+    if satir:
+        def ozet(anahtar):
+            g = {}
+            for m, s, o, mbs, ev, _ in satir:
+                g.setdefault(anahtar(m, s), []).append(ev)
+            return ", ".join(f"{a} {statistics.mean(v):.2f} ({len(v)})" for a, v in
+                             sorted(g.items(), key=lambda z: -statistics.mean(z[1])) if len(v) >= 15)
+        evs = [z[4] for z in satir]
+        print(f"İddaa beklenen dönüş (piyasa ihtimali × İddaa oranı; 1 başa baş): {len(evs)} bahis, ortalama "
+              f"{statistics.mean(evs):.3f}, en iyi {max(evs):.3f}; 1'in üstünde {sum(e >= 1 for e in evs)}, 0.95 üstünde "
+              f"{sum(e >= 0.95 for e in evs)}. İhtimal dilimine göre: {ozet(lambda m, s: _p_dilimi(s[9]))}. "
+              f"Bahis türüne göre: {ozet(lambda m, s: bahis_ailesi(s[0]))}")
+        en_iyi = sorted((z for z in satir if z[1][9] >= 0.5), key=lambda z: -z[4])[:10]
+        IDDAA_DEGER.extend((ev, m, s[0], o, s[9]) for m, s, o, mbs, ev, _ in en_iyi)
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "iddaa_kayit.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for m, s, o, mbs, ev, bas in satir:
+        if simdi >= bas:
+            continue  # maç başladıktan sonra yazılan oran sayılmaz
+        kayit[f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"] = [
+            round(o, 2), round(s[9], 4), mbs, None]
+    sinir = simdi.date() - timedelta(days=120)
+    kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
+    gunluk = {}
+    for a, v in kayit.items():
+        if v[3] is not None:
+            continue
+        gun, lig, ev_, dep_, bahis = a.split("|", 4)
+        if lig not in gunluk:
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+                           if sayi(r.get("FTHG")) is not None}
+        r = gunluk[lig].get((ev_, dep_, tarih(gun)))
+        if r:
+            sonuc = bahis_sonucu(bahis, r)
+            v[3] = None if sonuc is None else int(bool(sonuc))
+    IDDAA_KARNE.clear()
+    for a, (o, p, mbs, sonuc) in kayit.items():
+        if sonuc is None:
+            continue
+        bahis = a.split("|", 4)[4]
+        for an in ("genel", "aile:" + bahis_ailesi(bahis), "p:" + _p_dilimi(p)):
+            n, t, e, don, edon = IDDAA_KARNE.get(an, (0, 0, 0.0, 0.0, 0.0))
+            IDDAA_KARNE[an] = (n + 1, t + sonuc, e + p, don + o * sonuc, edon + o * p)
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+    n_ = IDDAA_KARNE.get("genel", (0,))[0]
+    if n_:
+        n, t, e, don, edon = IDDAA_KARNE["genel"]
+        print(f"İddaa karnesi: {n} sonuçlanan bahis; tutan %{100 * t / n:.1f} (piyasa %{100 * e / n:.1f} bekliyordu); "
+              f"100 TL'den dönen {100 * don / n:.0f} TL (beklenen {100 * edon / n:.0f} TL)")
+
+
+def iddaa_karnesi_html():
+    """İddaa karnesi: kaydedilen İddaa bahislerinin gerçek dönüşü (bahis türüne ve ihtimal dilimine göre)."""
+    if IDDAA_KARNE.get("genel", (0,))[0] < 100:
+        return ""
+
+    def satirlar(on):
+        v = sorted(((a[len(on):], x) for a, x in IDDAA_KARNE.items() if a.startswith(on) and x[0] >= 30),
+                   key=lambda z: -z[1][3] / z[1][0])
+        return "".join(f"<li>{html.escape(a)}: {x[0]} bahis, %{100 * x[1] / x[0]:.0f} tuttu, 100 TL'den "
+                       f"{100 * x[3] / x[0]:.0f} TL döndü</li>" for a, x in v)
+    n, t, e, don, edon = IDDAA_KARNE["genel"]
+    return (f"<div class='karne'><p><b>İddaa karnesi</b> (İddaa'daki bütün bahislerin gerçek sonucu, {n} bahis)</p>"
+            f"<ul><li>100 TL'den ortalama <b>{100 * don / n:.0f} TL</b> döndü (beklenen {100 * edon / n:.0f})</li>"
+            + satirlar("p:") + satirlar("aile:") + "</ul><p>Her bahis İddaa oranıyla ve maç başlamadan önceki son "
+            "haliyle kaydedilir. Hangi bahis türünde ve ihtimal diliminde İddaa'nın en az kaybettirdiği burada "
+            "gerçek sonuçla görülür.</p></div>")
+
+
+
 def iddaa_kuponu(havuz):
     """Toplam İDDAA oranı en az 5, 3-5 maç; MBS kuralına uyar; her bahis %50+ tutar. İddaa'nın kestiği pay pazara
     göre değişiyor (ana pazarlarda ~%21, handikap ve birleşik bahislerde %27-31): günün tipik payından 2 puandan
@@ -8504,6 +8603,10 @@ def calistir(a):
             print("UEFA istatistik alanları: " + ", ".join(adlar_[:40]))
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
+    try:
+        iddaa_deger(havuz, ham, a.klasor, simdi)
+    except Exception as h:
+        UYARILAR.append(f"İddaa değer ölçümü yapılamadı: {h}")
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
     if keskin_ and not a.klasor:
         ok, bilgi = keskin_dogrula(keskin_)
