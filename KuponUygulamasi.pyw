@@ -8968,6 +8968,26 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
               f"en iyi {max(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}")
     if kart and simdi is not None:
         kart_kaydi(kart, ham, simdi, klasor)
+    if kart:  # lige göre: İddaa'nın ima ettiği 'Üst' ile bu sezonun gerçek sıklığı (İddaa kuralı: sarı 1, kırmızı 2)
+        ligler_ = {}
+        for p_biz, p_id, ou, oa, m in kart:
+            ligler_.setdefault(m["Div"], []).append((p_id, PINN_KART.get((mac_no(m), 4.5)), ou, oa))
+        parca_ = []
+        for lig, v_ in sorted(ligler_.items(), key=lambda z: -len(z[1])):
+            say_ = [sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR"))]
+            oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
+            if len(oyn) < 30:
+                parca_.append(f"{lig}: İddaa ort. %{100 * statistics.mean(x[0] for x in v_):.0f} ({len(v_)} maç), sezon verisi yok")
+                continue
+            ust_ = sum(1 for r in oyn if sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])) > 4.5) / len(oyn)
+            ort_ = statistics.mean(sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])) for r in oyn)
+            pin_ = [x[1] for x in v_ if x[1] is not None]
+            alt_don = statistics.mean((1 - ust_) * x[3] for x in v_)
+            parca_.append(f"{lig}: İddaa 'Üst' ort. %{100 * statistics.mean(x[0] for x in v_):.0f} ({len(v_)} maç)"
+                          + (f", Pinnacle %{100 * statistics.mean(pin_):.0f}" if pin_ else "")
+                          + f", bu sezon gerçekte %{100 * ust_:.0f} ({len(oyn)} maç, maç başı {ort_:.1f} kart);"
+                          f" lig sıklığıyla Alt 100 TL'den {100 * alt_don:.0f} TL")
+        print("Yeni bakış - kart 4.5 lige göre: " + " | ".join(parca_))
     KART_FIRSAT.clear()
     for p_biz, p_id, ou, oa, m in kart:
         pp = PINN_KART.get((mac_no(m), 4.5))
