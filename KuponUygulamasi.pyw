@@ -2286,6 +2286,134 @@ def _csv_coz(b):
     return []
 
 
+def profesyonel_sinama(klasor=None):
+    """Geçmiş 5 sezonda (football-data.co.uk, Pinnacle kapanış oranları) profesyonellerin ve araştırmaların kullandığı
+    sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
+    şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
+    tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
+    dosya = veri_klasoru() / "profesyonel_sinama_v1.json"
+    if dosya.exists():
+        try:
+            return json.loads(dosya.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    if klasor:
+        return None
+    ligler = ("E0", "E1", "E2", "SP1", "I1", "D1", "F1", "N1", "P1", "SC0", "B1", "T1", "G1")
+    sezonlar = ("2122", "2223", "2324", "2425", "2526")
+    maclar = []
+    for s_ in sezonlar:
+        for l_ in ligler:
+            try:
+                istek = urllib.request.Request(f"{FDCO}/mmz4281/{s_}/{l_}.csv", headers={"User-Agent": "kupon-uygulamasi/1.0"})
+                with urllib.request.urlopen(istek, timeout=30) as r:
+                    satirlar = _csv_coz(r.read())
+            except Exception:
+                continue
+            for x in satirlar:
+                try:
+                    t = datetime.strptime(x["Date"], "%d/%m/%Y" if len(x["Date"]) > 8 else "%d/%m/%y")
+                    h, a = int(x["FTHG"]), int(x["FTAG"])
+                except (KeyError, ValueError, TypeError):
+                    continue
+                o = [sayi(x.get(c)) for c in ("PSCH", "PSCD", "PSCA")]
+                if not all(o):
+                    o = [sayi(x.get(c)) for c in ("AvgCH", "AvgCD", "AvgCA")]
+                g = [sayi(x.get(c)) for c in ("PC>2.5", "PC<2.5")]
+                if not all(g):
+                    g = [sayi(x.get(c)) for c in ("AvgC>2.5", "AvgC<2.5")]
+                if not all(o) or not all(v > 1 for v in o):
+                    continue
+                maclar.append({"s": s_, "l": l_, "t": t, "ev": x["HomeTeam"], "dep": x["AwayTeam"], "h": h, "a": a,
+                               "p": arindir(o), "pu": arindir(g)[0] if all(g) and all(v > 1 for v in g) else None,
+                               "hst": sayi(x.get("HST")), "ast": sayi(x.get("AST"))})
+    if len(maclar) < 3000:
+        return None
+    maclar.sort(key=lambda z: z["t"])
+    gecmis = {}
+    for z in maclar:
+        k1, k2 = (z["s"], z["l"], z["ev"]), (z["s"], z["l"], z["dep"])
+        g1, g2 = gecmis.get(k1, []), gecmis.get(k2, [])
+        if len(g1) >= 4 and len(g2) >= 4:
+            o1, o2 = g1[-5:], g2[-5:]
+            ort = lambda v, i: sum(q[i] for q in v if q[i] is not None) / max(1, sum(q[i] is not None for q in v))
+            z["f"] = {"surpriz": ort(o1, 0) - ort(o2, 0), "bitiricilik": ort(o1, 1) - ort(o2, 1),
+                      "dinlenme": min(7, (z["t"] - g1[-1][3]).days) - min(7, (z["t"] - g2[-1][3]).days),
+                      "gol_surpriz": ort(o1, 2) + ort(o2, 2)}
+        p = z["p"]
+        pe, pd = 3 * p[0] + p[1], 3 * p[2] + p[1]
+        pt_e = 3 if z["h"] > z["a"] else 1 if z["h"] == z["a"] else 0
+        pt_d = 3 if z["a"] > z["h"] else 1 if z["h"] == z["a"] else 0
+        bit_e = (z["h"] - z["a"]) - 0.31 * (z["hst"] - z["ast"]) if z["hst"] is not None and z["ast"] is not None else None
+        gs = None
+        if z["pu"] is not None:  # piyasanın beklediği toplam gol (Poisson, 2.5 üst ihtimalinden)
+            lo, hi = 0.3, 6.0
+            for _ in range(30):
+                md = (lo + hi) / 2
+                if 1 - math.exp(-md) * (1 + md + md * md / 2) < z["pu"]:
+                    lo = md
+                else:
+                    hi = md
+            gs = (z["h"] + z["a"]) - md
+        gecmis.setdefault(k1, []).append((pt_e - pe, bit_e, gs, z["t"]))
+        gecmis.setdefault(k2, []).append((pt_d - pd, -bit_e if bit_e is not None else None, gs, z["t"]))
+    v = [z for z in maclar if "f" in z]
+    egit = [z for z in v if z["s"] in sezonlar[:3]]
+    sina = [z for z in v if z["s"] in sezonlar[3:]]
+
+    def kayiplar_taraf(veri, ad, b):
+        v_ = []
+        for z in veri:
+            f = z["f"][ad]
+            q = [math.log(z["p"][0]) + b * f, math.log(z["p"][1]), math.log(z["p"][2]) - b * f]
+            s = sum(math.exp(w) for w in q)
+            i = 0 if z["h"] > z["a"] else 1 if z["h"] == z["a"] else 2
+            v_.append(-(q[i] - math.log(s)))
+        return v_
+
+    def kayiplar_gol(veri, b):
+        v_ = []
+        for z in veri:
+            if z["pu"] is None:
+                continue
+            lg = math.log(z["pu"] / (1 - z["pu"])) + b * z["f"]["gol_surpriz"]
+            q = 1 / (1 + math.exp(-lg))
+            v_.append(-math.log(q if z["h"] + z["a"] > 2.5 else 1 - q))
+        return v_
+
+    def ll_taraf(veri, ad, b):
+        v_ = kayiplar_taraf(veri, ad, b)
+        return sum(v_) / len(v_)
+
+    def ll_gol(veri, b):
+        v_ = kayiplar_gol(veri, b)
+        return sum(v_) / max(1, len(v_))
+
+    def t_degeri(a_, b_):
+        d_ = [x - y for x, y in zip(a_, b_)]
+        if len(d_) < 30:
+            return 0.0
+        o_ = sum(d_) / len(d_)
+        sd = math.sqrt(sum((x - o_) ** 2 for x in d_) / (len(d_) - 1)) or 1e-9
+        return o_ / (sd / math.sqrt(len(d_)))
+    izgara = [x / 100 for x in range(-30, 31, 2)]
+    sonuc = {"mac": len(maclar), "egitim": len(egit), "sinama": len(sina), "sinyaller": {}}
+    for ad in ("surpriz", "bitiricilik", "dinlenme"):
+        b = min(izgara, key=lambda x: ll_taraf(egit, ad, x))
+        sonuc["sinyaller"][ad] = {"b": b, "egitim_kazanc": ll_taraf(egit, ad, 0) - ll_taraf(egit, ad, b),
+                                  "sinama_kazanc": ll_taraf(sina, ad, 0) - ll_taraf(sina, ad, b),
+                                  "t": t_degeri(kayiplar_taraf(sina, ad, 0), kayiplar_taraf(sina, ad, b))}
+    b = min(izgara, key=lambda x: ll_gol(egit, x))
+    sonuc["sinyaller"]["gol_surpriz"] = {"b": b, "egitim_kazanc": ll_gol(egit, 0) - ll_gol(egit, b),
+                                        "sinama_kazanc": ll_gol(sina, 0) - ll_gol(sina, b),
+                                        "t": t_degeri(kayiplar_gol(sina, 0), kayiplar_gol(sina, b))}
+    try:
+        dosya.write_text(json.dumps(sonuc), encoding="utf-8")
+    except Exception:
+        pass
+    return sonuc
+
+
 def hakem_kayitlari(gelecek, ham, kod, klasor):
     """lig -> bu sezonun maçları: {tarih, ev, dep, hakem, sari (None: bilinmiyor), oynandi, kaynak}."""
     ligler = {m["Div"] for m in gelecek}
@@ -9318,6 +9446,14 @@ def calistir(a):
         iddaa_deger(havuz, ham, a.klasor, simdi)
     except Exception as h:
         UYARILAR.append(f"İddaa değer ölçümü yapılamadı: {h}")
+    try:
+        ps_ = profesyonel_sinama(a.klasor)
+        if ps_:
+            print(f"Profesyonel sinyal sınaması ({ps_['mac']} maç; ayar {ps_['egitim']}, sınama {ps_['sinama']}): " + "; ".join(
+                f"{ad_}: katsayı {v_['b']:+.2f}, eğitimde kazanç {1000 * v_['egitim_kazanc']:+.2f}, sınamada "
+                f"{1000 * v_['sinama_kazanc']:+.2f} (binde log-kayıp, t={v_.get('t', 0):+.1f})" for ad_, v_ in ps_["sinyaller"].items()))
+    except Exception as h:
+        print(f"Profesyonel sinyal sınaması yapılamadı: {type(h).__name__}: {h}")
     haberleri_topla(havuz, a.klasor)
     if not a.klasor:
         hava_durumu(havuz)
