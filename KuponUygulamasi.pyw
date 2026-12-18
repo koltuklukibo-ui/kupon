@@ -6555,7 +6555,7 @@ def kaynak_uyumu(detay, m, s):
         destek.append("yapay zeka haber kontrolü")
     kp = KESKIN_P.get((mac_no(m), s[0]))
     if kp is not None:
-        (destek if kp >= s[2] - 0.01 else karsi).append(f"maça yakın keskin oran (Pinnacle %{100 * kp:.0f})")
+        (destek if kp >= s[2] - 0.01 else karsi).append(f"maça yakın keskin oran ({keskin_adi(m, s[0])} %{100 * kp:.0f})")
     ip = IDDAA_P.get((mac_no(m), s[0]))
     if ip is not None:
         if ip >= s[2] + 0.03:
@@ -6942,7 +6942,7 @@ def mantik_kontrolu(detay, m, s):
     kp = KESKIN_P.get((mac_no(m), s[0]))
     if kp is not None and kp <= s[2] - 0.03:
         cikar = True
-        uyari.insert(0, f"Maça yakın keskin oran (Pinnacle) bu bahse daha düşük ihtimal veriyor (%{100 * kp:.0f}, bizde "
+        uyari.insert(0, f"Maça yakın keskin oran ({keskin_adi(m, s[0])}) bu bahse daha düşük ihtimal veriyor (%{100 * kp:.0f}, bizde "
                         f"%{100 * s[2]:.0f}); kuponlara alınmadı.")
     elif ip is not None and ip <= s[2] - (0.08 if s[7] else 0.04) and not (kp is not None and abs(kp - s[2]) <= 0.02):
         # İddaa piyasayı ±2 puan içinde izler; 4+ puan düşükse oranlarımız eskimiş ya da yeni bir haber gelmiştir
@@ -7324,12 +7324,12 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
         yazi.append(f"Yapay zeka {len(YZ_BULGU)} maçı web'de araştırdı; “çıkar” dediği bahisler kuponlara alınmadı "
                     f"({ozet['yz']} bahis).")
     if KESKIN_DURUM and KESKIN_DURUM[0]:
-        yazi.append(f"Maça yakın keskin oran (Pinnacle) kontrolü açık: maça 3 saatten az kalan maçlarda İddaa ile "
+        yazi.append(f"Maça yakın keskin oran (Pinnacle, yoksa bahis borsası) kontrolü açık: maça 3 saatten az kalan maçlarda İddaa ile "
                     f"karşılaştırılıyor. Bu ay kalan ücretsiz kredi: {KESKIN_DURUM[1]}."
                     + (f" Şu an {len({k[0] for k in KESKIN_P})} maçın keskin oranı alındı." if KESKIN_P else
                        " Şu an maça 3 saatten az kalan uygun maç yok."))
     if ozet["keskin"]:
-        yazi.append(f"Maça yakın keskin oranlar (Pinnacle) {ozet['keskin']} bahiste bizim oranlardan düşük ihtimal verdi; "
+        yazi.append(f"Maça yakın keskin oranlar (Pinnacle ya da bahis borsası) {ozet['keskin']} bahiste bizim oranlardan düşük ihtimal verdi; "
                     "son dakika bilgisi olabileceği için bu bahisler kuponlara alınmadı.")
     degerli = sorted(((kp * IDDAA[k][0], k, kp) for k, kp in KESKIN_P.items() if k in IDDAA and kp * IDDAA[k][0] >= 1.02),
                      reverse=True)
@@ -7547,7 +7547,17 @@ def iddaa_esle(havuz, klasor):
 # ---------- Keskin oranlar (isteğe bağlı): maça yakın Pinnacle oranları ----------
 # Profesyonel bahisçilerin yolu: kendi ihtimalini keskin (en isabetli) bahis şirketinin MAÇA YAKIN oranıyla doğrula,
 # sonra yavaş güncellenen bir şirkette (İddaa) bu ihtimalin üstünde oran ara. Ücretsiz anahtar: the-odds-api.com
-KESKIN_P = {}      # (maç no, bahis adı) -> Pinnacle'ın payı ayıklanmış maça yakın ihtimali
+KESKIN_P = {}      # (maç no, bahis adı) -> Pinnacle'ın (yoksa bahis borsasının) payı ayıklanmış maça yakın ihtimali
+KESKIN_KAYNAK = {}  # (maç no, bahis adı) -> "Pinnacle" / "Betfair borsası" / "Matchbook borsası"
+# Pinnacle 23 Temmuz 2025'te kendi API'sini kapattı; the-odds-api onu sitesinden (gecikmeli) alıyor ve bazı maçlarda
+# hiç vermiyor. Aynı istekte (aynı krediyle) bahis borsaları da istenir: borsada oranı alıcı ve satıcılar belirler,
+# kesinti çok düşüktür; Pinnacle yoksa borsa oranı kullanılır.
+KESKIN_KITAP = (("pinnacle", "Pinnacle", 1.08), ("betfair_ex_eu", "Betfair borsası", 1.05),
+                ("matchbook", "Matchbook borsası", 1.05))
+
+
+def keskin_adi(m, ad):
+    return KESKIN_KAYNAK.get((mac_no(m), ad), "Pinnacle")
 KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_italy_serie_a",
               "D1": "soccer_germany_bundesliga", "F1": "soccer_france_ligue_one", "T1": "soccer_turkey_super_league",
               "UCL": "soccer_uefa_champs_league", "UEL": "soccer_uefa_europa_league",
@@ -7584,6 +7594,7 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
     """Maçı 3 saatten az kalan liglerde Pinnacle oranlarını alır (lig başına en fazla 100 dakikada bir;
     ücretsiz kota ayda 500 kredi, her istek 2 kredi)."""
     KESKIN_P.clear()
+    KESKIN_KAYNAK.clear()
     dosya = veri_klasoru() / "keskin_onbellek.json"
     try:
         onbellek = json.loads(dosya.read_text(encoding="utf-8"))
@@ -7594,24 +7605,34 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
         if m["Div"] in KESKIN_LIG and timedelta(0) < bas - simdi <= timedelta(hours=3):
             yakin.setdefault(m["Div"], []).append(m)
+    if not yakin:
+        print("Keskin oran: maça 3 saatten az kalan, keskin oranı aranan ligde maç yok")
     for lig, maclar in yakin.items():
         k = onbellek.get(lig)
+        nereden, kalan = "önbellek", "?"
         if not k or simdi.timestamp() - k["an"] > 100 * 60:
             try:
                 if klasor:
                     veri_ = json.loads((Path(klasor) / f"keskin_{lig}.json").read_text(encoding="utf-8"))
                 else:
                     url = (f"https://api.the-odds-api.com/v4/sports/{KESKIN_LIG[lig]}/odds?" + urllib.parse.urlencode(
-                        {"apiKey": anahtar, "markets": "h2h,totals", "oddsFormat": "decimal", "bookmakers": "pinnacle"}))
+                        {"apiKey": anahtar, "markets": "h2h,totals", "oddsFormat": "decimal",
+                         "bookmakers": ",".join(x[0] for x in KESKIN_KITAP)}))
                     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "kupon"}), timeout=20) as r:
                         veri_ = json.loads(r.read())
                         kalan = r.headers.get("x-requests-remaining")
+                        nereden = f"istek (harcanan kredi {r.headers.get('x-requests-last', '?')})"
                         if kalan and float(kalan) < 20:
                             UYARILAR.append(f"Keskin oran kotası bitmek üzere (kalan {kalan}).")
                 onbellek[lig] = k = {"an": simdi.timestamp(), "veri": veri_}
             except Exception as h:
                 UYARILAR.append(f"Keskin oranlar alınamadı ({LIGLER[lig]}): {h}")
+                print(f"Keskin oran {lig}: alınamadı ({type(h).__name__}: {str(h)[:120]})")
                 continue
+        kitap_say, eslesen, once = {}, 0, len(KESKIN_P)
+        for e in k["veri"]:
+            for b in e.get("bookmakers") or []:
+                kitap_say[b.get("key")] = kitap_say.get(b.get("key"), 0) + 1
         for m in maclar:
             bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
             en, puan = None, 0
@@ -7627,24 +7648,38 @@ def keskin_oranlar(havuz, anahtar, simdi, klasor=None):
                     en, puan = e, p
             if not en:
                 continue
-            for b in en.get("bookmakers") or []:
-                for pz in b.get("markets") or []:
+            eslesen += 1
+            kitaplar = {b.get("key"): b for b in en.get("bookmakers") or []}
+
+            def koy(ad, p, kaynak):  # öncelik sırası: ilk yazan (Pinnacle) kalır
+                if (mac_no(m), ad) not in KESKIN_P and 0 < p < 1:
+                    KESKIN_P[(mac_no(m), ad)] = p
+                    KESKIN_KAYNAK[(mac_no(m), ad)] = kaynak
+            for anahtar_, kaynak, ust_pay in KESKIN_KITAP:
+                for pz in (kitaplar.get(anahtar_) or {}).get("markets") or []:
                     o = pz.get("outcomes") or []
-                    if pz.get("key") == "h2h" and len(o) == 3:
-                        ad_ = {en["home_team"]: "Maç sonucu 1", en["away_team"]: "Maç sonucu 2", "Draw": "Maç sonucu X"}
-                        top = sum(1 / x["price"] for x in o)
-                        for x in o:
-                            if x.get("name") in ad_:
-                                KESKIN_P[(mac_no(m), ad_[x["name"]])] = (1 / x["price"]) / top
-                    elif pz.get("key") == "totals":
-                        cizgiler = {}
-                        for x in o:
-                            cizgiler.setdefault(x.get("point"), {})[x.get("name")] = x.get("price")
-                        for c, v in cizgiler.items():
-                            if c is not None and float(c) % 1 == 0.5 and "Over" in v and "Under" in v:
-                                top = 1 / v["Over"] + 1 / v["Under"]
-                                KESKIN_P[(mac_no(m), f"{float(c):g} Üst")] = (1 / v["Over"]) / top
-                                KESKIN_P[(mac_no(m), f"{float(c):g} Alt")] = (1 / v["Under"]) / top
+                    try:
+                        if pz.get("key") == "h2h" and len(o) == 3:
+                            ad_ = {en["home_team"]: "Maç sonucu 1", en["away_team"]: "Maç sonucu 2", "Draw": "Maç sonucu X"}
+                            top = sum(1 / x["price"] for x in o)
+                            if 1 <= top <= ust_pay and all(x.get("name") in ad_ for x in o):
+                                for x in o:
+                                    koy(ad_[x["name"]], (1 / x["price"]) / top, kaynak)
+                        elif pz.get("key") == "totals":
+                            cizgiler = {}
+                            for x in o:
+                                cizgiler.setdefault(x.get("point"), {})[x.get("name")] = x.get("price")
+                            for c, v in cizgiler.items():
+                                if c is not None and float(c) % 1 == 0.5 and "Over" in v and "Under" in v:
+                                    top = 1 / v["Over"] + 1 / v["Under"]
+                                    if 1 <= top <= ust_pay:
+                                        koy(f"{float(c):g} Üst", (1 / v["Over"]) / top, kaynak)
+                                        koy(f"{float(c):g} Alt", (1 / v["Under"]) / top, kaynak)
+                    except (TypeError, ValueError, ZeroDivisionError):
+                        continue
+        print(f"Keskin oran {lig}: {nereden}, kalan kredi {kalan}; gelen {len(k['veri'])} maç, kitaplar "
+              + (", ".join(f"{a} {n}" for a, n in sorted(kitap_say.items())) or "yok")
+              + f"; bizim {len(maclar)} maçtan {eslesen} eşleşti, {len(KESKIN_P) - once} bahis ihtimali alındı")
     try:
         dosya.write_text(json.dumps(onbellek), encoding="utf-8")
     except Exception:
@@ -8637,7 +8672,9 @@ def calistir(a):
             keskin_ = ""
     if keskin_:
         keskin_oranlar(havuz, keskin_, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 20:30", "%Y-%m-%d %H:%M").replace(tzinfo=TR), a.klasor)
-        print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın Pinnacle ihtimali alındı")
+        print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın keskin ihtimal alındı ("
+              + ", ".join(f"{a} {n}" for a, n in sorted(__import__('collections').Counter(KESKIN_KAYNAK.values()).items()))
+              + ")")
     haberleri_topla(havuz, a.klasor)
     if not a.klasor:
         hava_durumu(havuz)
