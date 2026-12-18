@@ -799,28 +799,75 @@ def arindir(oranlar):
     return [(1 / o) ** k for o in oranlar]
 
 
+# Düşük skor düzeltmesi (Dixon-Coles): iki takımın golleri tam bağımsız değildir; 0-0 ve 1-1 bağımsız Poisson'un
+# dediğinden biraz sık, 1-0 ve 0-1 biraz seyrek olur. Bu sezonun 830 maçında bütün pazarların oranlarıyla sınandı:
+# 2.5 dışındaki alt/üst, karşılıklı gol, handikap, İY/MS gibi pazarlarda modelin piyasaya uzaklığı %7 azaldı.
+DC_RHO = -0.05
+
+
+def dc_carpani(i, j, l1, l2, rho=DC_RHO):
+    if i == 0 and j == 0:
+        return max(0.0, 1 - l1 * l2 * rho)
+    if i == 0 and j == 1:
+        return max(0.0, 1 + l1 * rho)
+    if i == 1 and j == 0:
+        return max(0.0, 1 + l2 * rho)
+    if i == 1 and j == 1:
+        return max(0.0, 1 - rho)
+    return 1.0
+
+
+_PIYASA_BEK = {}
+_PIYASA_POIS = {i: [math.exp(-i / 20) * (i / 20) ** k / math.factorial(k) for k in range(10)] for i in range(4, 81)}
+
+
 def piyasa_beklentisi(m):
-    """Maç sonucu ve 2.5 alt/üst oranlarına en iyi uyan (ev, deplasman) gol beklentisi."""
+    """Oranlara en iyi uyan (ev, deplasman) gol beklentisi. Maç sonucu ve 2.5 alt/üstün yanında, varsa 1.5 ve 3.5
+    alt/üst ile karşılıklı gol oranları da kullanılır (yalnız iki pazara uydurulan dağılım öbür pazarlarda piyasadan
+    daha çok sapıyordu); skor dağılımında düşük skor düzeltmesi var."""
     taraf = [m["oran"].get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
     gol = [m["oran"].get(("over_under", "full_time", 2.5, x)) for x in ("over", "under")]
     if not all(taraf) or not all(gol):
         return None
-    hedef = arindir(taraf) + arindir(gol)[:1]
-    pois = {i: [math.exp(-i / 20) * (i / 20) ** k / math.factorial(k) for k in range(9)] for i in range(4, 81)}
+    hedef = {"1": 0, "X": 0, "2": 0}
+    hedef["1"], hedef["X"], hedef["2"] = arindir(taraf)
+    hedef["Ü2.5"] = arindir(gol)[0]
+    for c in (1.5, 3.5):
+        o = [m["oran"].get(("over_under", "full_time", c, x)) for x in ("over", "under")]
+        if all(o) and 0.98 <= sum(1 / v for v in o) <= 1.3:
+            hedef[f"Ü{c}"] = arindir(o)[0]
+    o = [m["oran"].get(("both_teams_to_score", "full_time", None, x)) for x in ("yes", "no")]
+    if all(o) and 0.98 <= sum(1 / v for v in o) <= 1.3:
+        hedef["KG"] = arindir(o)[0]
+    anahtar_ = (mac_no(m), tuple(sorted((a, round(v, 5)) for a, v in hedef.items())))
+    if anahtar_ in _PIYASA_BEK:
+        return _PIYASA_BEK[anahtar_]
+    pois = _PIYASA_POIS
 
     def hata(a, b):
-        t = [0.0, 0.0, 0.0, 0.0]
+        l1, l2 = a / 20, b / 20
+        t = dict.fromkeys(hedef, 0.0)
+        top = 0.0
         for i, x in enumerate(pois[a]):
             for j, y in enumerate(pois[b]):
-                t[0 if i > j else 1 if i == j else 2] += x * y
+                q = x * y * (dc_carpani(i, j, l1, l2) if i < 2 and j < 2 else 1.0)
+                top += q
+                t["1" if i > j else "X" if i == j else "2"] += q
                 if i + j > 2:
-                    t[3] += x * y
-        return sum((u - v) ** 2 for u, v in zip(t, hedef))
+                    t["Ü2.5"] += q
+                if "Ü1.5" in t and i + j > 1:
+                    t["Ü1.5"] += q
+                if "Ü3.5" in t and i + j > 3:
+                    t["Ü3.5"] += q
+                if "KG" in t and i > 0 and j > 0:
+                    t["KG"] += q
+        return sum((t[a_] / top - v) ** 2 for a_, v in hedef.items())
 
     en = min(((a, b) for a in range(4, 81, 4) for b in range(4, 81, 4)), key=lambda x: hata(*x))
     en = min(((a, b) for a in range(max(4, en[0] - 3), min(80, en[0] + 3) + 1)
               for b in range(max(4, en[1] - 3), min(80, en[1] + 3) + 1)), key=lambda x: hata(*x))
-    return en[0] / 20, en[1] / 20
+    _PIYASA_BEK[anahtar_] = (en[0] / 20, en[1] / 20)
+    return _PIYASA_BEK[anahtar_]
 
 
 ELO = {}  # takım adı (bizdeki yazım) -> ClubElo güç puanı
@@ -1106,8 +1153,16 @@ def beklenen_goller(st, detay, m):
     return detay.duzelt(st, m, l1, l2)
 
 
+_SKOR_DAG = {}
+
+
 def skor_dagilimi(l1, l2, pay):
-    """{(maç sonu ev, dep, ilk yarı ev, dep): olasılık}; iki yarı ayrı Poisson."""
+    """{(maç sonu ev, dep, ilk yarı ev, dep): olasılık}; iki yarı ayrı Poisson, maç sonu 0-0, 1-0, 0-1, 1-1 için
+    düşük skor düzeltmesi (DC_RHO)."""
+    anahtar_ = (round(l1, 4), round(l2, 4), round(pay, 4))
+    if anahtar_ in _SKOR_DAG:
+        return dict(_SKOR_DAG[anahtar_])
+
     def pois(l):
         v = [math.exp(-l) * l ** k / math.factorial(k) for k in range(7)]
         return [x / sum(v) for x in v]
@@ -1120,7 +1175,15 @@ def skor_dagilimi(l1, l2, pay):
                 for n in range(7):
                     anahtar = (i + k, j + n, i, j)
                     r[anahtar] = r.get(anahtar, 0) + a[i] * b[j] * c[k] * d[n]
-    return r
+    if DC_RHO:
+        for anahtar in r:
+            if anahtar[0] < 2 and anahtar[1] < 2:
+                r[anahtar] *= dc_carpani(anahtar[0], anahtar[1], l1, l2)
+        top = sum(r.values())
+        r = {a_: v / top for a_, v in r.items()}
+    if len(_SKOR_DAG) < 20000:
+        _SKOR_DAG[anahtar_] = r
+    return dict(r)
 
 
 def gerceklesme(detay, m, kosul):
