@@ -15,7 +15,10 @@ LIGLER = {"T1": "Süper Lig", "E0": "Premier League", "E1": "Championship", "SP1
           "B1": "Belçika", "P1": "Portekiz", "G1": "Yunanistan", "SC0": "İskoçya",
           "T2": "TFF 1. Lig", "E2": "İngiltere League One", "E3": "İngiltere League Two", "N2": "Hollanda 2. Lig",
           "UCL": "Şampiyonlar Ligi", "UEL": "Avrupa Ligi", "UECL": "Konferans Ligi",
-          "HR": "Hırvatistan", "PL": "Polonya", "CH": "İsviçre", "JP": "Japonya", "EG": "Mısır"}
+          "HR": "Hırvatistan", "PL": "Polonya", "CH": "İsviçre", "JP": "Japonya", "EG": "Mısır",
+          "D2": "Almanya 2. Bundesliga", "I2": "İtalya Serie B", "D3": "Almanya 3. Lig",
+          "SC1": "İskoçya Championship", "P2": "Portekiz 2. Lig", "B2": "Belçika 2. Lig",
+          "E4": "İngiltere National League"}
 AVRUPA = ("UCL", "UEL", "UECL")
 BUYUK = ("T1", "E0", "SP1", "I1", "D1", "F1")  # Süper Lig + 5 büyük lig
 SITE = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data"
@@ -25,7 +28,9 @@ KLASORLER = {"UCL": "UEFA_1_champions-league", "UEL": "UEFA_1_europa-league",
              "N1": "NED_1_eredivisie", "B1": "BEL_1_pro-league", "P1": "POR_1_primeira-liga",
              "G1": "GRE_1_super-league", "SC0": "SCO_1_premiership", "T2": "TUR_2_1-lig", "E2": "ENG_3_league-one",
              "E3": "ENG_4_league-two", "N2": "NED_2_eerste-divisie", "HR": "CRO_1_hnl", "PL": "POL_1_ekstraklasa",
-             "CH": "SUI_1_super-league", "JP": "JPN_1_j1-league", "EG": "EGY_1_premier-league"}
+             "CH": "SUI_1_super-league", "JP": "JPN_1_j1-league", "EG": "EGY_1_premier-league",
+             "D2": "GER_2_2-bundesliga", "I2": "ITA_2_serie-b", "D3": "GER_3_3-liga", "SC1": "SCO_2_championship",
+             "P2": "POR_2_liga-portugal-2", "B2": "BEL_2_challenger-pro-league", "E4": "ENG_5_national-league"}
 FPL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FPL_AD = {"Coventry City": "Coventry",
           "Hull City": "Hull", "Ipswich Town": "Ipswich"}
@@ -5889,7 +5894,9 @@ LIG_KUPALARI = {"E0": ("ENG_CUP_efl-cup", "ENG_CUP_fa-cup"), "E1": ("ENG_CUP_efl
                 "SP1": ("ESP_CUP_copa-del-rey",), "I1": ("ITA_CUP_coppa-italia",), "D1": ("GER_CUP_dfb-pokal",),
                 "F1": ("FRA_CUP_coupe-de-france",), "N1": ("NED_CUP_knvb-beker",), "N2": ("NED_CUP_knvb-beker",),
                 "P1": ("POR_CUP_taca-de-portugal",), "SC0": ("SCO_CUP_league-cup", "SCO_CUP_scottish-cup"),
-                "CH": ("SUI_CUP_swiss-cup",)}
+                "CH": ("SUI_CUP_swiss-cup",), "D2": ("GER_CUP_dfb-pokal",), "D3": ("GER_CUP_dfb-pokal",),
+                "I2": ("ITA_CUP_coppa-italia",), "P2": ("POR_CUP_taca-de-portugal",),
+                "SC1": ("SCO_CUP_league-cup", "SCO_CUP_scottish-cup"), "E4": ("ENG_CUP_fa-cup",)}
 _DUR = set("fc cf sc ac as afc rc rcd sv vfb vfl losc rb cd ud sd ss us de del la club calcio bk fk sk ogc stade tsg clube "
            "ca sl nk gnk hnk kv krc kaa rsc cp bv bsc fsv ssc acf aj hsc cfc sad jk if ik aik bc sp sco 29 04 05 07 1899 "
            "1909 1846 1860 1907 1913 1900 1".split())
@@ -6235,7 +6242,7 @@ def uefa_durumu(maclar, lig):
 TARZ = {}  # maç -> (açıklık, maçlarındaki şut, lig ortalaması, 2.5 Üst düzeltmesi, ölü maç mı)
 _SUT_ONBELLEK = {}
 BASIT_LIGLER = {"T1": 3, "T2": 3, "E0": 3, "E1": 3, "E2": 4, "E3": 2, "SP1": 3, "I1": 3, "D1": 2, "F1": 2, "N1": 1,
-                "N2": 0, "P1": 2, "PL": 3, "JP": 3}  # tek devreli çift maç düzeni olan ligler: düşen takım sayısı
+                "N2": 0, "P1": 2, "PL": 3, "JP": 3, "D2": 2, "I2": 3, "D3": 4, "P2": 2, "E4": 4}  # tek devreli çift maç düzeni olan ligler: düşen takım sayısı
 
 
 def lig_durumu(maclar, lig):
@@ -8145,7 +8152,8 @@ KESKIN_LIG = {"E0": "soccer_epl", "SP1": "soccer_spain_la_liga", "I1": "soccer_i
               "P1": "soccer_portugal_primeira_liga", "E1": "soccer_efl_champ", "SC0": "soccer_spl",
               "B1": "soccer_belgium_first_div", "G1": "soccer_greece_super_league", "CH": "soccer_switzerland_superleague",
               "PL": "soccer_poland_ekstraklasa", "JP": "soccer_japan_j_league",
-              "E2": "soccer_england_league1", "E3": "soccer_england_league2"}
+              "E2": "soccer_england_league1", "E3": "soccer_england_league2", "D2": "soccer_germany_bundesliga2",
+              "I2": "soccer_italy_serie_b", "D3": "soccer_germany_liga3"}
 
 
 def keskin_anahtari():
