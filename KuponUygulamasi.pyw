@@ -9207,7 +9207,7 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
     """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
     ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
     ev sahibi / deplasman gol yemeden kazanır mı: Pinnacle'a uydurulmuş skor modeliyle eşleşiyor mu."""
-    kart, temiz = [], []
+    kart, temiz, t699 = [], [], []
     for m, sec in havuz:
         h_ = IDDAA_HAM.get(mac_no(m))
         if not h_:
@@ -9223,6 +9223,9 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
         l_ = piyasa_beklentisi(m) if m.get("oran") else None
         if l_:
             D = skor_dagilimi(l_[0], l_[1], detay_yari_payi_varsayilan(m))
+            o699 = {ad_: h_.get(f"2_699||{ad_}") for ad_ in ("1 ve Var", "1 ve Yok", "0 ve Var", "0 ve Yok", "2 ve Var", "2 ve Yok")}
+            if all(o699.values()):
+                t699.append((D, o699, m))
             tanimlar = {  # aynı Evet/Hayır pazarı için olası tanımlar: hangisi İddaa'nın öbür pazarlarındaki gibi ~0.8 verirse o
                 "gol yemeden kazanır": (lambda h, a, x, y: h > 0 and a == 0, lambda h, a, x, y: a > 0 and h == 0),
                 "iki yarıyı da kazanır": (lambda h, a, x, y: x > y and h - x > a - y, lambda h, a, x, y: y > x and a - y > h - x),
@@ -9234,6 +9237,35 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                     o_e = h_.get(f"{kod_}||Evet")
                     if o_e:
                         temiz.append((kod_ + " " + tn, p_, 1 / o_e, o_e, m))
+    if t699:  # 2_699: 6 seçenek "sonuç ve Var/Yok"; hangi tanım İddaa'nın oranlarıyla örtüşüyor
+        snc = lambda p, q: "1" if p > q else "0" if p == q else "2"
+        tan = {"İlk yarı sonucu ve ilk yarı karşılıklı gol": lambda h, a, x, y: (snc(x, y), x > 0 and y > 0),
+               "Maç sonucu ve ilk yarı karşılıklı gol": lambda h, a, x, y: (snc(h, a), x > 0 and y > 0),
+               "İlk yarı sonucu ve maç karşılıklı gol": lambda h, a, x, y: (snc(x, y), h > 0 and a > 0),
+               "Maç sonucu ve karşılıklı gol": lambda h, a, x, y: (snc(h, a), h > 0 and a > 0),
+               "Maç sonucu ve ikinci yarı karşılıklı gol": lambda h, a, x, y: (snc(h, a), h - x > 0 and a - y > 0)}
+        for tn, f in tan.items():
+            mp, ip, ev_, sec_ev = [], [], [], {}
+            for D, o699, m in t699:
+                top_ = sum(D.values()) or 1
+                pm = {}
+                for sk, q in D.items():
+                    s_, v_ = f(*sk)
+                    a_ = f"{s_} ve {'Var' if v_ else 'Yok'}"
+                    pm[a_] = pm.get(a_, 0) + q / top_
+                ters = {a_: 1 / o for a_, o in o699.items()}
+                tp = sum(ters.values())
+                for a_, o in o699.items():
+                    mp.append(pm.get(a_, 0)); ip.append(ters[a_] / tp)
+                    ev_.append(pm.get(a_, 0) * o)
+                    sec_ev.setdefault(a_, []).append(pm.get(a_, 0) * o)
+            try:
+                r_ = statistics.correlation(mp, ip)
+            except Exception:
+                r_ = float("nan")
+            print(f"Yeni bakış - 2_699 '{tn}': {len(t699)} maç; ilişki {r_:.3f}, ortalama fark "
+                  f"{100 * statistics.mean(abs(a - b) for a, b in zip(mp, ip)):.1f} puan; model × İddaa oranı ort. {statistics.mean(ev_):.2f}"
+                  f" (seçeneğe göre: " + ", ".join(f"{a_} {statistics.mean(v_):.2f}/en iyi {max(v_):.2f}" for a_, v_ in sec_ev.items()) + ")")
     pk = [(PINN_KART[(mac_no(m), 4.5)], b, ou, oa, m) for a, b, ou, oa, m in kart if (mac_no(m), 4.5) in PINN_KART]
     if pk:
         print(f"Yeni bakış - İddaa kart 4.5 ile Pinnacle kart 4.5: {len(pk)} maç; İddaa 'Üst' ihtimali Pinnacle'dan ortalama "
