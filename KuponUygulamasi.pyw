@@ -2418,7 +2418,48 @@ def _lojistik(xs, ys):
     return a, b
 
 
-def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67):
+def _lojistik_cok(X, y, ceza=1e-3):
+    """Çok değişkenli lojistik bağlanım (Newton, hafif L2)."""
+    d = len(X[0])
+    w = [0.0] * d
+    for _ in range(40):
+        g = [0.0] * d
+        H = [[0.0] * d for _ in range(d)]
+        for x, t in zip(X, y):
+            p = 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(w, x))))))
+            e, v = p - t, p * (1 - p)
+            for i in range(d):
+                g[i] += e * x[i]
+                xi = v * x[i]
+                Hi = H[i]
+                for j in range(i, d):
+                    Hi[j] += xi * x[j]
+        n = len(X)
+        for i in range(d):
+            g[i] = g[i] / n + (ceza * w[i] if i else 0)
+            for j in range(i, d):
+                H[i][j] /= n
+                H[j][i] = H[i][j]
+            H[i][i] += ceza if i else 1e-9
+        A = [H[i][:] + [g[i]] for i in range(d)]  # Gauss eleme ile H·adım = g
+        for i in range(d):
+            piv = max(range(i, d), key=lambda r: abs(A[r][i]))
+            A[i], A[piv] = A[piv], A[i]
+            if abs(A[i][i]) < 1e-12:
+                return w
+            for r in range(d):
+                if r != i:
+                    f = A[r][i] / A[i][i]
+                    for c in range(i, d + 1):
+                        A[r][c] -= f * A[i][c]
+        adim = [A[i][d] / A[i][i] for i in range(d)]
+        w = [a - b for a, b in zip(w, adim)]
+        if sum(abs(a) for a in adim) < 1e-8:
+            break
+    return w
+
+
+def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=False):
     """İddaa 'Toplam kart 4.5' kuralını geçmiş sezonların oynanmış maçlarıyla sınar. Her maçta yalnız o güne kadar
     bilinenler kullanılır: önceki sezonun lig sıklığı + bu sezonun o güne kadarki maçları, iki takımın ve hakemin o güne
     kadarki kart eğilimi. Takım/hakem ağırlıkları ilk sezonlarda ayarlanır, son 2 sezonda sınanır. İddaa oranları
@@ -2434,7 +2475,10 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67):
         i_ = sezonlar.index(s_)
         on = ls.get((l_, sezonlar[i_ - 1])) if i_ > 0 else None
         c = canli.setdefault((l_, s_), [0, 0.0, 0])
-        if on and on[0] >= 100:
+        if bu_sezon:
+            lam = (c[1] + 4.2 * 20) / (c[0] + 20)
+            p_lig = (c[2] + 0.58 * 20) / (c[0] + 20) if c[0] >= 60 else None
+        elif on and on[0] >= 100:
             lam = (on[1] / on[0] * 40 + c[1]) / (40 + c[0])
             p_lig = ((on[2] / on[0]) * 40 + c[2]) / (40 + c[0])
         else:
@@ -2445,11 +2489,11 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67):
             on_n, on_t = sozluk.get(onceki_anahtar, (0, 0.0)) if onceki_anahtar else (0, 0.0)
             onsel = 1 + 0.5 * (on_t / on_n - 1) if on_n >= 10 else 1.0
             return (t_ + kk * onsel) / (n_ + kk)
-        ok = (sezonlar[i_ - 1], l_) if i_ > 0 else None
+        ok = (sezonlar[i_ - 1], l_) if i_ > 0 and not bu_sezon else None
         r_e = egilim(takim, (s_, l_, z["ev"]), ok and ok + (z["ev"],), 6)
         r_d = egilim(takim, (s_, l_, z["dep"]), ok and ok + (z["dep"],), 6)
         hk = z.get("hakem") or ""
-        r_h = egilim(hakem, hk, None, 10) if hk and hakem.get(hk, (0,))[0] >= 3 else None
+        r_h = egilim(hakem, (s_, hk) if bu_sezon else hk, None, 10) if hk and hakem.get((s_, hk) if bu_sezon else hk, (0,))[0] >= 3 else None
         f_ = fl.setdefault((l_, s_), [0, 0.0])
         lam_f = (f_[1] + 22.0 * 15) / (f_[0] + 15)
         lf = 0.0
@@ -2457,7 +2501,7 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67):
             lf = math.log(egilim(tf, (s_, l_, z["ev"]), ok and ok + (z["ev"],), 6)) + math.log(egilim(tf, (s_, l_, z["dep"]), ok and ok + (z["dep"],), 6))
         if p_lig is not None:
             satir.append((s_, l_, lam, p_lig, math.log(r_e) + math.log(r_d), math.log(r_h) if r_h else 0.0,
-                          r_h is not None, z["kart"] < 4.5, lf))
+                          r_h is not None, z["kart"] < 4.5, lf, abs(z["p"][0] - z["p"][2]), (z["pu"] if z.get("pu") else 0.5) - 0.5))
         if z.get("faul") is not None:
             f_[0] += 1; f_[1] += z["faul"]
             for a_ in ((s_, l_, z["ev"]), (s_, l_, z["dep"])):
@@ -2467,7 +2511,7 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67):
         for a_ in ((s_, l_, z["ev"]), (s_, l_, z["dep"])):
             v = takim.setdefault(a_, [0, 0.0]); v[0] += 1; v[1] += oran_
         if hk:
-            v = hakem.setdefault(hk, [0, 0.0]); v[0] += 1; v[1] += oran_
+            v = hakem.setdefault((s_, hk) if bu_sezon else hk, [0, 0.0]); v[0] += 1; v[1] += oran_
     sinav = set(sezonlar[-2:])
     egit = [r for r in satir if r[0] not in sinav]
     test = [r for r in satir if r[0] in sinav]
@@ -2475,28 +2519,26 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67):
         return {"kart_siklik": {f"{l_}|{s_}": round(v[2] / v[0], 3) for (l_, s_), v in ls.items() if v[0] >= 100}}
     kayip = lambda ps, ys: -sum(math.log(min(max(p, 1e-6), 1 - 1e-6)) if y else math.log(1 - min(max(p, 1e-6), 1 - 1e-6))
                                 for p, y in zip(ps, ys)) / len(ys)
-    en_iyi = None
-    for bt in (0, 0.25, 0.5, 0.75, 1.0):
-        for bh in (0, 0.5, 1.0):
-            for bf in (0, 0.5, 1.0, 1.5):
-                xs = [math.log(r[2]) + bt * r[4] + bh * r[5] + bf * r[8] - math.log(4.5) for r in egit]
-                a, b = _lojistik(xs, [r[7] for r in egit])
-                ll = kayip([1 / (1 + math.exp(-(a + b * x))) for x in xs], [r[7] for r in egit])
-                if en_iyi is None or ll < en_iyi[0]:
-                    en_iyi = (ll, bt, bh, bf, a, b)
-    _, bt, bh, bf, a, b = en_iyi
-    model = lambda r, bh_=bh, bf_=bf: 1 / (1 + math.exp(-(a + b * (math.log(r[2]) + bt * r[4] + bh_ * r[5] + bf_ * r[8] - math.log(4.5)))))
+    oz = lambda r: [1.0, math.log(r[2]) - math.log(4.5), r[4], r[5], r[8], r[9], r[10]]
+    w = _lojistik_cok([oz(r) for r in egit], [r[7] for r in egit])
+    w_y = _lojistik_cok([oz(r)[:5] for r in egit], [r[7] for r in egit])  # oran özellikleri olmadan
+    w_f = _lojistik_cok([oz(r)[:4] for r in egit], [r[7] for r in egit])  # faul de olmadan
+    sig = lambda ww, x: 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(ww, x))))))
+    model = lambda r: sig(w, oz(r))
+    bt, bh, bf, a, b = round(w[2], 3), round(w[3], 3), round(w[4], 3), w[0], w[1]
     ys = [r[7] for r in test]
     taban = sum(r[7] for r in egit) / len(egit)
     sonuc = {"kart_test": {"n": len(test), "gercek_alt": round(sum(ys) / len(ys), 3),
                            "kayip_sabit": round(kayip([taban] * len(ys), ys), 4),
                            "kayip_lig": round(kayip([r[3] for r in test], ys), 4),
                            "kayip_model": round(kayip([model(r) for r in test], ys), 4),
-                           "kayip_faulsuz": round(kayip([model(r, bh, 0) for r in test], ys), 4),
-                           "takim_agirligi": bt, "hakem_agirligi": bh, "faul_agirligi": bf, "egim": round(b, 3)}}
+                           "kayip_oransiz": round(kayip([sig(w_y, oz(r)[:5]) for r in test], ys), 4),
+                           "kayip_faulsuz": round(kayip([sig(w_f, oz(r)[:4]) for r in test], ys), 4),
+                           "katsayilar": [round(x, 4) for x in w], "oransiz_katsayilar": [round(x, 4) for x in w_y]}}
     hk_test = [r for r in test if r[6]]
     if len(hk_test) >= 200:
-        sonuc["kart_hakem"] = (len(hk_test), round(kayip([model(r, 0) for r in hk_test], [r[7] for r in hk_test]), 4),
+        w_h = w[:3] + [0.0] + w[4:]
+        sonuc["kart_hakem"] = (len(hk_test), round(kayip([sig(w_h, oz(r)) for r in hk_test], [r[7] for r in hk_test]), 4),
                                round(kayip([model(r) for r in hk_test], [r[7] for r in hk_test]), 4))
     kal = {}
     for ad, f in (("lig", lambda r: r[3]), ("model", model)):
@@ -2529,7 +2571,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v7.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v8.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2796,6 +2838,8 @@ def profesyonel_sinama(klasor=None):
     # (9) İddaa kart 4.5 kuralının oynanmış maçlarla sınaması
     try:
         sonuc.update(kart_gecmis_sinama(maclar, sezonlar))
+        sonuc.update({"kart_bu_sezon_" + a_[5:]: v_ for a_, v_ in kart_gecmis_sinama(maclar, sezonlar, bu_sezon=True).items()
+                      if a_ in ("kart_test", "kart_hakem", "kart_kalibrasyon", "kart_donus")})
     except Exception as e:
         sonuc["kart_hata"] = f"{type(e).__name__}: {e}"[:200]
     try:
