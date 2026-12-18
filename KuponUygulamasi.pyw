@@ -4592,6 +4592,9 @@ def bacak_ayrinti(detay, m, s):
     return metin + mac_dosyasi(detay, m)
 
 
+IDDAA_OYNANIR = []  # tanı: (bahis sayısı, bültende olmayan, MBS'ye uymayan, olmayanların adları) her kupon için
+
+
 def iddaa_oynanirlik(sec):
     """Kupon İddaa'da bu haliyle oynanabilir mi: her bahis bültende var mı, MBS (en az kaç maçlık kupon) uyuyor mu.
     İddaa bülteni alınamadıysa hiçbir şey yazmaz."""
@@ -4601,6 +4604,7 @@ def iddaa_oynanirlik(sec):
     yok = [f"{m['HomeTeam']} - {m['AwayTeam']}: {s[0]}" for m, s in sec if (mac_no(m), s[0]) not in IDDAA]
     mbs = [(IDDAA[(mac_no(m), s[0])][1], m, s) for m, s in sec if (mac_no(m), s[0]) in IDDAA]
     asan = [(b, m, s) for b, m, s in mbs if b > len(sec)]
+    IDDAA_OYNANIR.append((len(sec), len(yok), len(asan), [s[0] for m, s in sec if (mac_no(m), s[0]) not in IDDAA]))
     if not yok and not asan:
         return ("<p class='fis-not'><small>İddaa'da bu haliyle oynanabilir: bütün bahisler bültende, MBS kuralına "
                 "uyuyor.</small></p>")
@@ -8878,6 +8882,12 @@ def calistir(a):
         print(f"Mantık denetimi: kuponlardaki {sum(len(k_[2]) for _, k_ in kayit if k_)} bahsin {len(denetim_)} "
               "tanesi senaryosuyla çelişiyor ya da gerekçesiz")
         print(f"İddaa'da geride kalan oran: {len(GEC_KALAN)} bahis")
+        if IDDAA_OYNANIR:
+            print(f"İddaa'da oynanırlık: {len(IDDAA_OYNANIR)} kuponun {sum(1 for x in IDDAA_OYNANIR if not x[1] and not x[2])} "
+                  f"tanesi bu haliyle oynanabilir; {sum(x[0] for x in IDDAA_OYNANIR)} bahsin {sum(x[1] for x in IDDAA_OYNANIR)} "
+                  f"tanesi bültende yok, {sum(x[2] for x in IDDAA_OYNANIR)} tanesi MBS'ye uymuyor. Bültende olmayanlar: "
+                  + ", ".join(f"{a_} {n_}" for a_, n_ in __import__('collections').Counter(
+                      " ".join(w for w in ad_.split() if not w.replace('.', '').isdigit()) for x in IDDAA_OYNANIR for ad_ in x[3]).most_common(12)))
         try:
             n_ = bildirimler(kayit, havuz, simdi, a.klasor)
             print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi'}")
