@@ -1780,6 +1780,20 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  f"<li>ortalama <b>%{100 * sum(kap) / len(kap):+.1f}</b></li></ul><p>Aldığımız oran maç başlarken "
                  "düştüyse piyasa da bizim gördüğümüzü görmüş demektir. Profesyonellerin bahis kalitesini ölçtüğü yol "
                  "budur; tuttu-tutmadı sonucundan çok daha az şansa bağlıdır.</p></div>")
+    tum_ = [b for b in tekil_bacaklar(gecmis, simdi) if b.get("sonuc") is not None]
+    if tum_:
+        grup_ = {}
+        for b in tum_:
+            grup_.setdefault(bahis_ailesi(b["ad"]), []).append(b)
+        ozet += ("<div class='karne'><p><b>Bahis türlerine göre karne</b> (son 60 gün, " + str(len(tum_)) + " bahis; tutan "
+                 f"<b>{sum(bool(b['sonuc']) for b in tum_)}</b>)</p><ul>"
+                 + "".join(f"<li>{e(a_)}: {len(v_)} bahsin <b>{sum(bool(b['sonuc']) for b in v_)}</b> tanesi tuttu "
+                           f"(%{100 * sum(bool(b['sonuc']) for b in v_) / len(v_):.0f}"
+                           + (f"; ihtimallere göre beklenen %{100 * sum(b.get('p') or 0 for b in v_) / len(v_):.0f}"
+                              if all(b.get('p') for b in v_) else "") + ")</li>"
+                           for a_, v_ in sorted(grup_.items(), key=lambda z: -len(z[1])))
+                 + "</ul><p>Tutma oranı beklenenin altında kalan ve yatanların çoğu yanlış okuma olan tür, sistem "
+                 "tarafından kuponlarda geri sıraya alınır.</p></div>")
     yatan = [b for b in tekil_bacaklar(gecmis, simdi) if b["sonuc"] is False and b.get("neden")]
     if yatan:
         say = Counter(b["neden"][0] for b in yatan)
@@ -3176,6 +3190,7 @@ def hakem_ekle(gelecek, ham, kod, klasor):
                      f"maç başına {sum(x[1] for x in v) / len(v):.1f} sarı kart; aynı maçlarda ligin ortalaması "
                      f"{sum(x[2] for x in v) / len(v):.1f}.")
             c = hakem_carpani([(x[1], x[2]) for x in v])
+            m["hakem_egilim"] = c  # sayfada gösterim için (tahmine katılmasa da)
             if l in AVRUPA:
                 yazi += " Avrupa maçlarında kart verimiz olmadığı için yüzdeye katılmadı."
             elif uygula(l):
@@ -6237,19 +6252,31 @@ def oyuncu_sekmesi(havuz, stats, detay):
             + (govde or "<p>Şu an oyuncu verisi olan Premier Lig maçı yok.</p>") + "</section>")
 
 
+def hakem_yonu(c):
+    """Hakemin genel kart eğilimi, düz dille."""
+    if not c:
+        return ""
+    if c >= 1.05:
+        return f"<b class='kotu-yazi'>daha çok kart verir</b> (lig ortalamasının %{(c - 1) * 100:.0f} üstü)"
+    if c <= 0.95:
+        return f"<b class='iyi-yazi'>daha az kart verir</b> (lig ortalamasının %{(1 - c) * 100:.0f} altı)"
+    return "lig ortalamasında kart verir"
+
+
 def hakem_sekmesi(havuz, detay):
     e = html.escape
     maclar = "".join(
         f"<li>{e(m['Date'])} {e(m['HomeTeam'])} - {e(m['AwayTeam'])}: <b>{e(m.get('hakem') or 'henüz açıklanmadı')}</b>"
-        + (f" · kart beklentisi %{(m['hakem_carpan'] - 1) * 100:+.0f}" if m.get("hakem_carpan") else "") + "</li>"
+        + (f" · {hakem_yonu(m['hakem_carpan'])}" if m.get("hakem_carpan") else "") + "</li>"
         for m, _ in havuz if m["Div"] == "T1")
     tablo_ = "".join(
         f"<tr><td>{e(h)}</td><td>{n}</td><td>{sari:.1f}</td><td>{kirmizi:.2f}</td><td>{gol:.1f}</td>"
-        f"<td>%{(c - 1) * 100:+.0f}</td></tr>" for h, n, sari, kirmizi, gol, c in detay.hakemler)
+        f"<td>{hakem_yonu(c)}</td></tr>" for h, n, sari, kirmizi, gol, c in detay.hakemler)
     diger = "".join(
         f"<li>{e(m['Date'])} {e(LIGLER.get(m['Div'], m['Div']))}: {e(m['HomeTeam'])} - {e(m['AwayTeam'])}: "
         f"<b>{e(m['hakem'])}</b>"
-        + (f" · kart beklentisi %{(m['hakem_carpan'] - 1) * 100:+.0f}" if m.get("hakem_carpan") else "") + "</li>"
+        + (f" · {hakem_yonu(m.get('hakem_carpan') or m.get('hakem_egilim'))}" if (m.get("hakem_carpan") or m.get("hakem_egilim")) else
+           " · bu sezon yeterli maçı yok") + "</li>"
         for m, _ in sorted(havuz, key=lambda x: (tarih(x[0]["Date"]) or date.max, x[0]["Div"]))
         if m["Div"] != "T1" and m.get("hakem"))
     sinama = HAKEM_BILGI.get("sinama") or {}
@@ -6263,7 +6290,7 @@ def hakem_sekmesi(havuz, detay):
             "az maç yöneten hakemde etki küçük tutulur. 85 maçlık sınamada tahmini biraz iyileştirdi, ama örnek az."
             "</small></p>" + (f"<ul>{maclar}</ul>" if maclar else "<p>Yaklaşan Süper Lig maçı yok.</p>")
             + (f"<p><small>Lig ortalaması maç başına {detay.lig_sari:.1f} sarı.</small></p><div style='overflow-x:auto'>"
-               "<table><tr><th>Hakem</th><th>Maç</th><th>Sarı</th><th>Kırmızı</th><th>Gol</th><th>Etki</th></tr>"
+               "<table><tr><th>Hakem</th><th>Maç</th><th>Sarı</th><th>Kırmızı</th><th>Gol</th><th>Genel eğilim</th></tr>"
                f"{tablo_}</table></div>" if tablo_ else "<p>Hakem verisi alınamadı.</p>") + "</section>"
             + "<section><h2>Diğer liglerin hakemleri</h2>"
             "<p><small>Kaynaklar: İngiltere ve İskoçya için football-data.co.uk, İspanya, İtalya, Almanya, Fransa, Hollanda "
@@ -11024,7 +11051,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612190234"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612190242"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
