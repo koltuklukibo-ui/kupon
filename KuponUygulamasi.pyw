@@ -1899,7 +1899,8 @@ def hareket_sekmesi(havuz, simdi):
     if z_.get("n", 0) >= 300:
         d_n, d_ilk, d_son = z_["degerli"]
         fark_ = d_ilk - d_son
-        hukum = ("İddaa değerli görünen bahislerin oranını sonradan düşürüyor: <b>erken oynamak</b> daha çok kazandırıyor."
+        hukum = ("Hüküm için en az 50 değerli bahis bekleniyor." if d_n < 50 else
+                 "İddaa değerli görünen bahislerin oranını sonradan düşürüyor: <b>erken oynamak</b> daha çok kazandırıyor."
                  if fark_ >= 0.01 else "İddaa değerli görünen bahislerin oranını sonradan yükseltiyor: <b>beklemek</b> daha iyi."
                  if fark_ <= -0.01 else "Erken ya da geç oynamak arasında belirgin fark yok.")
         kart_ = (f" Kart Alt oranları ilk görüldüğü andan maça kadar ortalama %{100 * (z_['kart'][1] - 1):+.1f} değişti "
