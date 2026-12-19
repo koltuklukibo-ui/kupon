@@ -8664,6 +8664,8 @@ IDDAA_P = {}      # (maç no, bahis adı) -> İddaa'nın payı ayıklanmış gü
 IDDAA_KAPSAM = []  # [İddaa'yla eşleşen maç, havuzdaki maç]
 IDDAA_HAM = {}     # maç no -> {"kod|çizgi|seçenek": oran}: eşlemediğimiz pazarlar dahil bütün İddaa oranları
 IDDAA_PAY = {}    # İddaa pazar kodu -> o gün eşleşen maçlardaki payların listesi (1.17 = %17 pay)
+IDDAA_OLAY = {}   # maç no -> (İddaa olay no, İddaa ev adı, İddaa deplasman adı)
+IDDAA_AYR = {}    # maç no -> {"kod|çizgi|seçenek": oran}: maç ayrıntısındaki bütün pazarlar (büyük maçlarda 70+ tür)
 IDDAA_PAZAR_AD = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "Alt/Üst", "2_60": "İlk yarı alt/üst",
                   "2_88": "İlk yarı sonucu", "2_36": "İkinci yarı sonucu", "2_89": "Karşılıklı gol",
                   "2_720": "İlk yarı karşılıklı gol", "2_91": "Tek/çift", "2_603": "Ev sahibi gol alt/üst",
@@ -8755,6 +8757,173 @@ def iddaa_ayrinti(kim):
     return v_ if isinstance(v_, dict) else None
 
 
+def iddaa_ayrinti_topla(klasor):
+    """Eşleşen maçların İddaa ayrıntısı (ek pazarlar). 3 saat önbellekte tutulur; İddaa'ya gereksiz yük binmez."""
+    if klasor or not IDDAA_OLAY:
+        return
+    dosya = veri_klasoru() / "iddaa_ayrinti.json"
+    try:
+        onb = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        onb = {}
+    simdi_ = time.time()
+    gerek = [v[0] for v in IDDAA_OLAY.values() if v[0] and simdi_ - onb.get(str(v[0]), [0])[0] > 3 * 3600]
+
+    def al(kim):
+        try:
+            d_ = iddaa_ayrinti(kim)
+            return kim, {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
+                         for p_ in (d_ or {}).get("m") or [] for o in p_.get("o") or [] if (o.get("odd") or 0) > 1.01}
+        except Exception:
+            return kim, None
+    with ThreadPoolExecutor(4) as ex:
+        for kim, v_ in ex.map(al, gerek):
+            if v_ is not None:
+                onb[str(kim)] = [simdi_, v_]
+    onb = {a_: v_ for a_, v_ in onb.items() if simdi_ - v_[0] < 3 * 86400}
+    try:
+        dosya.write_text(json.dumps(onb), encoding="utf-8")
+    except Exception:
+        pass
+    for mn, (kim, _, _) in IDDAA_OLAY.items():
+        if str(kim) in onb:
+            IDDAA_AYR[mn] = onb[str(kim)][1]
+    print(f"İddaa ayrıntısı: {len(IDDAA_AYR)} maç ({len(gerek)} yeni çekildi); maç başına ortalama "
+          f"{sum(len(v) for v in IDDAA_AYR.values()) / max(1, len(IDDAA_AYR)):.0f} seçenek")
+
+
+def ayrinti_tani(havuz, ham):
+    """Açık arama: ayrıntı pazarlarının kimliği (veriden) ve ilk değer bakışı.
+    (1) "Takım N+" eşik aileleri: ima edilen ortalama, bizim takım beklentileriyle (şut, isabetli şut, faul, korner,
+    sarı kart) maç maç karşılaştırılır. (2) Evet/Hayır pazarları: gol modelindeki aday olaylarla ve ligin kırmızı kart
+    sıklığıyla karşılaştırılır; maçtan maça neredeyse aynı fiyat kaba fiyatlama izidir."""
+    if not IDDAA_AYR:
+        return
+    adaylar_ist = {"şut": ("HS", "AS"), "isabetli şut": ("HST", "AST"), "faul": ("HF", "AF"), "korner": ("HC", "AC"),
+                   "sarı kart": ("HY", "AY")}
+    ort_ = {}
+
+    def takim_ort(lig, t, c_kendi, c_rakip):
+        a_ = (lig, t, c_kendi)
+        if a_ not in ort_:
+            f_, g_ = [], []
+            for r in ham.get(lig, []):
+                if t not in (r["HomeTeam"], r["AwayTeam"]):
+                    continue
+                ev = r["HomeTeam"] == t
+                x, y = sayi(r.get(c_kendi if ev else c_rakip)), sayi(r.get(c_rakip if ev else c_kendi))
+                if x is not None and y is not None:
+                    f_.append(x); g_.append(y)
+            ort_[a_] = (statistics.mean(f_), statistics.mean(g_)) if len(f_) >= 5 else None
+        return ort_[a_]
+
+    def poisson_ust(l, n):
+        return 1 - sum(math.exp(-l) * l ** i / math.factorial(i) for i in range(int(n)))
+
+    aile = {}   # (kod, taraf) -> [(ima ortalama, {aday: beklenti}, [(eşik, oran)], m)]
+    evet = {}   # kod -> [(ima P(evet), m)]
+    for m, _ in havuz:
+        ay_ = IDDAA_AYR.get(mac_no(m))
+        if not ay_:
+            continue
+        _, hn, an = IDDAA_OLAY.get(mac_no(m), (0, "", ""))
+        gruplar = {}
+        for a_, o in ay_.items():
+            kod, cz, sec = a_.split("|", 2)
+            x = re.fullmatch(r"(.+) (\d+)\+", sec)
+            if x and o > 1.01:
+                taraf = "ev" if x.group(1) == hn else "dep" if x.group(1) == an else "toplam" if x.group(1) == "Toplam" else None
+                if taraf:
+                    gruplar.setdefault((kod, taraf), []).append((int(x.group(2)), o))
+            if sec in ("Evet", "Var"):
+                o2 = ay_.get(f"{kod}|{cz}|{'Hayır' if sec == 'Evet' else 'Yok'}")
+                if o2 and o2 > 1.01:
+                    evet.setdefault(f"{kod}|{cz}", []).append(((1 / o) / (1 / o + 1 / o2), m))
+        for (kod, taraf), esik in gruplar.items():
+            if len(esik) < 2:
+                continue
+            q = {n: min(0.97, 0.92 / o) for n, o in esik}
+            lam = min((l / 10 for l in range(5, 800)), key=lambda l: sum((poisson_ust(l, n) - qq) ** 2 for n, qq in q.items()))
+            bek = {}
+            for ad_, (c1, c2) in adaylar_ist.items():
+                e_, d_ = takim_ort(m["Div"], m["HomeTeam"], c1, c2), takim_ort(m["Div"], m["AwayTeam"], c1, c2)
+                if e_ and d_:
+                    ev_b, dep_b = (e_[0] + d_[1]) / 2, (d_[0] + e_[1]) / 2
+                    bek[ad_] = ev_b if taraf == "ev" else dep_b if taraf == "dep" else ev_b + dep_b
+            aile.setdefault((kod, taraf), []).append((lam, bek, esik, m))
+    satir_ = []
+    for (kod, taraf), v_ in sorted(aile.items()):
+        if len(v_) < 4:
+            continue
+        en_ = None
+        for ad_ in adaylar_ist:
+            xs = [(l, b[ad_]) for l, b, _, _ in v_ if ad_ in b]
+            if len(xs) < 4:
+                continue
+            try:
+                r_ = statistics.correlation([a for a, _ in xs], [b for _, b in xs])
+            except Exception:
+                continue
+            oran_ = statistics.mean(a for a, _ in xs) / max(0.1, statistics.mean(b for _, b in xs))
+            puan_ = r_ - abs(math.log(oran_))
+            if en_ is None or puan_ > en_[0]:
+                en_ = (puan_, ad_, r_, oran_)
+        if en_:
+            satir_.append(f"{kod} {taraf}: {len(v_)} maç, ima ort. {statistics.mean(l for l, *_ in v_):.1f} -> {en_[1]} "
+                          f"(ilişki {en_[2]:.2f}, ima/bizim {en_[3]:.2f})")
+    if satir_:
+        print("Ayrıntı tanısı - eşik aileleri: " + " | ".join(satir_))
+    # Evet/Hayır: gol modelinin aday olayları ve kırmızı kart
+    aday_olay = {"iki yarıda da gol": lambda h, a, x, y: x + y > 0 and h + a - x - y > 0,
+                 "ev iki yarıda gol atar": lambda h, a, x, y: x > 0 and h - x > 0,
+                 "dep iki yarıda gol atar": lambda h, a, x, y: y > 0 and a - y > 0,
+                 "ev gol yemeden kazanır": lambda h, a, x, y: h > a and a == 0,
+                 "dep gol yemeden kazanır": lambda h, a, x, y: a > h and h == 0,
+                 "ev bir yarıyı kazanır": lambda h, a, x, y: x > y or h - x > a - y,
+                 "dep bir yarıyı kazanır": lambda h, a, x, y: y > x or a - y > h - x,
+                 "iki yarıda da KG": lambda h, a, x, y: x and y and h - x and a - y,
+                 "ev geriden gelip kazanır": lambda h, a, x, y: y > x and h > a,
+                 "dep geriden gelip kazanır": lambda h, a, x, y: x > y and a > h}
+    kir = {}
+    for lig, v_ in ham.items():
+        k_ = [sayi(r.get("HR")) + sayi(r.get("AR")) > 0 for r in v_ if sayi(r.get("HR")) is not None and sayi(r.get("AR")) is not None]
+        if len(k_) >= 40:
+            kir[lig] = sum(k_) / len(k_)
+    satir_ = []
+    for kod, v_ in sorted(evet.items(), key=lambda z: -len(z[1])):
+        if len(v_) < 5:
+            continue
+        ps = [p for p, _ in v_]
+        sonuc_ = []
+        for ad_, f in aday_olay.items():
+            xs = []
+            for p, m in v_:
+                l_ = piyasa_beklentisi(m) if m.get("oran") else None
+                if l_:
+                    D = skor_dagilimi(l_[0], l_[1], detay_yari_payi_varsayilan(m))
+                    xs.append((p, sum(q for sk, q in D.items() if f(*sk)) / (sum(D.values()) or 1)))
+            if len(xs) >= 5:
+                try:
+                    sonuc_.append((statistics.correlation([a for a, _ in xs], [b for _, b in xs]),
+                                   statistics.mean(abs(a - b) for a, b in xs), ad_))
+                except Exception:
+                    pass
+        kx = [(p, kir[m["Div"]]) for p, m in v_ if m["Div"] in kir]
+        kir_ = ""
+        if len(kx) >= 5:
+            try:
+                kir_ = (f"; kırmızı kart: ligin sıklığı ort. %{100 * statistics.mean(b for _, b in kx):.0f}, "
+                        f"ilişki {statistics.correlation([a for a, _ in kx], [b for _, b in kx]):.2f}")
+            except Exception:
+                kir_ = f"; kırmızı kart: ligin sıklığı ort. %{100 * statistics.mean(b for _, b in kx):.0f}"
+        en_ = max(sonuc_) if sonuc_ else None
+        satir_.append(f"{kod}: {len(v_)} maç, ima P(evet) ort. %{100 * statistics.mean(ps):.0f} yayılım "
+                      f"{100 * statistics.pstdev(ps):.1f}" + (f"; en yakın gol olayı '{en_[2]}' ilişki {en_[0]:.2f}, fark "
+                                                             f"{100 * en_[1]:.1f} puan" if en_ else "") + kir_)
+    if satir_:
+        print("Ayrıntı tanısı - evet/hayır: " + " | ".join(satir_))
+
+
 def iddaa_pazar_sayimi(olaylar):
     """Açık arama: bütün bültende hangi pazar türleri var, hangisi maçtan maça neredeyse aynı fiyatlanıyor (kart
     gibi kaba fiyatlama izi: payı ayıklanmış ihtimalin maçlar arası yayılımı küçük). Büyük maçların ek pazarları için
@@ -8800,6 +8969,8 @@ def iddaa_esle(havuz, klasor):
     IDDAA.clear()
     IDDAA_MAC.clear()
     IDDAA_HAM.clear()
+    IDDAA_OLAY.clear()
+    IDDAA_AYR.clear()
     IDDAA_P.clear()
     IDDAA_PAY.clear()
     try:
@@ -8835,6 +9006,7 @@ def iddaa_esle(havuz, klasor):
                 DENETIM["oranları tutmayan İddaa eşleşmesi"] += 1
                 continue
         IDDAA_MAC[mac_no(m)] = f"{en.get('hn')} - {en.get('an')}"
+        IDDAA_OLAY[mac_no(m)] = (en.get("i"), en.get("hn", ""), en.get("an", ""))
         IDDAA_HAM[mac_no(m)] = {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
                                 for p_ in en.get("m") or [] for o in p_.get("o") or [] if (o.get("odd") or 0) > 1.01}
         IDDAA_HAM[mac_no(m)].update({f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|MBS": p_.get("mbc") or en.get("mbc") or 1
@@ -11048,6 +11220,10 @@ def calistir(a):
         print(f"İlk yarı gölge sınaması okunamadı: {h}")
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
+    try:
+        iddaa_ayrinti_topla(a.klasor)
+    except Exception as h:
+        print(f"İddaa ayrıntısı alınamadı: {type(h).__name__}: {h}")
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
     if keskin_ and not a.klasor:
         ok, bilgi = keskin_dogrula(keskin_)
@@ -11082,6 +11258,10 @@ def calistir(a):
         iddaa_deger(havuz, ham, a.klasor, simdi)
     except Exception as h:
         UYARILAR.append(f"İddaa değer ölçümü yapılamadı: {h}")
+    try:  # açık arama: maç ayrıntısındaki ek pazarların kimliği ve ilk değer bakışı
+        ayrinti_tani(havuz, ham)
+    except Exception as h:
+        print(f"Ayrıntı tanısı yapılamadı: {type(h).__name__}: {h}")
     try:  # kârlı İddaa kart bahisleri kuponlara girer (kullanıcı kararı)
         havuz = kart_secenekleri_ekle(havuz)
         if KART_FIRSAT:
@@ -11306,7 +11486,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191324"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191332"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
