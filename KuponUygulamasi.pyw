@@ -5645,6 +5645,7 @@ function secenekler(dugme){
 KENDI = """<section id='kendi'><h2>Kuponum</h2>
 <p><small>Bir maç seç, bahis ara ve <b>Ekle</b>'ye bas, ya da Kuponlar sekmesinden hazır kuponu al. Her maçtan tek
 bahis alınır. İddaa'daki oranı yazıp <b>Oynadım</b> dersen takibe girer.</small></p>
+<div class='lig-sec' role='tablist' aria-label='Lig grubu'><button type='button' data-g='1' role='tab'>5 büyük + Süper Lig</button><button type='button' data-g='0' role='tab'>Diğer ligler</button></div>
 <input id='ktakim' type='search' placeholder='Takım ara (ör. Walsall)' aria-label='Takım ara'>
 <select id='kmac'></select> <input id='kara' placeholder='Ara: korner, gol, kart, takım...'>
 <div id='sepet'></div><div id='kliste'></div></section>
@@ -5665,16 +5666,24 @@ KENDI_BETIK = """
  sepet=oku('sepet',{}); kayit=oku('oynanan',[]);
  Object.keys(sepet).forEach(function(k){if(!VERI[k]||!MACLAR[k]||sepet[k].mac!==MACLAR[k]) delete sepet[k]});
  function sade(x){return String(x).toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i')}
+ var GRP=(typeof MACGRUP!=='undefined')?MACGRUP:{}, grup=Object.keys(MACLAR).some(function(k){return GRP[k]===1})?1:0;
+ var ligDugme=document.querySelectorAll('.lig-sec button');
+ function uyan(k,q){return (GRP[k]===1?1:0)===grup && (!q||sade(MACLAR[k]).indexOf(q)>=0)}
  function maclariDiz(q){
   var once=mac.value; mac.innerHTML=''; var n=0;
-  Object.keys(MACLAR).forEach(function(k){if(q&&sade(MACLAR[k]).indexOf(q)<0)return;
+  if(q && !Object.keys(MACLAR).some(function(k){return uyan(k,q)}) &&
+     Object.keys(MACLAR).some(function(k){return (GRP[k]===1?1:0)!==grup && sade(MACLAR[k]).indexOf(q)>=0})) grup=1-grup;  // aranan takım öbür sekmedeyse oraya geç
+  ligDugme.forEach(function(b){var s=+b.dataset.g===grup; b.classList.toggle('secili',s); b.setAttribute('aria-selected',s)});
+  Object.keys(MACLAR).forEach(function(k){if(!uyan(k,q))return;
    var o=document.createElement('option');o.value=k;o.textContent=MACLAR[k];mac.appendChild(o);n++});
-  if(!n){var o=document.createElement('option');o.value='';o.textContent='Bu takımın maçı yok';mac.appendChild(o)}
+  if(!n){var o=document.createElement('option');o.value='';o.textContent=q?'Bu takımın maçı yok':'Bu grupta maç yok';mac.appendChild(o)}
   if(mac.value!==once) mac.dispatchEvent(new Event('change'));
  }
- maclariDiz('');
  var takimAra=document.getElementById('ktakim');
- if(takimAra) takimAra.oninput=function(){maclariDiz(sade(takimAra.value.trim()))};
+ function aranan(){return takimAra?sade(takimAra.value.trim()):''}
+ ligDugme.forEach(function(b){b.onclick=function(){grup=+b.dataset.g; maclariDiz(aranan())}});
+ maclariDiz('');
+ if(takimAra) takimAra.oninput=function(){maclariDiz(aranan())};
  function el(ad,yazi){var x=document.createElement(ad); if(yazi!==undefined)x.textContent=yazi; return x}
  function sayiya(x){return parseFloat(String(x||'').replace(',','.'))}
  function sakla(){yaz_('sepet',sepet)}
@@ -6351,6 +6360,10 @@ STIL = """
  --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
+.lig-sec{display:flex;gap:6px;margin:10px 0 8px}
+.lig-sec button{flex:1;padding:9px 10px;border-radius:11px;border:1px solid var(--cizgi);background:var(--yuzey);color:var(--metin2);font:600 13.5px var(--govde);cursor:pointer}
+.lig-sec button.secili{background:var(--vurgu);border-color:var(--vurgu);color:var(--ana-yazi)}
+.lig-sec button:focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
 .kart-neden{display:block;color:var(--soluk);font-size:12.5px;line-height:1.4;margin-top:4px;max-width:46ch}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font-family:var(--govde);font-size:16px;line-height:1.55;color:var(--yazi);background:var(--zemin);min-height:100vh;
@@ -11058,7 +11071,7 @@ def calistir(a):
                    for k, ad in SEKMELER)
     sekmeler = "".join(f"<div class='sekme' id='s-{k}'{'' if k == 'kupon' else ' hidden'}>{icerik[k]}</div>"
                        for k, _ in SEKMELER)
-    betik_ek = js("KIMLIK", kimlik) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
+    betik_ek = js("KIMLIK", kimlik) + js("MACGRUP", {mac_no(m): int(m["Div"] in BUYUK) for m, _ in havuz}) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
     betik = betik_ek + f"var IDDAA_VAR={'true' if IDDAA_MAC else 'false'};" + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK
     uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
@@ -11082,7 +11095,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191312"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191314"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
