@@ -2633,6 +2633,47 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=
     kadarki kart eğilimi. Takım/hakem ağırlıkları ilk sezonlarda ayarlanır, son 2 sezonda sınanır. İddaa oranları
     bugünkü ortanca (Alt 1.65, Üst 1.67) varsayılır; asıl ölçü ise tahmin edilen ihtimalin gerçekleşip gerçekleşmediği."""
     km = sorted((z for z in maclar if z.get("kart") is not None), key=lambda z: z["t"])
+    # yeni etkenler için takvim ve o güne kadarki puan durumu (fikstür önceden bellidir; puanlar yalnız önceki maçlardan)
+    takvim, uclar, sira_on = {}, {}, {}
+    for z in sorted(maclar, key=lambda z: z["t"]):
+        for t_ in (z["ev"], z["dep"]):
+            takvim.setdefault((z["s"], z["l"], t_), []).append(z["t"])
+        u_ = uclar.setdefault((z["s"], z["l"]), [z["t"], z["t"], set()])
+        u_[1] = z["t"]; u_[2].update((z["ev"], z["dep"]))
+    puan_ = {}
+    for z in sorted(maclar, key=lambda z: z["t"]):
+        tab = puan_.setdefault((z["s"], z["l"]), {})
+        sirali = sorted(tab, key=lambda t_: -tab[t_])
+        n_t = len(uclar[(z["s"], z["l"])][2])
+        poz = lambda t_: (sirali.index(t_) + 1) if t_ in tab else (n_t + 1) / 2
+        sira_on[id(z)] = (poz(z["ev"]), poz(z["dep"]), n_t, len(tab) >= n_t * 0.8)
+        tab[z["ev"]] = tab.get(z["ev"], 0) + (3 if z["h"] > z["a"] else 1 if z["h"] == z["a"] else 0)
+        tab[z["dep"]] = tab.get(z["dep"], 0) + (3 if z["a"] > z["h"] else 1 if z["h"] == z["a"] else 0)
+
+    def ara_(z, t_, yon):
+        g_ = takvim.get((z["s"], z["l"], t_), [])
+        i_ = g_.index(z["t"]) if z["t"] in g_ else None
+        if i_ is None:
+            return None
+        j_ = i_ + yon
+        return abs((g_[j_] - z["t"]).days) if 0 <= j_ < len(g_) else None
+
+    def etkenler(z):
+        sn = [x for x in (ara_(z, z["ev"], 1), ara_(z, z["dep"], 1)) if x is not None]
+        on = [x for x in (ara_(z, z["ev"], -1), ara_(z, z["dep"], -1)) if x is not None]
+        b_, s_, _ = uclar[(z["s"], z["l"])]
+        evre = (z["t"] - b_).days / max(1, (s_ - b_).days)
+        pe, pd, n_t, dolu = sira_on[id(z)]
+        uc = lambda p: p <= 2 or p >= n_t - 2
+        saat = int(z["saat"][:2]) if z.get("saat", "")[:2].isdigit() else None
+        return {"kış arası öncesi": bool(sn) and min(sn) >= 18, "milli ara öncesi": bool(sn) and 11 <= min(sn) <= 17,
+                "aradan dönüş": bool(on) and min(on) >= 11, "sıkışık fikstür": bool(on) and min(on) <= 3,
+                "sezon başı": evre < 0.15, "sezon sonu": evre > 0.85,
+                "baskı (son dönem, üst/alt sıra)": evre > 0.6 and dolu and (uc(pe) or uc(pd)),
+                "önemsiz maç (son dönem, orta sıra)": evre > 0.8 and dolu and not uc(pe) and not uc(pd)
+                and 4 < pe < n_t - 3 and 4 < pd < n_t - 3,
+                "yakın sıra": dolu and abs(pe - pd) <= 2, "akşam (19+)": saat is not None and saat >= 19,
+                "öğlen (15 öncesi)": saat is not None and saat < 15, "hafta içi": z["t"].weekday() in (1, 2, 3)}
     ls = {}
     alt_ = lambda z: 1 - _kart_ust(z["kart"], z.get("kirmizi") or 0, 4.5, q)  # İddaa kuralıyla Alt (kesirli)
     for z in km:
@@ -2670,7 +2711,8 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=
             lf = math.log(egilim(tf, (s_, l_, z["ev"]), ok and ok + (z["ev"],), 6)) + math.log(egilim(tf, (s_, l_, z["dep"]), ok and ok + (z["dep"],), 6))
         if p_lig is not None:
             satir.append((s_, l_, lam, p_lig, math.log(r_e) + math.log(r_d), math.log(r_h) if r_h else 0.0,
-                          r_h is not None, alt_(z), lf, abs(z["p"][0] - z["p"][2]), (z["pu"] if z.get("pu") else 0.5) - 0.5))
+                          r_h is not None, alt_(z), lf, abs(z["p"][0] - z["p"][2]), (z["pu"] if z.get("pu") else 0.5) - 0.5,
+                          etkenler(z)))
         if z.get("faul") is not None:
             f_[0] += 1; f_[1] += z["faul"]
             for a_ in ((s_, l_, z["ev"]), (s_, l_, z["dep"])):
@@ -2732,6 +2774,27 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=
     sonuc["kart_lig_test"] = {l_: (len(v_), round(sum(r[3] for r in v_) / len(v_), 3), round(sum(r[7] for r in v_) / len(v_), 3))
                               for l_ in sorted({r[1] for r in test}) if len(v_ := [r for r in test if r[1] == l_]) >= 50}
     sonuc["kart_siklik"] = {f"{l_}|{s_}": round(v[2] / v[0], 3) for (l_, s_), v in ls.items() if v[0] >= 100}
+    if bu_sezon:
+        # yeni etkenler: modelin tahminine göre artık (gerçek Alt - tahmin); ilk 3 ve son 2 sezon ayrı; z = artık / sapma
+        adlar_ = list(satir[0][11]) if satir else []
+        tablo_ = {}
+        for ad_ in adlar_:
+            hucre = []
+            for grup in (egit, test):
+                v_ = [r for r in grup if r[11][ad_]]
+                if len(v_) < 30:
+                    hucre.append(None)
+                    continue
+                ps_ = [model(r) for r in v_]
+                art = sum(r[7] for r in v_) - sum(ps_)
+                hucre.append((len(v_), round(100 * art / len(v_), 1), round(art / math.sqrt(max(1e-9, sum(p * (1 - p) for p in ps_))), 1)))
+            tablo_[ad_] = hucre
+        sonuc["kart_etken"] = tablo_
+        oz2 = lambda r: oz(r) + [float(r[11][a_]) for a_ in adlar_]
+        w2 = _lojistik_cok([oz2(r) for r in egit], [r[7] for r in egit])
+        sonuc["kart_etken_model"] = {"kayip_eski": round(kayip([model(r) for r in test], ys), 4),
+                                     "kayip_yeni": round(kayip([sig(w2, oz2(r)) for r in test], ys), 4),
+                                     "katsayi": {a_: round(c_, 3) for a_, c_ in zip(adlar_, w2[7:])}}
     return sonuc
 
 
@@ -2740,7 +2803,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v10.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v11.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2777,6 +2840,7 @@ def profesyonel_sinama(klasor=None):
                                "p": arindir(o), "pu": arindir(g)[0] if all(g) and all(v > 1 for v in g) else None,
                                "hst": sayi(x.get("HST")), "ast": sayi(x.get("AST")),
                                "hth": sayi(x.get("HTHG")), "hta": sayi(x.get("HTAG")), "hakem": (x.get("Referee") or "").strip(),
+                               "saat": (x.get("Time") or "").strip(),
                                "faul": sayi(x.get("HF")) + sayi(x.get("AF")) if sayi(x.get("HF")) is not None and sayi(x.get("AF")) is not None else None,
                                "kirmizi": (sayi(x.get("HR")) or 0) + (sayi(x.get("AR")) or 0),
                                "kart": (sayi(x.get("HY")) + sayi(x.get("AY")) + 2 * (sayi(x.get("HR")) + sayi(x.get("AR"))))
@@ -3014,7 +3078,7 @@ def profesyonel_sinama(klasor=None):
     try:
         sonuc.update(kart_gecmis_sinama(maclar, sezonlar))
         sonuc.update({"kart_bu_sezon_" + a_[5:]: v_ for a_, v_ in kart_gecmis_sinama(maclar, sezonlar, bu_sezon=True).items()
-                      if a_ in ("kart_test", "kart_hakem", "kart_kalibrasyon", "kart_donus")})
+                      if a_ in ("kart_test", "kart_hakem", "kart_kalibrasyon", "kart_donus", "kart_etken", "kart_etken_model")})
         # en kötü durum: verideki her kırmızı ikinci sarıdan (İddaa'da 1 fazla sayılır)
         sonuc.update({"kart_kotu_" + a_[5:]: v_ for a_, v_ in kart_gecmis_sinama(maclar, sezonlar, bu_sezon=True, q=1.0).items()
                       if a_ in ("kart_test", "kart_donus")})
@@ -8589,6 +8653,46 @@ def _sov(x):
         return str(x or "")
 
 
+def iddaa_pazar_sayimi(olaylar):
+    """Açık arama: bütün bültende hangi pazar türleri var, hangisi maçtan maça neredeyse aynı fiyatlanıyor (kart
+    gibi kaba fiyatlama izi: payı ayıklanmış ihtimalin maçlar arası yayılımı küçük). Büyük maçların ek pazarları için
+    ayrıntı adresleri de yoklanır."""
+    say, ornek, p0, pay_ = Counter(), {}, {}, {}
+    for e in olaylar:
+        for p_ in e.get("m") or []:
+            kod = f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}"
+            o_ = [(o.get("n"), o.get("odd") or 0) for o in p_.get("o") or []]
+            if len(o_) < 2 or any(x <= 1.01 for _, x in o_):
+                continue
+            say[kod] += 1
+            ornek.setdefault(kod, [n for n, _ in o_][:6])
+            ters = [1 / x for _, x in o_]
+            p0.setdefault(kod, []).append(ters[0] / sum(ters))
+            pay_.setdefault(kod, []).append(sum(ters))
+    print(f"Pazar sayımı: {len(olaylar)} maç; maç başına pazar ort. {sum(len(e.get('m') or []) for e in olaylar) / max(1, len(olaylar)):.1f}, "
+          f"en çok {max((len(e.get('m') or []) for e in olaylar), default=0)}; olay alanları: {sorted((olaylar[0] if olaylar else {}).keys())}")
+    print("Pazar sayımı (kod|çizgi: maç, seçenekler, pay, ilk seçeneğin ihtimal ort./yayılım): " + " | ".join(
+        f"{kod}: {n}, {ornek[kod]}, %{100 * (statistics.median(pay_[kod]) - 1):.0f}, "
+        f"%{100 * statistics.mean(p0[kod]):.0f}/{100 * (statistics.pstdev(p0[kod]) if len(p0[kod]) > 1 else 0):.1f}"
+        for kod, n in say.most_common() if n >= 3))
+    if olaylar:  # büyük maçın ayrıntısında bültende görünmeyen pazar var mı
+        en = max(olaylar, key=lambda e: len(e.get("m") or []))
+        kim = en.get("i") or en.get("id") or en.get("ei")
+        bilinen = {f"{p_.get('t')}_{p_.get('st')}" for e in olaylar for p_ in e.get("m") or []}
+        for yol in (f"event/{kim}", f"events/{kim}", f"events?st=1&type=1&version=0", f"event-detail?eventId={kim}"):
+            try:
+                istek = urllib.request.Request(f"{IDDAA_SITE}/{yol}", headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+                with urllib.request.urlopen(istek, timeout=15) as r:
+                    d_ = json.loads(r.read())
+                v_ = d_.get("data") if isinstance(d_, dict) else None
+                evs = (v_.get("events") if isinstance(v_, dict) and "events" in v_ else [v_] if isinstance(v_, dict) else v_) or []
+                kodlar = {f"{p_.get('t')}_{p_.get('st')}" for e in evs if isinstance(e, dict) for p_ in e.get("m") or []}
+                print(f"Pazar sayımı - ayrıntı yolu {yol.split('?')[0]}: {len(evs)} olay, {len(kodlar)} pazar türü; bültende olmayan: "
+                      f"{sorted(kodlar - bilinen)[:30]}")
+            except Exception as h:
+                print(f"Pazar sayımı - ayrıntı yolu {yol.split('?')[0]}: {type(h).__name__} {str(h)[:60]}")
+
+
 def iddaa_esle(havuz, klasor):
     """Maçlarımızı İddaa bültenindeki maçlarla eşler ve her bahsin İddaa oranını bulur."""
     IDDAA.clear()
@@ -8598,6 +8702,11 @@ def iddaa_esle(havuz, klasor):
     IDDAA_PAY.clear()
     try:
         olaylar = iddaa_bulteni(klasor)
+        if not klasor:
+            try:
+                iddaa_pazar_sayimi(olaylar)
+            except Exception as h_:
+                print(f"Pazar sayımı yapılamadı: {type(h_).__name__}: {h_}")
     except Exception as h:
         if not klasor or (Path(klasor) / "iddaa_events.json").exists():
             UYARILAR.append("İddaa oranları alınamadı; iddaa.com yalnızca Türkiye'den erişime açık olabilir. "
@@ -11095,7 +11204,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191314"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191316"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
