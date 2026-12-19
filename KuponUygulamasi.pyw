@@ -1465,6 +1465,9 @@ def bahis_sonucu(ad, r):
         if None in k_:
             return None
         say = k_[0] + k_[1] + 2 * (k_[2] + k_[3])
+        u_ = _kart_ust(say, k_[2] + k_[3], float(x_[1]), 1.0)
+        if 0 < u_ and say <= float(x_[1]):
+            return False  # kırmızı ikinci sarıdan mı belli değil: hangi taraf olursa olsun kaybetmiş sayılır (temkin)
         return (say > float(x_[1])) == (x_[2] == "Üst")
     if ad == IKI_YARI:
         return None if x is None or y is None else x > 0 and y > 0 and h > x and a > y
@@ -1882,6 +1885,10 @@ def hareket_sekmesi(havuz, simdi):
         olcum = (f"Şu ana kadar {n_} maç sonuçlandı; İddaa kuralıyla (sarı 1, kırmızı 2) Alt 100 TL'den "
                  f"{100 * KART_DURUM['alt']:.0f} TL, Üst {100 * KART_DURUM['ust']:.0f} TL döndü."
                  if n_ else "Henüz sonuçlanan maç yok.")
+        if KART_DURUM.get("sn"):
+            olcum += (f" Sistemin seçtiği {KART_DURUM['sn']} kart bahsi %{100 * KART_DURUM['sisabet']:.0f} tuttu (beklenen "
+                      f"%{100 * KART_DURUM['sp']:.0f}); seçildiği andaki İddaa oranıyla 100 TL'den {100 * KART_DURUM['sdon']:.0f} TL döndü. "
+                      "İkinci sarıdan gelen kırmızının belirsiz kaldığı maçlar kaybedilmiş sayılır.")
         bolum.append("<section><h2>İddaa kart 4.5 fırsatları</h2><p><small>İddaa toplam kart pazarını "
                      "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) hemen her ligde yaklaşık yarı yarıya "
                      "fiyatlıyor; oysa bu sezon 4.5 üstü kart, Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı. "
@@ -2605,16 +2612,17 @@ def iddaa_kor_nokta_sinama(maclar, sezonlar, pay=0.445):
     return {"kor_nokta": sonuc, "kor_nokta_mac": sayac, "kor_nokta_kutu": len(dag_on)}
 
 
-def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=False):
+def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=False, q=0.5):
     """İddaa 'Toplam kart 4.5' kuralını geçmiş sezonların oynanmış maçlarıyla sınar. Her maçta yalnız o güne kadar
     bilinenler kullanılır: önceki sezonun lig sıklığı + bu sezonun o güne kadarki maçları, iki takımın ve hakemin o güne
     kadarki kart eğilimi. Takım/hakem ağırlıkları ilk sezonlarda ayarlanır, son 2 sezonda sınanır. İddaa oranları
     bugünkü ortanca (Alt 1.65, Üst 1.67) varsayılır; asıl ölçü ise tahmin edilen ihtimalin gerçekleşip gerçekleşmediği."""
     km = sorted((z for z in maclar if z.get("kart") is not None), key=lambda z: z["t"])
     ls = {}
+    alt_ = lambda z: 1 - _kart_ust(z["kart"], z.get("kirmizi") or 0, 4.5, q)  # İddaa kuralıyla Alt (kesirli)
     for z in km:
         v = ls.setdefault((z["l"], z["s"]), [0, 0.0, 0])
-        v[0] += 1; v[1] += z["kart"]; v[2] += z["kart"] < 4.5
+        v[0] += 1; v[1] += z["kart"]; v[2] += alt_(z)
     canli, takim, hakem, satir, fl, tf = {}, {}, {}, [], {}, {}
     for z in km:
         l_, s_ = z["l"], z["s"]
@@ -2647,12 +2655,12 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=
             lf = math.log(egilim(tf, (s_, l_, z["ev"]), ok and ok + (z["ev"],), 6)) + math.log(egilim(tf, (s_, l_, z["dep"]), ok and ok + (z["dep"],), 6))
         if p_lig is not None:
             satir.append((s_, l_, lam, p_lig, math.log(r_e) + math.log(r_d), math.log(r_h) if r_h else 0.0,
-                          r_h is not None, z["kart"] < 4.5, lf, abs(z["p"][0] - z["p"][2]), (z["pu"] if z.get("pu") else 0.5) - 0.5))
+                          r_h is not None, alt_(z), lf, abs(z["p"][0] - z["p"][2]), (z["pu"] if z.get("pu") else 0.5) - 0.5))
         if z.get("faul") is not None:
             f_[0] += 1; f_[1] += z["faul"]
             for a_ in ((s_, l_, z["ev"]), (s_, l_, z["dep"])):
                 v = tf.setdefault(a_, [0, 0.0]); v[0] += 1; v[1] += z["faul"] / lam_f
-        c[0] += 1; c[1] += z["kart"]; c[2] += z["kart"] < 4.5
+        c[0] += 1; c[1] += z["kart"]; c[2] += alt_(z)
         oran_ = z["kart"] / max(lam, 0.5)
         for a_ in ((s_, l_, z["ev"]), (s_, l_, z["dep"])):
             v = takim.setdefault(a_, [0, 0.0]); v[0] += 1; v[1] += oran_
@@ -2699,7 +2707,7 @@ def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=
             for r in test:
                 ps_ = [p if taraf == "Alt" else 1 - p for p in f(r)]
                 if sum(ps_) / len(ps_) * o_ >= 1.05 and min(ps_) * o_ >= 1.0:
-                    sec.append((r[7] if taraf == "Alt" else not r[7], r[1]))
+                    sec.append((r[7] if taraf == "Alt" else 1 - r[7], r[1]))
             if sec:
                 isabet = sum(g for g, _ in sec) / len(sec)
                 donus[f"{ad} {taraf}"] = (len(sec), round(isabet, 3), round(isabet * o_, 3),
@@ -2717,7 +2725,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v9.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v10.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2755,6 +2763,7 @@ def profesyonel_sinama(klasor=None):
                                "hst": sayi(x.get("HST")), "ast": sayi(x.get("AST")),
                                "hth": sayi(x.get("HTHG")), "hta": sayi(x.get("HTAG")), "hakem": (x.get("Referee") or "").strip(),
                                "faul": sayi(x.get("HF")) + sayi(x.get("AF")) if sayi(x.get("HF")) is not None and sayi(x.get("AF")) is not None else None,
+                               "kirmizi": (sayi(x.get("HR")) or 0) + (sayi(x.get("AR")) or 0),
                                "kart": (sayi(x.get("HY")) + sayi(x.get("AY")) + 2 * (sayi(x.get("HR")) + sayi(x.get("AR"))))
                                if None not in (sayi(x.get("HY")), sayi(x.get("AY")), sayi(x.get("HR")), sayi(x.get("AR"))) else None})
     if len(maclar) < 3000:
@@ -2991,6 +3000,9 @@ def profesyonel_sinama(klasor=None):
         sonuc.update(kart_gecmis_sinama(maclar, sezonlar))
         sonuc.update({"kart_bu_sezon_" + a_[5:]: v_ for a_, v_ in kart_gecmis_sinama(maclar, sezonlar, bu_sezon=True).items()
                       if a_ in ("kart_test", "kart_hakem", "kart_kalibrasyon", "kart_donus")})
+        # en kötü durum: verideki her kırmızı ikinci sarıdan (İddaa'da 1 fazla sayılır)
+        sonuc.update({"kart_kotu_" + a_[5:]: v_ for a_, v_ in kart_gecmis_sinama(maclar, sezonlar, bu_sezon=True, q=1.0).items()
+                      if a_ in ("kart_test", "kart_donus")})
     except Exception as e:
         sonuc["kart_hata"] = f"{type(e).__name__}: {e}"[:200]
     try:
@@ -4155,7 +4167,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 o, p, c = secenek[1], secenek[2], secenek[5]
                 t = oran * o
                 # kart bahsi sınırı: gerçek sonuçlar bulguyu doğrularsa (80+ maçta Alt kârlı) kuponda 3 kart bahsi olabilir
-                lim_ = sinir + (1 if c == KART and KART_DURUM.get("n", 0) >= 80 and KART_DURUM.get("alt", 0) >= 1.0 else 0)
+                lim_ = sinir + (1 if c == KART and KART_DURUM.get("sn", 0) >= 60 and KART_DURUM.get("sdon", 0) >= 1.0 else 0)
                 if t > ust or sayac[c] >= lim_ or (secenek[7] and sayac[5] >= tah_sinir):
                     continue
                 yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(secenek[7]),)
@@ -9245,6 +9257,11 @@ def kart_secenekleri_ekle(havuz):
     ortalamasıyla 100 TL'den 105+ dönüş ve hiçbir tahmin zarar demiyor. İhtimal olarak tahminlerin ortalaması kullanılır."""
     if not KART_FIRSAT:
         return havuz
+    if KART_DURUM.get("sn", 0) >= 60 and KART_DURUM.get("sdon", 1) < 0.97:
+        # emniyet: sistemin seçtiği kart bahisleri 60+ maçta gerçekte zarar ettirdiyse açık kapanmış ya da yokmuş demektir
+        print(f"Kart bahisleri kuponlara alınmadı: seçilen {KART_DURUM['sn']} bahis 100 TL'den {100 * KART_DURUM['sdon']:.0f} TL döndü")
+        KART_FIRSAT.clear()
+        return havuz
     if KART_DURUM.get("n", 0) >= 80 and KART_DURUM.get("alt", 1) < 0.97:
         # emniyet: gerçek sonuçlarda İddaa kart Alt'ı 100 TL'den 97'nin altında döndüyse bulgu tutmuyor demektir
         print(f"Kart bahisleri kuponlara alınmadı: {KART_DURUM['n']} maçta Alt gerçekte 100 TL'den {100 * KART_DURUM['alt']:.0f} TL döndü")
@@ -9266,13 +9283,14 @@ def kart_secenekleri_ekle(havuz):
                      "%26'sında, İspanya'da %55'inde çıktı. Kart modeli takımların kart ve faul eğilimine, hakeme ve maçın "
                      "dengesine bakıyor; geçmiş 2 sezonda bu kuralla seçilen Alt bahisleri %70 tuttu.")
             v = [s for s in v if s[0] != ad]
-            v.append((ad, o_, p, "kart", neden, KART, p, False, ps.get("kart modeli", p), ps.get("Pinnacle", ps.get("lig sıklığı", p))))
+            # kart kararı zaten "hiçbir tahmin zarar demiyor" şartıyla verildi: tutarlılık denetimine en temkinli tahmin gider
+            v.append((ad, o_, p, "kart", neden, KART, p, False, min(ps.values()), min(ps.values())))
             IDDAA[(mac_no(m), ad)] = (o_, IDDAA_HAM.get(mac_no(m), {}).get("2_49|4.5|MBS", 1) or 1)
         yeni.append((m, v))
     return yeni
 
 
-def kart_kaydi(kart, ham, simdi, klasor):
+def kart_kaydi(kart, ham, simdi, klasor, secim=None):
     """İddaa kart 4.5 (2_49) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
     sarı + 2×kırmızı) 'Alt' ve 'Üst' bahislerinin gerçek dönüşünü ölçer. İddaa'nın oranı Pinnacle'dan ve bizim
     hakem etkili modelimizden sürekli 12-15 puan 'Üst' yönünde; ya İddaa kartı farklı sayıyor ya da Alt değerli."""
@@ -9288,7 +9306,12 @@ def kart_kaydi(kart, ham, simdi, klasor):
             eski_ = kayit.get(a_)
             ilk_ = eski_[5] if eski_ and len(eski_) > 5 else ([eski_[0], eski_[1], None] if eski_ else
                                                               [ou, oa, f"{simdi:%Y-%m-%dT%H:%M}"])
-            kayit[a_] = [ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4) if p_biz is not None else None, None, ilk_, f"{simdi:%Y-%m-%dT%H:%M}"]
+            sec_ = (eski_[7] if eski_ and len(eski_) > 7 and eski_[7] else None)
+            if not sec_ and secim and mac_no(m) in secim:  # sistemin seçtiği (kupona giren) taraf, seçildiği andaki oranla
+                t_, o_, p_ = secim[mac_no(m)]
+                sec_ = [t_, o_, round(p_, 4), f"{simdi:%Y-%m-%dT%H:%M}"]
+            kayit[a_] = [ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4) if p_biz is not None else None, None, ilk_,
+                         f"{simdi:%Y-%m-%dT%H:%M}", sec_]
     sinir = simdi.date() - timedelta(days=200)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gun_ = {}
@@ -9307,13 +9330,31 @@ def kart_kaydi(kart, ham, simdi, klasor):
         ZAMANLAMA["kart"] = (len(kay_), statistics.mean(v[1] / v[5][1] for v in kay_),
                              sum(abs(v[1] - v[5][1]) >= 0.01 for v in kay_))
     son = [v for v in kayit.values() if v[4] is not None]
+
+    def kazandi(taraf, s_, k_):  # İddaa kuralı, temkinli: ikinci sarı belirsizliği varsa kaybetmiş sayılır
+        taban_ = s_ + 2 * k_
+        if taban_ > 4.5:
+            return taraf == "Üst"
+        if _kart_ust(taban_, k_, 4.5, 1.0) == 0.0:
+            return taraf == "Alt"
+        return False
+    secilen = [v for v in son if len(v) > 7 and v[7]]
+    if secilen:
+        KART_DURUM.update(sn=len(secilen), sdon=statistics.mean(v[7][1] * kazandi(v[7][0], *v[4]) for v in secilen),
+                          sisabet=statistics.mean(kazandi(v[7][0], *v[4]) for v in secilen),
+                          sp=statistics.mean(v[7][2] for v in secilen))
+        print(f"Seçilen kart bahisleri: {len(secilen)} sonuçlandı; tuttu %{100 * KART_DURUM['sisabet']:.0f} (beklenen "
+              f"%{100 * KART_DURUM['sp']:.0f}); 100 TL'den {100 * KART_DURUM['sdon']:.0f} TL döndü")
     if son:
         def don(kural, taraf):
             t_ = 0.0
             for v_ in son:
                 ou, oa, (s_, k_) = v_[0], v_[1], v_[4]
-                say = s_ + (k_ if kural == 1 else 2 * k_)
-                t_ += (ou if say > 4.5 else 0) if taraf == "Üst" else (oa if say < 4.5 else 0)
+                if kural == 1:
+                    say = s_ + k_
+                    t_ += (ou if say > 4.5 else 0) if taraf == "Üst" else (oa if say < 4.5 else 0)
+                else:
+                    t_ += (ou if taraf == "Üst" else oa) * kazandi(taraf, s_, k_)
             return t_ / len(son)
         KART_DURUM.update(n=len(son), alt=don(2, "Alt"), ust=don(2, "Üst"))
         print(f"İddaa kart kaydı: {len(kayit)} maç, sonuçlanan {len(son)}; 100 TL'den gerçek dönüş — sarı+kırmızı sayımıyla: "
@@ -9332,6 +9373,20 @@ def kart_kaydi(kart, ham, simdi, klasor):
 # kalibrasyon her dilimde ±3 puan; İddaa Alt 1.65 verseydi kuralla seçilen 2558 Alt bahsi %69.9 tuttu (100 TL'den 115).
 # Özellikler: sabit, log(lig kart ort./4.5), iki takımın kart eğilimi, hakem, iki takımın faul eğilimi, |ev-dep ihtimali|,
 # 2.5 üst ihtimali - 0.5
+def _kart_ust(taban, kirmizi, cizgi=4.5, q=0.5):
+    """İddaa kuralıyla (sarı 1, kırmızı 2; ikinci sarıdan kırmızı = 3) toplam kartın çizgiyi aşma ihtimali. Verimizde
+    ikinci sarıyla atılan oyuncunun ilk sarısı sayılmıyor (Everton-Ipswich 19.09.2026: Fatawu 35' sarı, 67' ikinci
+    sarı; veri: 1 sarı 1 kırmızı), yani gerçek sayı taban + (ikinci sarı kırmızı sayısı). Kırmızıların yaklaşık yarısı
+    ikinci sarı (q). q=1: en kötü durum."""
+    if taban > cizgi:
+        return 1.0
+    eksik = int(round(math.floor(cizgi) + 1 - taban))  # çizgiyi aşmak için gereken ek (ikinci sarı) sayısı
+    kirmizi = int(round(kirmizi or 0))
+    if kirmizi < eksik:
+        return 0.0
+    return sum(math.comb(kirmizi, i) * q ** i * (1 - q) ** (kirmizi - i) for i in range(eksik, kirmizi + 1))
+
+
 KART_W = (0.1315, -2.0872, -1.1886, -0.9059, -0.998, 0.5827, 0.4673)
 _KART_LIG = {}
 
@@ -9512,8 +9567,6 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
               f"{100 * statistics.mean(b - a for a, b, *_ in pk):+.1f} puan farklı (sapma {100 * statistics.pstdev([b - a for a, b, *_ in pk]):.1f}); "
               f"Pinnacle'a göre en iyi tarafın beklenen dönüşü ort. {statistics.mean(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}, "
               f"en iyi {max(max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in pk):.2f}")
-    if kart and simdi is not None:
-        kart_kaydi(kart, ham, simdi, klasor)
     if kart:  # lige göre: İddaa'nın ima ettiği 'Üst' ile bu sezonun gerçek sıklığı (İddaa kuralı: sarı 1, kırmızı 2)
         ligler_ = {}
         for p_biz, p_id, ou, oa, m in kart:
@@ -9524,7 +9577,8 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
             if len(oyn) < 30:
                 parca_.append(f"{lig}: İddaa ort. %{100 * statistics.mean(x[0] for x in v_):.0f} ({len(v_)} maç), sezon verisi yok")
                 continue
-            ust_ = sum(1 for r in oyn if sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])) > 4.5) / len(oyn)
+            ust_ = sum(_kart_ust(sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])), sayi(r["HR"]) + sayi(r["AR"]))
+                       for r in oyn) / len(oyn)
             ort_ = statistics.mean(sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])) for r in oyn)
             pin_ = [x[1] for x in v_ if x[1] is not None]
             alt_don = statistics.mean((1 - ust_) * x[3] for x in v_)
@@ -9539,7 +9593,10 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
     for lig in {m["Div"] for *_, m in kart}:
         oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
         if len(oyn) >= 60:
-            lig_siklik[lig] = (sum(sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])) > 4.5 for r in oyn) / len(oyn),
+            # İddaa kuralıyla 4.5 üstü sıklığı; 5 sezonda doğrulanan biçimde 20 maçlık ön değerle küçültülür
+            ust_say = sum(_kart_ust(sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"])), sayi(r["HR"]) + sayi(r["AR"]))
+                          for r in oyn)
+            lig_siklik[lig] = ((ust_say + 0.42 * 20) / (len(oyn) + 20),
                                sum(sayi(r["HY"]) + sayi(r["AY"]) > 4.5 for r in oyn) / len(oyn), len(oyn))
     for p_biz, p_id, ou, oa, m in kart:
         tahmin = {}
@@ -9566,6 +9623,9 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
             if ortalama >= 1.05 and en_kotu >= 1.0:
                 KART_FIRSAT.append((ortalama, m, taraf, o_, ps, p_id))
     KART_FIRSAT.sort(key=lambda z: -z[0])
+    if kart and simdi is not None:
+        kart_kaydi(kart, ham, simdi, klasor,
+                   {mac_no(m): (taraf, o_, sum(ps.values()) / len(ps)) for ev, m, taraf, o_, ps, _ in KART_FIRSAT})
     if lig_siklik:
         print("Yeni bakış - kart fırsatı (ortalama 105+, hiçbiri zarar demiyor): " + "; ".join(
             f"{m['HomeTeam']}-{m['AwayTeam']} {taraf} {o_:.2f} ortalama {100 * ev:.0f} TL ("
