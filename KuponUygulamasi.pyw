@@ -6685,6 +6685,9 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=3):
     return en
 
 
+SISTEM_SONUC = {}  # id(havuz) -> sistem kuponu (kupon_listesi kurar, kuponlar gösterir)
+
+
 def kupon_listesi(havuz, detay=None):
     """Kuponlar sırayla kurulur (önce ana kupon). Kullanıcı kararı: bir maç yalnız bir kuponda yer alır; aynı bahis iki
     kuponda olursa o bahis yatınca iki kupon birden yatar (kuponlar birbirinden bağımsız olmalı)."""
@@ -6720,6 +6723,18 @@ def kupon_listesi(havuz, detay=None):
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
     # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
     ana = kaydet(en_iyi_yapi(bos(havuz)))
+    # sistem kuponu ana kuponun hemen ardından: ana kuponun bacaklarını kullanabilir (sayfada "ikisinden birini oyna"),
+    # eklediği öteki maçlar sonraki kuponlara girmez
+    try:
+        ana_mac = {mac_no(m) for m, _ in ana[2]} if ana else set()
+        sis = sistem_kuponu([(m, sec) for m, sec in havuz if mac_no(m) not in kullanilan or mac_no(m) in ana_mac]) \
+            if IDDAA else None
+    except Exception as h:
+        sis = None
+        print(f"Sistem kuponu kurulamadı: {type(h).__name__}: {h}")
+    SISTEM_SONUC[id(havuz)] = sis
+    if sis:
+        kaydet((0.0, 1.0, sis[1]))
     ikinci = kaydet(en_iyi_yapi(uyumlu(bos(haric(ana)))))
     saglam = kaydet(saglam_kupon(uyumlu(bos(havuz))))
     iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(bos(havuz)))))] if IDDAA else []
@@ -6821,15 +6836,9 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
     liste = kupon_listesi(havuz, detay)
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
     parcalar = [tablo(b, k, detay) for b, k in liste]
-    # sistem kuponu, ana kuponun bacaklarını sistemle oynamanın yolu olabilir (sayfada "ikisinden birini oyna" yazar);
-    # öteki kuponlardaki maçları almaz
+    # sistem kuponu kupon_listesi içinde, ana kupondan hemen sonra kuruldu (ana kuponun bacaklarını kullanabilir)
     ana_mac = {mac_no(m) for b, k in liste if k and b.startswith("Ana kupon") for m, _ in k[2]}
-    kullanilan = {mac_no(m) for b, k in liste if k and not b.startswith("Ana kupon") for m, _ in k[2]}
-    try:
-        sis = sistem_kuponu([(m, sec) for m, sec in havuz if mac_no(m) not in kullanilan]) if IDDAA else None
-    except Exception as h:
-        sis = None
-        print(f"Sistem kuponu kurulamadı: {type(h).__name__}: {h}")
+    sis = SISTEM_SONUC.pop(id(havuz), None)
     if sis:
         print(f"Sistem kuponu ({bolum_adi}): {sis[6]} maç {sis[7]}'lü; kâr ihtimali %{100 * sis[2]:.0f}, en az bir kombinasyon "
               f"%{100 * sis[3]:.0f}, beklenen dönüş {sis[4]:.0f}; düz {sis[7]}'lü %{100 * sis[8]:.0f}; bacaklar: "
@@ -12636,7 +12645,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191511"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191516"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
