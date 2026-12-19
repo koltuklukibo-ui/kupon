@@ -9368,6 +9368,20 @@ def kart_kaydi(kart, ham, simdi, klasor, secim=None):
         pass
 
 
+def _kart_ust(taban, kirmizi, cizgi=4.5, q=0.5):
+    """İddaa kuralıyla (sarı 1, kırmızı 2; ikinci sarıdan kırmızı = 3) toplam kartın çizgiyi aşma ihtimali. Verimizde
+    ikinci sarıyla atılan oyuncunun ilk sarısı sayılmıyor (Everton-Ipswich 19.09.2026: Fatawu 35' sarı, 67' ikinci
+    sarı; veri: 1 sarı 1 kırmızı), yani gerçek sayı taban + (ikinci sarı kırmızı sayısı). Kırmızıların yaklaşık yarısı
+    ikinci sarı (q). q=1: en kötü durum."""
+    if taban > cizgi:
+        return 1.0
+    eksik = int(round(math.floor(cizgi) + 1 - taban))  # çizgiyi aşmak için gereken ek (ikinci sarı) sayısı
+    kirmizi = int(round(kirmizi or 0))
+    if kirmizi < eksik:
+        return 0.0
+    return sum(math.comb(kirmizi, i) * q ** i * (1 - q) ** (kirmizi - i) for i in range(eksik, kirmizi + 1))
+
+
 # Kart 4.5 Alt modeli (İddaa kuralı: sarı 1, kırmızı 2, ikinci sarıdan kırmızı 3). Geçmiş 5 sezonda (13 lig) yalnız o
 # sezonun o güne kadarki verisiyle ilk 3 sezonda öğrenildi, son 2 sezonda (7569 maç) sınandı: log-kayıp lig sıklığına
 # göre 0.6657 -> 0.6518, kalibrasyon her dilimde ±2 puan; İddaa Alt 1.65 verseydi seçilen 2297 Alt bahsi %69.6 tuttu
