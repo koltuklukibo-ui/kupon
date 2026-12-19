@@ -3825,7 +3825,8 @@ def takim_dosyasi(maclar, takim, ic_saha):
     d_ = {"Maç sayısı": str(len(v)),
           "Galibiyet-beraberlik-mağlubiyet": "-".join(str(sonuclar_.count(x)) for x in "GBM"),
           "Maç başına puan": f"{(3 * sonuclar_.count('G') + sonuclar_.count('B')) / len(v):.2f}",
-          "Son 5 (sağdaki en yeni)": "".join(sonuclar_[-5:]),
+          "Form (son 5 görünür, sola kaydır: eskiler)": form_seridi(
+              [(tarih(r["Date"]), gol(r, k), gol(r, o), k == "H") for r, k, o in v]),
           "Attığı gol": ort("FT{o}G"), "Yediği gol": ort("FT{o}G", True),
           "İlk yarıda attığı": ort("HT{o}G"), "İlk yarıda yediği": ort("HT{o}G", True),
           "İkinci yarıda attığı": "-", "İkinci yarıda yediği": "-",
@@ -3861,7 +3862,8 @@ def mac_dosyasi(detay, m):
     adlar = next((list(x) for x in sutunlar if x), [])
     if not adlar:
         return ""
-    satir = "".join(f"<tr><td>{e(a)}</td>" + "".join(f"<td>{e(x.get(a, '-'))}</td>" for x in sutunlar) + "</tr>"
+    satir = "".join(f"<tr><td>{e(a)}</td>" + "".join(
+        f"<td>{x.get(a) if isinstance(x.get(a), HamHTML) else e(x.get(a, '-'))}</td>" for x in sutunlar) + "</tr>"
                     for a in adlar if any(x.get(a, "-") != "-" for x in sutunlar))
     notlar = []
     tablo_ = {}
@@ -4217,14 +4219,23 @@ def risk(p):
     return f"<span class='r {risk_sinifi(p)}'>%{(1 - p) * 100:.1f}</span>"
 
 
+class HamHTML(str):
+    """Kaçışsız basılacak hazır HTML parçası."""
+
+
+def form_seridi(v):
+    """(tarih, attığı, yediği, iç saha mı) eskiden yeniye -> bütün sezonun G/B/M şeridi. Kutu son 5'i gösterir,
+    sola kaydırınca eski maçlar görünür; her harfin üstünde tarih, yer ve skor."""
+    if not v:
+        return HamHTML("-")
+    return HamHTML("<span class='form' title='G galibiyet, B beraberlik, M mağlubiyet; sağdaki en yeni, sola kaydır: eski maçlar'>"
+                   + "".join(f"<i class='{h}' title='{t:%d.%m} {'iç saha' if ev else 'deplasman'} {int(f)}-{int(a)}'>{h}</i>"
+                             for t, f, a, ev in reversed(v) for h in ["G" if f > a else "B" if f == a else "M"]) + "</span>")
+
+
 def form_rozeti(detay, lig, takim):
     v = takim_maclari(detay.tum.get(lig, []), takim)
-    if not v:
-        return ""
-    # bütün sezon; kutu son 5'i gösterir, sola kaydırınca eskiler görünür (her harfin üstünde tarih, yer ve skor)
-    return ("<span class='form' title='G galibiyet, B beraberlik, M mağlubiyet; sağdaki en yeni, sola kaydır: eski maçlar'>"
-            + "".join(f"<i class='{h}' title='{t:%d.%m} {'iç saha' if ev else 'deplasman'} {int(f)}-{int(a)}'>{h}</i>"
-                      for t, f, a, ev in reversed(v) for h in ["G" if f > a else "B" if f == a else "M"]) + "</span>")
+    return form_seridi(v) if v else ""
 
 
 def _bulunma(n):
@@ -6208,20 +6219,21 @@ def puan_sekmesi(ham):
             puan = lambda w: sum(3 if f > a else 1 if f == a else 0 for _, f, a, _ in w)
             g, b = sum(f > a for _, f, a, _ in v), sum(f == a for _, f, a, _ in v)
             at, ye = sum(x[1] for x in v), sum(x[2] for x in v)
-            son = "".join("G" if f > a else "B" if f == a else "M" for _, f, a, _ in v[-5:])
+            son = form_seridi(v)  # bütün sezon; son 5 görünür, sola kaydırınca eskiler
             satirlar.append((puan(v), at - ye, at, t, len(v), g, b, len(v) - g - b, ye, son,
                              puan([x for x in v if x[3]]), puan([x for x in v if not x[3]])))
         satirlar.sort(key=lambda x: (-x[0], -x[1], -x[2], x[3]))
         govde += (f"<details><summary>{e(LIGLER[lig])}</summary><p><small>{lig_ozeti(maclar)}</small></p>"
                   "<div style='overflow-x:auto'><table><tr>"
                   "<th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>Gol</th><th>P</th>"
-                  "<th>İç</th><th>Dep</th><th>Son 5</th></tr>"
+                  "<th>İç</th><th>Dep</th><th>Form</th></tr>"
                   + "".join(f"<tr><td>{i}</td><td>{e(x[3])}</td><td>{x[4]}</td><td>{x[5]}</td><td>{x[6]}</td>"
                             f"<td>{x[7]}</td><td>{x[2]:.0f}-{x[8]:.0f}</td><td><b>{x[0]}</b></td><td>{x[10]}</td>"
                             f"<td>{x[11]}</td><td>{x[9]}</td></tr>" for i, x in enumerate(satirlar, 1))
                   + "</table></div></details>" + istatistik_tablosu(lig, maclar))
     return ("<section><h2>Puan durumu</h2><p><small>Bu sezonun sonuçlarından hesaplandı; puan silme cezaları "
-            "ve averaj kuralları resmi tabloda farklı olabilir. Son 5: soldan sağa eskiden yeniye.</small></p>"
+            "ve averaj kuralları resmi tabloda farklı olabilir. Form: son 5 maç görünür (sağdaki en yeni); şeridi sola kaydırınca "
+            "sezonun eski maçları gelir.</small></p>"
             + (govde or "<p>Gösterilecek lig yok.</p>") + "</section>")
 
 
@@ -11070,7 +11082,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191300"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191312"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
