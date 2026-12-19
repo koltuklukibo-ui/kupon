@@ -12,6 +12,11 @@
 .lig-sec button.secili{background:var(--vurgu);border-color:var(--vurgu);color:var(--ana-yazi)}
 .lig-sec button:focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
 .kart-neden{display:block;color:var(--soluk);font-size:12.5px;line-height:1.4;margin-top:4px;max-width:46ch}
+ul.karar{margin:6px 0 0;padding-left:18px;font-size:14px;line-height:1.45}
+.kilit{display:block;font-size:12.5px;line-height:1.4;margin-top:4px;max-width:44ch;font-weight:500}
+ul.kilit-liste{padding-left:18px}ul.kilit-liste li{margin:0 0 10px;line-height:1.45}
+ul.karar li{margin:2px 0}
+.orta-yazi{color:var(--orta);font-weight:600}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font-family:var(--govde);font-size:16px;line-height:1.55;color:var(--yazi);background:var(--zemin);min-height:100vh;
  font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
