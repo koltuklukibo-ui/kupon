@@ -9395,11 +9395,23 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
     """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
     ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
     ev sahibi / deplasman gol yemeden kazanır mı: Pinnacle'a uydurulmuş skor modeliyle eşleşiyor mu."""
-    kart, temiz, t699, kor = [], [], [], {}
+    kart, temiz, t699, kor, korner = [], [], [], {}, []
     for m, sec in havuz:
         h_ = IDDAA_HAM.get(mac_no(m))
         if not h_:
             continue
+        for an_ in h_:
+            if an_.startswith("2_48|") and an_.endswith("|Üst"):
+                cz_ = an_.split("|")[1]
+                ku_, ka_ = h_.get(an_), h_.get(f"2_48|{cz_}|Alt")
+                if ku_ and ka_:
+                    try:
+                        tk_ = istatistik_tahmini(ham.get(m["Div"], []), m["HomeTeam"], m["AwayTeam"], "HC", "AC", (float(cz_),))
+                    except Exception:
+                        tk_ = None
+                    korner.append((float(cz_), ku_, ka_, arindir([ku_, ka_])[0],
+                                   ((tk_[1] if tk_[0].endswith("Üst") else 1 - tk_[1]) if tk_ else None),
+                                   KESKIN_P.get((mac_no(m), f"Korner {cz_} Üst")), m))
         o_u, o_a = h_.get("2_49|4.5|Üst"), h_.get("2_49|4.5|Alt")
         if o_u and o_a:
             # eski sarı kart modeli yalnız tanı için; sonuç vermese de maç değerlendirilir (kart fırsatı lig sıklığı,
@@ -9434,6 +9446,34 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                     o_e = h_.get(f"{kod_}||Evet")
                     if o_e:
                         temiz.append((kod_ + " " + tn, p_, 1 / o_e, o_e, m))
+    if korner:  # açık arama: İddaa korneri de kart gibi kaba mı fiyatlıyor (lig sıklığı ve takım modeline göre)
+        ligk = {}
+        for cz_, ku_, ka_, pid_, pm_, pk_, m in korner:
+            oyn = [r for r in ham.get(m["Div"], []) if sayi(r.get("HC")) is not None and sayi(r.get("AC")) is not None]
+            if len(oyn) < 60:
+                continue
+            ls_ = sum(sayi(r["HC"]) + sayi(r["AC"]) > cz_ for r in oyn) / len(oyn)
+            ligk.setdefault(m["Div"], []).append((pid_, ls_, pm_, pk_, ku_, ka_))
+        parca_, tum_ = [], []
+        for lig, v_ in sorted(ligk.items(), key=lambda z: -len(z[1])):
+            don_ = statistics.mean(max(ls * ku, (1 - ls) * ka) for pid, ls, pm, pk, ku, ka in v_)
+            mod_ = [max(pm * ku, (1 - pm) * ka) for pid, ls, pm, pk, ku, ka in v_ if pm is not None]
+            tum_ += [(pid, ls, pm, pk, ku, ka) for pid, ls, pm, pk, ku, ka in v_]
+            parca_.append(f"{LIGLER.get(lig, lig)}: {len(v_)} çizgi, İddaa Üst %{100 * statistics.mean(x[0] for x in v_):.0f}, "
+                          f"lig sıklığı %{100 * statistics.mean(x[1] for x in v_):.0f}; iyi tarafın dönüşü lig sıklığıyla "
+                          f"{100 * don_:.0f}" + (f", takım modeliyle {100 * statistics.mean(mod_):.0f}" if mod_ else ""))
+        if tum_:
+            pm_l = [(pid, pm) for pid, ls, pm, pk, ku, ka in tum_ if pm is not None]
+            pk_l = [(pid, pm, pk) for pid, ls, pm, pk, ku, ka in tum_ if pk is not None and pm is not None]
+            try:
+                r1 = statistics.correlation([a for a, _ in pm_l], [b for _, b in pm_l]) if len(pm_l) >= 10 else float("nan")
+            except Exception:
+                r1 = float("nan")
+            print(f"Açık arama - korner: {len(tum_)} çizgi; İddaa ile takım modeli ilişkisi {r1:.2f}"
+                  + (f"; Pinnacle olan {len(pk_l)} çizgide Pinnacle ile İddaa farkı ort. "
+                     f"{100 * statistics.mean(abs(a - c) for a, b, c in pk_l):.1f} puan, takım modeli ile Pinnacle farkı "
+                     f"{100 * statistics.mean(abs(b - c) for a, b, c in pk_l):.1f} puan" if pk_l else "")
+                  + " | " + " | ".join(parca_))
     if kor:  # İddaa'nın gol modelinin kör noktaları: 5 sezonda gerçekleşme / model oranıyla düzeltilmiş dönüş
         print("Kör nokta - İddaa oranları (seçenek: maç, ort. oran, model × oran, düzeltilmiş dönüş ort./en iyi, 1.05 üstü): " + " | ".join(
             f"{ad_}: {len(v_)}, {statistics.mean(o for _, o, _, _ in v_):.2f}, {statistics.mean(p * o for p, o, _, _ in v_):.2f}, "
@@ -9630,6 +9670,12 @@ def iddaa_deger(havuz, ham, klasor, simdi):
               f"{statistics.mean(evs):.3f}, en iyi {max(evs):.3f}; 1'in üstünde {sum(e >= 1 for e in evs)}, 0.95 üstünde "
               f"{sum(e >= 0.95 for e in evs)}. İhtimal dilimine göre: {ozet(lambda m, s: _p_dilimi(s[9]))}. "
               f"Bahis türüne göre: {ozet(lambda m, s: bahis_ailesi(s[0]))}")
+        lige_ = {}
+        for m, s, o, mbs, ev, _ in satir:
+            lige_.setdefault(m["Div"], []).append(ev)
+        print("Açık arama - İddaa teklileri lige göre (piyasa ihtimali × İddaa oranı; bahis, ort., en iyi, 1 üstü): " + ", ".join(
+            f"{LIGLER.get(l_, l_)} {len(v_)}/{statistics.mean(v_):.3f}/{max(v_):.3f}/{sum(x >= 1 for x in v_)}"
+            for l_, v_ in sorted(lige_.items(), key=lambda z: -statistics.mean(z[1])) if len(v_) >= 20))
         IDDAA_DILIM.clear()
         for m, s, o, mbs, ev, _ in satir:
             IDDAA_DILIM.setdefault(_p_dilimi(s[9]), []).append(ev)
