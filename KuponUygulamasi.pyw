@@ -10702,6 +10702,26 @@ def calistir(a):
               "tanesi senaryosuyla çelişiyor ya da gerekçesiz")
         print(f"İddaa'da geride kalan oran: {len(GEC_KALAN)} bahis")
         kart_bacak = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else []) if s_[0].startswith("Toplam kart")]
+        # tanı: her kuponun İddaa oranlarıyla beklenen dönüşü (en iyi ihtimal: maça yakın keskin oran, yoksa piyasa)
+        ev_satir, bacak_ev = [], {"kart": [], "diğer": []}
+        for b_, k_ in kayit:
+            if not k_ or not k_[2]:
+                continue
+            P, O, tam = 1.0, 1.0, True
+            for m, s_ in k_[2]:
+                x_ = IDDAA.get((mac_no(m), s_[0]))
+                if not x_:
+                    tam = False
+                    break
+                p_ = KESKIN_P.get((mac_no(m), s_[0]))
+                if p_ is None:
+                    p_ = s_[9] if len(s_) > 9 and s_[9] and not s_[7] else s_[2]
+                P *= p_; O *= x_[0]
+                bacak_ev["kart" if s_[0].startswith("Toplam kart") else "diğer"].append(p_ * x_[0])
+            if tam:
+                ev_satir.append(f"{b_.split(' · ')[-1][:28]}: {len(k_[2])} maç, oran {O:.1f}, tutma %{100 * P:.0f}, 100 TL'den {100 * P * O:.0f}")
+        print("Kuponların beklenen dönüşü: " + " | ".join(ev_satir) + " || bacak başı ort.: "
+              + ", ".join(f"{a_} {statistics.mean(v_):.3f} ({len(v_)})" for a_, v_ in bacak_ev.items() if v_))
         if KART_FIRSAT:
             print(f"Kuponlardaki kart bahsi: {len(kart_bacak)}" + (": " + "; ".join(
                 f"{b_.split(' · ')[-1][:30]} → {m['HomeTeam']}-{m['AwayTeam']} {s_[0]}" for b_, m, s_ in kart_bacak[:8]) if kart_bacak else ""))
