@@ -6784,7 +6784,7 @@ def sistem_kuponu(havuz, n=4, k=3):
     return en
 
 
-def sistem_html(sonuc, detay):
+def sistem_html(sonuc, detay, ana_ortak=False):
     if not sonuc:
         return ""
     e = html.escape
@@ -6803,7 +6803,10 @@ def sistem_html(sonuc, detay):
             f"<div class='fis-oran'><span>Kâr ihtimali</span><b class='toplam'>%{100 * kar:.0f}</b></div></div>"
             f"<div class='fis-risk'><p>Kupon riski <b class='kriski'>{risk(kar)}</b></p>"
             f"<div class='cubuk'><i class='{risk_sinifi(kar)}' style='width:{100 * (1 - kar):.0f}%'></i></div></div>"
-            f"<p class='fis-not'><small>İddaa'da bu {n} maçı seçip kupon ekranında <b>Sistem {k}</b> işaretle: bütün {k}'lü "
+            + ("<p class='fis-not'><small><b>Ana kuponla ortak maçlar var: ikisinden yalnız birini oyna.</b> Aynı bahis iki "
+               "kupondaysa o bahis yatınca ikisi birden yatar. Bu, ana kuponun bacaklarını sistemle oynamanın yolu: tutma "
+               "ihtimali daha yüksek, kazancı daha az.</small></p>" if ana_ortak else "")
+            + f"<p class='fis-not'><small>İddaa'da bu {n} maçı seçip kupon ekranında <b>Sistem {k}</b> işaretle: bütün {k}'lü "
             f"kombinasyonlar ayrı kupon olarak oynanır ve yatırım {math.comb(n, k)} kupona eşit bölünür. {n} maçtan biri "
             f"yatsa da kazanırsın. Toplam 100 TL için: {odeme}. Bizim ihtimallerimizle kâra geçme ihtimali "
             f"%{100 * kar:.0f}; aynı bacaklarla kurulan en iyi düz {k}'lü kupon %{100 * duz:.0f} tutardı. Beklenen dönüş "
@@ -6818,8 +6821,11 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
     liste = kupon_listesi(havuz, detay)
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
     parcalar = [tablo(b, k, detay) for b, k in liste]
-    kullanilan = {mac_no(m) for _, k in liste if k for m, _ in k[2]}
-    try:  # sistem kuponu da öteki kuponlardaki maçları almaz
+    # sistem kuponu, ana kuponun bacaklarını sistemle oynamanın yolu olabilir (sayfada "ikisinden birini oyna" yazar);
+    # öteki kuponlardaki maçları almaz
+    ana_mac = {mac_no(m) for b, k in liste if k and b.startswith("Ana kupon") for m, _ in k[2]}
+    kullanilan = {mac_no(m) for b, k in liste if k and not b.startswith("Ana kupon") for m, _ in k[2]}
+    try:
         sis = sistem_kuponu([(m, sec) for m, sec in havuz if mac_no(m) not in kullanilan]) if IDDAA else None
     except Exception as h:
         sis = None
@@ -6829,7 +6835,7 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
               f"%{100 * sis[3]:.0f}, beklenen dönüş {sis[4]:.0f}; düz {sis[7]}'lü %{100 * sis[8]:.0f}; bacaklar: "
               + ", ".join(f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {s[1]:.2f} %{100 * s[2]:.0f}" for m, s in sis[1]))
         i_ = next((i for i, (b, _) in enumerate(liste) if b.startswith("Ana kupon")), len(parcalar) - 1)
-        parcalar.insert(i_ + 1, sistem_html(sis, detay))
+        parcalar.insert(i_ + 1, sistem_html(sis, detay, any(mac_no(m) in ana_mac for m, _ in sis[1])))
     return "".join(parcalar)
 
 
@@ -12630,7 +12636,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191506"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191511"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
