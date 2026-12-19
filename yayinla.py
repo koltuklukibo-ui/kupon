@@ -79,7 +79,7 @@ def main():
     # telefonda "Ana ekrana ekle" ile uygulama gibi açılsın
     Path("site/manifest.webmanifest").write_text(
         '{"name":"Kupon","short_name":"Kupon","start_url":"./","scope":"./","display":"standalone",'
-        '"background_color":"#F3F4F8","theme_color":"#F3F4F8","lang":"tr",'
+        '"background_color":"#EFE6D4","theme_color":"#EFE6D4","lang":"tr",'
         '"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},'
         '{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}', encoding="utf-8")
     for ad in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):

@@ -1898,7 +1898,8 @@ def hareket_sekmesi(havuz, simdi):
                      f"demediği bahisler; kuponlara da giriyor. {olcum}</small></p><table>"
                      "<tr><th>Maç</th><th>Bahis</th><th>Tahminler</th><th>İddaa</th><th>100 TL'den</th></tr>"
                      + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
-                               f"{e(m['AwayTeam'])}</td><td>Kart 4.5 {taraf}</td><td><small>"
+                               f"{e(m['AwayTeam'])}<br><small class='kart-neden'>{e(kart_nedeni(m, taraf))}</small></td>"
+                               f"<td>Kart 4.5 {taraf}</td><td><small>"
                                + "<br>".join(f"{e(a_)} %{100 * p_:.0f}" for a_, p_ in ps.items())
                                + f"</small></td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
                                for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12]) + "</table></section>")
@@ -5976,6 +5977,19 @@ def senaryo_yazisi(detay, m):
             f"skorlar {en})." + ek)
 
 
+def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=3):
+    """5-10 oranlı en sık tutan kupon: İddaa her bahiste pay keser ve pay maç sayısıyla katlanır; aynı toplam oranda
+    tutma ihtimali = beklenen dönüş / oran. Bu yüzden maç sayısı (2-5) sabit değil, günün seçeneklerine göre en sık
+    tutanı seçilir (19.12.2026 ölçümü: 3 maç %30-34, 4 maç %22-25, 5 maç %19-21). Kârlı kart bacağı kuponu güçlendirir:
+    bu kuponda 3 kart bahsi olabilir (seçilen kart bahisleri gerçekte zarar ettirirse emniyet kart bahislerini kapatır)."""
+    en = None
+    for n in (2, 3, 4, 5):
+        k = kupon_kur(havuz, alt, ust, 1.15, 6.0, n, n, kart_sinir=kart_sinir)
+        if k and len(k[2]) == n and (not en or k[0] > en[0] + 1e-9):
+            en = k
+    return en
+
+
 def kupon_listesi(havuz, detay=None):
     """Kuponlar sırayla kurulur (önce ana kupon). Bir maç için seçilen bahisler tek bir senaryoya uymalı:
     sonraki kuponlar o maçta daha önce seçilenlere ters düşen bahsi alamaz."""
@@ -6005,16 +6019,17 @@ def kupon_listesi(havuz, detay=None):
 
     # 5+ oranlı kuponlarda her bahis tek başına tutmaya daha yakın (%50+) ve en fazla 5 maç: 5 orana az maçla ulaşmak
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
-    ana = kaydet(kupon_kur(havuz, 5, 60, 1.25, 2.4, 4, 5, p_min=0.5))
-    ikinci = kaydet(kupon_kur(uyumlu(haric(ana)), 5, 60, 1.25, 2.4, 4, 5, p_min=0.5))
+    # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
+    ana = kaydet(en_iyi_yapi(havuz))
+    ikinci = kaydet(en_iyi_yapi(uyumlu(haric(ana))))
     saglam = kaydet(saglam_kupon(uyumlu(havuz)))
     iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(havuz))))] if IDDAA else []
     az = az_kayip(uyumlu(havuz))
     for _, k in az:
         kaydet(k)
     surpriz = surpriz_kupon(uyumlu(havuz), detay)
-    return az + iddaa_ + [("Ana kupon (en az 5 oran)", ana),
-            ("İkinci kupon, farklı maçlar (en az 5 oran)", ikinci),
+    return az + iddaa_ + [("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
+            ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
 
@@ -6279,17 +6294,14 @@ def sonuc_verisi(ham, bugun):
 
 STIL = """
 @import url('https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap');
-:root{color-scheme:light dark;
- --zemin:#F3F4F8;--yuzey:#FFFFFF;--yuzey2:#EEF0F5;--cizgi:rgba(25,28,39,.08);--yazi:#191C27;--metin2:#3D4252;--soluk:#6A7084;
- --vurgu:#5257E8;--vurgu-z:#ECEDFE;--iyi:#138A5E;--iyi-z:#E2F5EC;--orta:#A86A12;--orta-z:#FCF0DC;--kotu:#CF3F3F;--kotu-z:#FCE8E8;
- --golge:0 1px 2px rgba(20,22,40,.04),0 10px 30px rgba(20,22,40,.06);--ust:rgba(243,244,248,.82);
- --c1:#6C70F0;--cX:#C8CBD6;--c2:#F0B64E;--ana-yazi:#fff;
+:root{color-scheme:light;
+ --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
+ --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
+ --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(239,230,212,.86);
+ --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
-@media(prefers-color-scheme:dark){:root{
- --zemin:#101217;--yuzey:#191C23;--yuzey2:#232731;--cizgi:rgba(255,255,255,.08);--yazi:#E9EBF1;--metin2:#C3C7D2;--soluk:#9298A9;
- --vurgu:#8F93FF;--vurgu-z:rgba(143,147,255,.14);--iyi:#4CCB94;--iyi-z:rgba(76,203,148,.13);--orta:#E9B04F;--orta-z:rgba(233,176,79,.14);
- --kotu:#F07A7A;--kotu-z:rgba(240,122,122,.13);--golge:0 1px 2px rgba(0,0,0,.3);--ust:rgba(16,18,23,.82);--cX:#4A4F5E;--ana-yazi:#101217}}
 *{box-sizing:border-box}
+.kart-neden{display:block;color:var(--soluk);font-size:12.5px;line-height:1.4;margin-top:4px;max-width:46ch}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font-family:var(--govde);font-size:16px;line-height:1.55;color:var(--yazi);background:var(--zemin);min-height:100vh;
  font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
@@ -9280,7 +9292,8 @@ def kart_secenekleri_ekle(havuz):
         for ev, taraf, o_, ps in ek.get(mac_no(m), []):
             ad = f"Toplam kart 4.5 {taraf}"
             p = sum(ps.values()) / len(ps)
-            neden = ("İddaa toplam kart pazarı (sarı 1, kırmızı 2 sayılır): "
+            neden = ((f"Neden: {kart_nedeni(m, taraf)} " if kart_nedeni(m, taraf) else "")
+                     + "İddaa toplam kart pazarı (sarı 1, kırmızı 2 sayılır): "
                      + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items())
                      + f". İddaa {o_:.2f} veriyor; tahminlerin ortalamasıyla 100 TL'den {100 * ev:.0f} TL, hiçbiri zarar "
                      "demiyor. İddaa bu pazarı ligler arasında az ayırıyor; bu sezon 4.5 üstü kart Hollanda'da maçların "
@@ -9392,6 +9405,7 @@ def _kart_ust(taban, kirmizi, cizgi=4.5, q=0.5):
 # (100 TL'den 115); her kırmızı ikinci sarıdan sayılsa (en kötü durum) yine 115.
 # Özellikler: sabit, log(lig kart ort./4.5), iki takımın kart eğilimi, hakem, iki takımın faul eğilimi, |ev-dep ihtimali|,
 # 2.5 üst ihtimali - 0.5
+KART_NEDEN = {}  # maç no -> kart modelinin gerekçe bileşenleri
 KART_W = (0.0977, -2.0315, -1.1799, -0.8932, -1.0118, 0.582, 0.438)
 _KART_LIG = {}
 
@@ -9432,7 +9446,38 @@ def kart_modeli(m, ham):
         denge = abs(sum(q for sk, q in D.items() if sk[0] > sk[1]) - sum(q for sk, q in D.items() if sk[1] > sk[0])) / top_
         pu = sum(q for sk, q in D.items() if sk[0] + sk[1] > 2.5) / top_
     x = (1.0, math.log(lam) - math.log(4.5), lt, lh, lf, denge, pu - 0.5)
+    KART_NEDEN[mac_no(m)] = {"lig": lam, "ev": eg(takim, ev), "dep": eg(takim, dep),
+                             "ev_faul": eg(tf, ev) if fn >= 20 else None, "dep_faul": eg(tf, dep) if fn >= 20 else None,
+                             "hakem": m.get("hakem"), "hakem_c": m.get("hakem_carpan"), "denge": denge, "pu": pu}
     return 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(KART_W, x))))))
+
+
+def kart_nedeni(m, taraf):
+    """Kart bahsinin kısa gerekçesi: kart modelinin baktığı şeyler (lig, iki takım, faul, hakem, maçın dengesi)."""
+    d = KART_NEDEN.get(mac_no(m))
+    if not d:
+        return ""
+    alt_ = taraf == "Alt"
+    yon = lambda r: f"%{abs(100 * (r - 1)):.0f} {'altında' if r < 1 else 'üstünde'}"
+    v = [f"Ligde maç başı {d['lig']:.1f} kart"]
+    for ad, an, fa in ((m["HomeTeam"], "ev", "ev_faul"), (m["AwayTeam"], "dep", "dep_faul")):
+        r, f = d[an], d[fa]
+        if abs(r - 1) >= 0.05:
+            v.append(f"{ad} maçlarında kart lig ortalamasının {yon(r)}"
+                     + (f", faul {yon(f)}" if f is not None and abs(f - 1) >= 0.05 else ""))
+    if d["hakem"] and d["hakem_c"] and abs(d["hakem_c"] - 1) >= 0.05:
+        v.append(f"hakem {d['hakem']} kart eğilimi lig ortalamasının {yon(d['hakem_c'])}")
+    elif d["hakem"]:
+        v.append(f"hakem {d['hakem']} lig ortalamasında")
+    if d["denge"] >= 0.35:
+        v.append("güç farkı büyük, tek taraflı maçta kart az çıkar")
+    elif d["denge"] <= 0.12:
+        v.append("güçler denk, çekişmeli maçta kart artar")
+    if d["pu"] >= 0.6:
+        v.append("gollü, açık maç bekleniyor (kartı azaltır)")
+    elif d["pu"] <= 0.42:
+        v.append("az gollü, sıkı maç bekleniyor (kartı artırır)")
+    return "; ".join(v) + "."
 
 
 # İddaa'nın gol modelinin kör noktaları: 5 sezonda (23.076 maç, Pinnacle kapanışına uydurulmuş model) gerçekleşme /
@@ -9594,6 +9639,7 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
         print("Yeni bakış - kart 4.5 lige göre: " + " | ".join(parca_))
     KART_FIRSAT.clear()
     _KART_LIG.clear()
+    KART_NEDEN.clear()
     lig_siklik = {}  # lig -> (İddaa kuralıyla 4.5 üstü sıklığı, yalnız sarıyla 4.5 üstü sıklığı, maç)
     for lig in {m["Div"] for *_, m in kart}:
         oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
@@ -10871,7 +10917,9 @@ def calistir(a):
             govde += ("<p><small>Avrupa kupalarında takım başına yalnızca 5-6 maçlık veri var; kart ve şut "
                       "verisi yok; bahisler oranlara ve gol verisine dayanır. Liglere göre daha az güvenilir.</small></p>")
         govde += ("<p><small><b>Az kayıplı</b> kuponlar en düşük kayıp beklenen seçimlerdir. Altındaki 5+ oranlı ve "
-                  "sürpriz kuponlarda kayıp çok daha yüksektir.</small></p>")
+                  "sürpriz kuponlarda kayıp çok daha yüksektir. <b>Ana kupon</b> 5-10 oran arasında en sık tutacak maç "
+                  "sayısını kendisi seçer (genelde 3): İddaa her bahiste pay keser, maç sayısı arttıkça aynı oranda kupon "
+                  "daha zor tutar.</small></p>")
         govde += kuponlar(bolum_k, detay, baslik, kayit)
         if ligler == BUYUK:
             govde += tablo("Özel sürpriz (2-3 maç)", ozel_surpriz(bolum_k, stats, detay, ham), detay)
@@ -10956,7 +11004,7 @@ def calistir(a):
     uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
-<meta name="theme-color" content="#F3F4F8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101217" media="(prefers-color-scheme: dark)"><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#EFE6D4"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>{STIL}</style>
