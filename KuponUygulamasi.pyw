@@ -2459,6 +2459,137 @@ def _lojistik_cok(X, y, ceza=1e-3):
     return w
 
 
+def _kor_cikti(x, y, k, n):
+    """Bir maçın (ilk yarı ev x, dep y; ikinci yarı ev k, dep n) hangi İddaa seçeneklerini tutturduğu."""
+    h, a = x + k, y + n
+    s = lambda p, q: "1" if p > q else "X" if p == q else "2"
+    kg = h > 0 and a > 0
+    o = [f"İY/MS {s(x, y)}/{s(h, a)}", f"İY {s(x, y)}", f"2Y {s(k, n)}", f"MS {s(h, a)}",
+         "En çok gol " + ("İY" if x + y > k + n else "2Y" if k + n > x + y else "eşit"),
+         f"İY {s(x, y)} ve İY KG {'Var' if x and y else 'Yok'}", f"MS {s(h, a)} ve KG {'Var' if kg else 'Yok'}",
+         "Gol aralığı " + ("0-1" if h + a < 2 else "2-3" if h + a < 4 else "4-5" if h + a < 6 else "6+"),
+         "Tek" if (h + a) % 2 else "Çift", f"İY 0.5 {'Üst' if x + y else 'Alt'}", f"İY 1.5 {'Üst' if x + y > 1 else 'Alt'}",
+         f"2Y 1.5 {'Üst' if k + n > 1 else 'Alt'}", f"MS {s(h, a)} ve 2.5 {'Üst' if h + a > 2 else 'Alt'}",
+         f"KG {'Var' if kg else 'Yok'} ve 2.5 {'Üst' if h + a > 2 else 'Alt'}",
+         "Handikap ev -1 " + ("1" if h - a >= 2 else "X" if h - a == 1 else "2"),
+         "Handikap dep -1 " + ("2" if a - h >= 2 else "X" if a - h == 1 else "1"),
+         f"Ev 1.5 {'Üst' if h > 1 else 'Alt'}", f"Dep 1.5 {'Üst' if a > 1 else 'Alt'}",
+         f"Ev 0.5 {'Üst' if h else 'Alt'}", f"Dep 0.5 {'Üst' if a else 'Alt'}"]
+    if x > y and k > n: o.append("Ev iki yarıyı da kazanır")
+    if y > x and n > k: o.append("Dep iki yarıyı da kazanır")
+    if h > a and a == 0: o.append("Ev gol yemeden kazanır")
+    if a > h and h == 0: o.append("Dep gol yemeden kazanır")
+    if x and k: o.append("Ev iki yarıda da gol atar")
+    if y and n: o.append("Dep iki yarıda da gol atar")
+    if x and y and k and n: o.append("İki yarıda da KG")
+    if (h, a) in ((0, 0), (1, 1), (2, 2), (1, 0), (0, 1), (2, 1), (1, 2)): o.append(f"Skor {h}-{a}")
+    if x > y and h < a: o.append("Geri dönüş (dep)")
+    if y > x and a < h: o.append("Geri dönüş (ev)")
+    return o
+
+
+def iddaa_kor_nokta_sinama(maclar, sezonlar, pay=0.445):
+    """İddaa'nın gol pazarları bizim modelimizle (Pinnacle'a uydurulmuş Poisson + düşük skor düzeltmesi, yarılara sabit
+    pay) birebir örtüşüyor (2_699'da ilişki 0.999). O halde bu modelin gerçekte sistematik yanıldığı seçenek İddaa'nın
+    da yanıldığı yerdir. Her maç Pinnacle kapanış 1X2 + 2.5 alt/üst'e uydurulur, her seçeneğin model ihtimali gerçek
+    sonuçla karşılaştırılır; ilk 3 ve son 2 sezon ayrı yazılır (tutarlılık)."""
+    A = 0.05
+    ft_on = {}
+
+    def pois(l, n):
+        v = [math.exp(-l) * l ** i / math.factorial(i) for i in range(n)]
+        t = sum(v)
+        return [q / t for q in v]
+
+    def ft(i1, i2):
+        if (i1, i2) not in ft_on:
+            l1, l2 = A * i1, A * i2
+            a, b = pois(l1, 11), pois(l2, 11)
+            pH = pD = pA = pO = top = 0.0
+            for i in range(11):
+                for j in range(11):
+                    q = a[i] * b[j] * (dc_carpani(i, j, l1, l2) if i < 2 and j < 2 else 1)
+                    top += q
+                    if i > j: pH += q
+                    elif i == j: pD += q
+                    else: pA += q
+                    if i + j > 2: pO += q
+            ft_on[(i1, i2)] = (pH / top, pA / top, pO / top)
+        return ft_on[(i1, i2)]
+
+    def uydur(tH, tA, tO):
+        hata = lambda c: sum((u - v) ** 2 for u, v in zip(ft(*c), (tH, tA, tO)))
+        c, adim = (28, 22), 8
+        while adim >= 1:
+            iyi = True
+            while iyi:
+                iyi = False
+                for d1 in (-adim, 0, adim):
+                    for d2 in (-adim, 0, adim):
+                        y_ = (max(2, c[0] + d1), max(2, c[1] + d2))
+                        if y_ != c and hata(y_) < hata(c):
+                            c, iyi = y_, True
+            adim //= 2
+        return c
+
+    combos = []
+    for x in range(7):
+        for y in range(7):
+            for k_ in range(7):
+                for n_ in range(7):
+                    combos.append((x, y, k_, n_))
+    adlar, idx = {}, []
+    for cmb in combos:
+        idx.append(tuple(adlar.setdefault(o, len(adlar)) for o in _kor_cikti(*cmb)))
+    dag_on = {}
+
+    def dagilim(c):
+        if c not in dag_on:
+            l1, l2 = A * c[0], A * c[1]
+            a, b, cc, d = pois(l1 * pay, 7), pois(l2 * pay, 7), pois(l1 * (1 - pay), 7), pois(l2 * (1 - pay), 7)
+            acc = [0.0] * len(adlar)
+            top = 0.0
+            for (x, y, k_, n_), ids in zip(combos, idx):
+                q = a[x] * b[y] * cc[k_] * d[n_]
+                h, g = x + k_, y + n_
+                if h < 2 and g < 2:
+                    q *= dc_carpani(h, g, l1, l2)
+                top += q
+                for i in ids:
+                    acc[i] += q
+            dag_on[c] = [v / top for v in acc]
+        return dag_on[c]
+
+    test = set(sezonlar[-2:])
+    say = {}  # seçenek -> [ayar: n, Σp, Σgerçek, Σp(1-p)], [sınama: ...]
+    sayac = 0
+    for z in maclar:
+        if z.get("pu") is None or z.get("hth") is None or z.get("hta") is None:
+            continue
+        x, y = int(z["hth"]), int(z["hta"])
+        k_, n_ = z["h"] - x, z["a"] - y
+        if k_ < 0 or n_ < 0:
+            continue
+        c = uydur(z["p"][0], z["p"][2], z["pu"])
+        ps = dagilim(c)
+        gercek = set(_kor_cikti(x, y, k_, n_))
+        g = 1 if z["s"] in test else 0
+        sayac += 1
+        for ad, i in adlar.items():
+            v = say.setdefault(ad, [[0, 0.0, 0, 0.0], [0, 0.0, 0, 0.0]])[g]
+            p = ps[i]
+            v[0] += 1; v[1] += p; v[2] += ad in gercek; v[3] += p * (1 - p)
+    sonuc = []
+    for ad, (e, t) in say.items():
+        n, sp, sy, sv = (e[0] + t[0], e[1] + t[1], e[2] + t[2], e[3] + t[3])
+        if sp < 20:
+            continue
+        sonuc.append((ad, n, round(sp / n, 4), round(sy / sp, 3), round((sy - sp) / math.sqrt(max(sv, 1e-9)), 1),
+                      round(e[2] / e[1], 3) if e[1] else None, round(t[2] / t[1], 3) if t[1] else None))
+    sonuc.sort(key=lambda r: -abs(r[4]))
+    return {"kor_nokta": sonuc, "kor_nokta_mac": sayac, "kor_nokta_kutu": len(dag_on)}
+
+
 def kart_gecmis_sinama(maclar, sezonlar, alt_oran=1.65, ust_oran=1.67, bu_sezon=False):
     """İddaa 'Toplam kart 4.5' kuralını geçmiş sezonların oynanmış maçlarıyla sınar. Her maçta yalnız o güne kadar
     bilinenler kullanılır: önceki sezonun lig sıklığı + bu sezonun o güne kadarki maçları, iki takımın ve hakemin o güne
@@ -2571,7 +2702,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v8.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v9.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -2835,6 +2966,11 @@ def profesyonel_sinama(klasor=None):
         a_, b_ = fonk(sn, sifir, k0), fonk(sn, b, k1)
         sonuc["sinyaller"][ad_] = {"b": b, "egitim_kazanc": (sum(fonk(eg, sifir, k0)) - sum(fonk(eg, b, k1))) / len(eg),
                                    "sinama_kazanc": (sum(a_) - sum(b_)) / len(a_), "t": t_degeri(a_, b_)}
+    # (10) İddaa'nın gol modelinin kör noktaları
+    try:
+        sonuc.update(iddaa_kor_nokta_sinama(maclar, sezonlar))
+    except Exception as e:
+        sonuc["kor_nokta_hata"] = f"{type(e).__name__}: {e}"[:200]
     # (9) İddaa kart 4.5 kuralının oynanmış maçlarla sınaması
     try:
         sonuc.update(kart_gecmis_sinama(maclar, sezonlar))
@@ -10425,6 +10561,10 @@ def calistir(a):
             print(f"Profesyonel sinyal sınaması ({ps_['mac']} maç; ayar {ps_['egitim']}, sınama {ps_['sinama']}): " + "; ".join(
                 f"{ad_}: katsayı {v_['b']:+.2f}, eğitimde kazanç {1000 * v_['egitim_kazanc']:+.2f}, sınamada "
                 f"{1000 * v_['sinama_kazanc']:+.2f} (binde log-kayıp, t={v_.get('t', 0):+.1f})" for ad_, v_ in ps_["sinyaller"].items()))
+            if ps_.get("kor_nokta") or ps_.get("kor_nokta_hata"):
+                print(f"Kör nokta sınaması ({ps_.get('kor_nokta_mac')} maç, {ps_.get('kor_nokta_kutu')} kutu; seçenek, maç, model ort. ihtimal, "
+                      f"gerçek/model, z, ilk 3 sezon gerçek/model, son 2 sezon gerçek/model): "
+                      + json.dumps(ps_.get("kor_nokta") or ps_.get("kor_nokta_hata"), ensure_ascii=False))
             if ps_.get("kart_siklik") or ps_.get("kart_hata"):
                 print("Kart geçmiş sınaması: " + json.dumps({a_: v_ for a_, v_ in ps_.items() if a_.startswith("kart")}, ensure_ascii=False))
             if ps_.get("yari_lig"):
