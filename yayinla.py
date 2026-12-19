@@ -4,13 +4,12 @@ from pathlib import Path
 
 KILIT = """<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
-<title>Kupon</title><meta name="theme-color" content="#F3F4F8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#101217" media="(prefers-color-scheme: dark)"><link rel="manifest" href="manifest.webmanifest">
+<title>Kupon</title><meta name="theme-color" content="#EFE6D4"><link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Kupon">
-<style>@import url('https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap');
-:root{color-scheme:light dark;--zemin:#F3F4F8;--yuzey:#fff;--yuzey2:#EEF0F5;--yazi:#191C27;--soluk:#6A7084;--vurgu:#5257E8;--ana:#fff;--kotu:#CF3F3F;--cizgi:rgba(25,28,39,.1)}
-@media(prefers-color-scheme:dark){:root{--zemin:#101217;--yuzey:#191C23;--yuzey2:#232731;--yazi:#E9EBF1;--soluk:#9298A9;--vurgu:#8F93FF;--ana:#101217;--kotu:#F07A7A;--cizgi:rgba(255,255,255,.1)}}
+<style>
+:root{color-scheme:light;--zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--yazi:#2A2219;--soluk:#6F6253;--vurgu:#24675C;--ana:#fff;--kotu:#B83A32;--cizgi:rgba(70,52,30,.14)}
 body{margin:0;font-family:'Onest',system-ui,-apple-system,sans-serif;background:var(--zemin);color:var(--yazi);min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
 .kart{width:100%;max-width:360px;background:var(--yuzey);border-radius:24px;overflow:hidden;box-shadow:0 1px 2px rgba(20,22,40,.04),0 16px 40px rgba(20,22,40,.08)}
 .kart-ust{padding:24px 24px 18px;display:flex;justify-content:space-between;align-items:baseline}

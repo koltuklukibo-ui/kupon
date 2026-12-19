@@ -6293,7 +6293,6 @@ def sonuc_verisi(ham, bugun):
 
 
 STIL = """
-@import url('https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap');
 :root{color-scheme:light;
  --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
  --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
@@ -11006,7 +11005,7 @@ def calistir(a):
     uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
-<meta name="theme-color" content="#EFE6D4"><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#EFE6D4"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>{STIL}</style>
@@ -11024,7 +11023,8 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
-SURUM = "202612190219"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
+SURUM = "202612190234"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
@@ -11057,6 +11057,13 @@ def kendini_guncelle():
 def main():
     if "--klasor" not in sys.argv and kendini_guncelle():
         return
+    if not os.environ.get("GITHUB_ACTIONS") and len(sys.argv) == 1:
+        # bilgisayarda çift tıklayınca: site günde 6 kez GitHub'da hazırlanıyor, hazır olanı hemen aç (yerelde
+        # sıfırdan hazırlamak birkaç dakika sürer; istenirse --yenile ile)
+        webbrowser.open(SITE_ADRESI)
+        return
+    if "--yenile" in sys.argv:
+        sys.argv.remove("--yenile")
     p = argparse.ArgumentParser()
     p.add_argument("--klasor")
     p.add_argument("--tarih")
