@@ -11024,6 +11024,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
+SURUM = "202612190219"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
@@ -11038,8 +11039,9 @@ def kendini_guncelle():
         with urllib.request.urlopen(istek, timeout=15) as r:
             yeni = r.read()
         eski = ben.read_bytes()
-        if yeni == eski or len(yeni) < 100_000 or b"def calistir(" not in yeni:
-            return False
+        s_ = re.search(rb'^SURUM = "(\d{12})"', yeni, re.M)
+        if not s_ or s_.group(1).decode() <= SURUM or len(yeni) < 100_000 or b"def calistir(" not in yeni:
+            return False  # GitHub'daki sürüm daha yeni değilse (önbellekten eski gelse bile) dokunulmaz
         compile(yeni.decode("utf-8"), str(ben), "exec")  # bozuk dosya asla yazılmaz
         (veri_klasoru() / "KuponUygulamasi.onceki.pyw").write_bytes(eski)
         gecici = ben.with_suffix(".yeni")
