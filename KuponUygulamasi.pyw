@@ -1917,6 +1917,22 @@ def hareket_sekmesi(havuz, simdi):
                                + "<br>".join(f"{e(a_)} %{100 * p_:.0f}" for a_, p_ in ps.items())
                                + f"</small></td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
                                for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12]) + "</table></section>")
+    if KIRMIZI_FIRSAT:
+        kd_ = KIRMIZI_DURUM
+        olc_ = (f" Sistemin seçtiği {kd_['n']} kırmızı kart bahsi %{100 * kd_['isabet']:.0f} tuttu (beklenen %{100 * kd_['p']:.0f}); "
+                f"seçildiği andaki oranla 100 TL'den {100 * kd_['don']:.0f} TL döndü." if kd_.get("n") else " Henüz sonuçlanan yok.")
+        bolum.append("<section><h2>İddaa kırmızı kart fırsatları</h2><p><small>İddaa'nın 'kırmızı kart var' pazarı (sahadaki "
+                     "22 oyuncudan biri kırmızı görürse tutar). Kırmızı kart sıklığı ligden lige çok değişiyor (son 5 sezonda "
+                     "Portekiz %25, İspanya %22, İngiltere %10); İddaa ise oranı dar bir aralıkta tutuyor. Aşağıdakiler 5 sezonda "
+                     "sınanmış kırmızı kart modelimize göre İddaa oranıyla 100 TL'den 105+ dönmesi beklenen ve ligin sıklığının "
+                     "da zarar demediği bahisler. Yaklaşık 4 maçta 1 tutar: tek tek oynanınca kayıp serisi normaldir; asıl "
+                     f"yeri sürpriz kupon.{olc_}</small></p><table>"
+                     "<tr><th>Maç</th><th>Tahminler</th><th>İddaa</th><th>100 TL'den</th></tr>"
+                     + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
+                               f"{e(m['AwayTeam'])}<br><small class='kart-neden'>{e(LIGLER.get(m['Div'], m['Div']))}</small></td><td><small>"
+                               + "<br>".join(f"{e(a_)} %{100 * p_:.0f}" for a_, p_ in ps.items())
+                               + f"</small></td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
+                               for ev, m, o_, ps in KIRMIZI_FIRSAT[:12]) + "</table></section>")
     z_ = ZAMANLAMA
     if z_.get("n", 0) >= 300:
         d_n, d_ilk, d_son = z_["degerli"]
@@ -4199,7 +4215,7 @@ KART = 3
 
 def kategori(ad):
     """0 taraf, 1 gol, 2 yarı, 3 kart, 4 korner/şut."""
-    if "sarı kart" in ad.lower() or ad.startswith("Toplam kart"):
+    if "sarı kart" in ad.lower() or ad.startswith("Toplam kart") or ad == KIRMIZI:
         return KART
     if "korner" in ad.lower() or "şut" in ad:
         return 4
@@ -5997,10 +6013,11 @@ def surpriz_kupon(havuz, detay):
     secilebilir = []
     for m, sec in havuz:
         v = [s for s in sec if not s[7] and (mac_no(m), s[0]) not in UYARILI
-             and ((s[2] >= 0.5 and onayli(s)) or (s[2] < 0.5 and yuksek_oran_kaniti(detay, m, s)[0]))]
+             and ((s[2] >= 0.5 and onayli(s)) or (s[0] == KIRMIZI and mac_no(m) in KIRMIZI_SECILEN)
+                  or (s[2] < 0.5 and yuksek_oran_kaniti(detay, m, s)[0]))]
         if v:
             secilebilir.append((m, v))
-    return kupon_kur(secilebilir, 100, 200, 1.4, 4.0, 5, 8, onay=False)
+    return kupon_kur(secilebilir, 100, 200, 1.4, 6.0, 5, 8, onay=False)
 
 
 def saglam_kupon(havuz, adet=5):
@@ -8817,8 +8834,11 @@ def iddaa_ayrinti_topla(klasor):
     def al(kim):
         try:
             d_ = iddaa_ayrinti(kim)
-            return kim, {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
-                         for p_ in (d_ or {}).get("m") or [] for o in p_.get("o") or [] if (o.get("odd") or 0) > 1.01}
+            v_ = {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
+                  for p_ in (d_ or {}).get("m") or [] for o in p_.get("o") or [] if (o.get("odd") or 0) > 1.01}
+            v_.update({f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|MBS": p_.get("mbc") or (d_ or {}).get("mbc") or 1
+                       for p_ in (d_ or {}).get("m") or []})
+            return kim, v_
         except Exception:
             return kim, None
     with ThreadPoolExecutor(4) as ex:
@@ -9915,6 +9935,16 @@ def _kart_ust(taban, kirmizi, cizgi=4.5, q=0.5):
 # Özellikler: sabit, log(lig kart ort./4.5), iki takımın kart eğilimi, hakem, iki takımın faul eğilimi, |ev-dep ihtimali|,
 # 2.5 üst ihtimali - 0.5
 KART_NEDEN = {}  # maç no -> kart modelinin gerekçe bileşenleri
+# Kırmızı kart (maçta sahadaki 22 oyuncudan en az biri kırmızı görür; İddaa 2_17 "Evet") modeli. 5 sezonda (13 lig) yalnız
+# o sezonun o güne kadarki verisiyle ilk 3 sezonda öğrenildi, son 2 sezonda (7569 maç) sınandı: log-kayıp lig
+# sıklığına göre 0.4275 -> 0.4252, kalibrasyon ±2 puan (%22 dediğinde %22). İddaa 4.5 verseydi seçilen 564 bahis %24.3
+# tuttu (100 TL'den 109); 5.0 verseydi 1157 bahis %23.3 (117). Özellikler: sabit, logit(lig sıklığı), iki takımın
+# kırmızı eğilimi, iki takımın kart eğilimi, hakem, faul eğilimi, |ev-dep ihtimali|, 2.5 üst ihtimali - 0.5
+KIRMIZI_W = (-0.3036, 0.7839, -0.0473, 0.6947, 0.1249, 0.5341, -0.309, -0.2117)
+_KIR_LIG = {}
+KIRMIZI_FIRSAT = []   # (ortalama dönüş, maç, İddaa oranı, {tahmin: ihtimal})
+KIRMIZI_SECILEN = set()
+KIRMIZI_DURUM = {}
 KART_W = (0.0977, -2.0315, -1.1799, -0.8932, -1.0118, 0.582, 0.438)
 _KART_LIG = {}
 
@@ -9959,6 +9989,122 @@ def kart_modeli(m, ham):
                              "ev_faul": eg(tf, ev) if fn >= 20 else None, "dep_faul": eg(tf, dep) if fn >= 20 else None,
                              "hakem": m.get("hakem"), "hakem_c": m.get("hakem_carpan"), "denge": denge, "pu": pu}
     return 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(KART_W, x))))))
+
+
+def kirmizi_modeli(m, ham):
+    """(model ihtimali, lig sıklığı): maçta en az bir kırmızı kart; ligde en az 60 oynanmış maç gerekir."""
+    lig = m["Div"]
+    if lig not in _KART_LIG:
+        kart_modeli(m, ham)
+    n_, _, takim, tf, fn = _KART_LIG.get(lig, (0, 0, {}, {}, 0))
+    if n_ < 60:
+        return None
+    if lig not in _KIR_LIG:
+        n, ra, rt, tak = 0, 0, 0.0, {}
+        for r in ham.get(lig, []):
+            hr, ar = sayi(r.get("HR")), sayi(r.get("AR"))
+            if hr is None or ar is None:
+                continue
+            n += 1; ra += (hr + ar) > 0; rt += hr + ar
+            for t_, kr_ in ((r["HomeTeam"], hr), (r["AwayTeam"], ar)):
+                v = tak.setdefault(t_, [0, 0.0]); v[0] += 1; v[1] += kr_
+        _KIR_LIG[lig] = (n, ra, rt, tak)
+    n, ra, rt, tak = _KIR_LIG[lig]
+    if n < 60:
+        return None
+    lr = (ra + 0.15 * 20) / (n + 20)
+    m0 = (rt + 0.08 * 2 * 20) / (2 * (n + 20))
+    kt = lambda t_: (tak.get(t_, (0, 0.0))[1] + 15 * m0) / ((tak.get(t_, (0, 0.0))[0] + 15) * m0)
+    eg = lambda d, t_: (d.get(t_, (0, 0.0))[1] + 6) / (d.get(t_, (0, 0.0))[0] + 6)
+    ev, dep = m["HomeTeam"], m["AwayTeam"]
+    lf = math.log(eg(tf, ev)) + math.log(eg(tf, dep)) if fn >= 20 else 0.0
+    d_ = KART_NEDEN.get(mac_no(m)) or {}
+    x = (1.0, math.log(lr / (1 - lr)), math.log(kt(ev)) + math.log(kt(dep)), math.log(eg(takim, ev)) + math.log(eg(takim, dep)),
+         math.log(max(0.5, min(2.0, m.get("hakem_carpan", 1.0)))), lf, d_.get("denge", 0.25), d_.get("pu", 0.5) - 0.5)
+    return 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(KIRMIZI_W, x)))))), lr
+
+
+def kirmizi_secenekleri_ekle(havuz, ham, simdi, klasor):
+    """İddaa kırmızı kart (2_17 Evet) fırsatları: 5 sezonda sınanmış model x İddaa oranı 1.05+ ve ligin sıklığı da
+    zarar demiyor (0.95+). Uzun oranlı (yaklaşık 4'te 1 tutar) ama beklenen dönüşü pozitif; asıl yeri sürpriz kupon."""
+    KIRMIZI_FIRSAT.clear()
+    KIRMIZI_SECILEN.clear()
+    _KIR_LIG.clear()
+    kayit_ = kirmizi_kaydi(havuz, ham, simdi, klasor)
+    if (KIRMIZI_DURUM.get("n", 0) >= 150 and KIRMIZI_DURUM.get("don", 1) < 0.9) or \
+            (KIRMIZI_DURUM.get("n", 0) >= 60 and KIRMIZI_DURUM.get("don", 1) < 0.6):
+        print(f"Kırmızı kart bahisleri alınmadı: seçilen {KIRMIZI_DURUM['n']} bahis 100 TL'den {100 * KIRMIZI_DURUM['don']:.0f} döndü")
+        return havuz
+    yeni = []
+    for m, sec in havuz:
+        ay_ = IDDAA_AYR.get(mac_no(m)) or {}
+        o_ = ay_.get("2_17||Evet")
+        sec = [s for s in sec if s[0] != KIRMIZI]  # istatistiğe dayalı, oranı tahmini eski seçenek yerine
+        if o_ and o_ > 1.01:
+            try:
+                r_ = kirmizi_modeli(m, ham)
+            except Exception:
+                r_ = None
+            if r_:
+                p_m, p_l = r_
+                if p_m * o_ >= 1.05 and p_l * o_ >= 0.95:
+                    d_ = KART_NEDEN.get(mac_no(m)) or {}
+                    neden = (f"İddaa kırmızı kart pazarı (sahadaki 22 oyuncudan biri kırmızı görürse tutar): kırmızı kart "
+                             f"modelimiz %{100 * p_m:.0f}, ligin bu sezonki sıklığı %{100 * p_l:.0f}; İddaa oranıyla 100 TL'den "
+                             f"ortalama {100 * p_m * o_:.0f} TL. Kart ve faul eğilimi yüksek takımlarda ve dengeli maçta kırmızı "
+                             f"artar (5 sezonda sınandı)." + (f" Ligde maç başı {d_['lig']:.1f} kart." if d_.get("lig") else "")
+                             + " Yaklaşık 4 maçta 1 tutan uzun oranlı bir bahis.")
+                    sec.append((KIRMIZI, o_, p_m, "kart", neden, KART, p_m, False, min(p_m, p_l), min(p_m, p_l)))
+                    IDDAA[(mac_no(m), KIRMIZI)] = (o_, ay_.get("2_17||MBS", 1) or 1)
+                    KIRMIZI_FIRSAT.append((p_m * o_, m, o_, {"model": p_m, "lig sıklığı": p_l}))
+                    KIRMIZI_SECILEN.add(mac_no(m))
+                    a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}"
+                    if a_ in kayit_ and not kayit_[a_][2]:
+                        kayit_[a_][2] = [o_, round(p_m, 4), f"{simdi:%Y-%m-%dT%H:%M}"]
+        yeni.append((m, sec))
+    KIRMIZI_FIRSAT.sort(key=lambda z: -z[0])
+    try:
+        (veri_klasoru() / "kirmizi_kayit.json").write_text(json.dumps(kayit_), encoding="utf-8")
+    except Exception:
+        pass
+    print(f"Kırmızı kart: {len(KIRMIZI_FIRSAT)} kârlı İddaa kırmızı kart bahsi seçeneklere eklendi"
+          + (": " + ", ".join(f"{m['HomeTeam']}-{m['AwayTeam']} {o_} (%{100 * ps['model']:.0f}, {100 * ev:.0f})"
+                              for ev, m, o_, ps in KIRMIZI_FIRSAT[:8]) if KIRMIZI_FIRSAT else ""))
+    return yeni
+
+
+def kirmizi_kaydi(havuz, ham, simdi, klasor):
+    """İddaa kırmızı kart oranları ve sistemin seçtikleri; sonuçlanınca seçilenlerin gerçek dönüşü (emniyet)."""
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "kirmizi_kayit.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for m, _ in havuz:
+        o_ = (IDDAA_AYR.get(mac_no(m)) or {}).get("2_17||Evet")
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if o_ and simdi < bas:
+            a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}"
+            eski_ = kayit.get(a_)
+            kayit[a_] = [o_, None, eski_[2] if eski_ else None]  # [son oran, sonuç, seçim: [oran, ihtimal, zaman]]
+    gunluk = {}
+    for lig, v_ in ham.items():
+        for r in v_:
+            gunluk[(lig, r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date")))] = r
+    for a_, v in kayit.items():
+        if v[1] is None:
+            g_, lig, ev, dep = a_.split("|")
+            r = gunluk.get((lig, ev, dep, tarih(g_)))
+            if r and sayi(r.get("HR")) is not None and sayi(r.get("AR")) is not None:
+                v[1] = int(sayi(r["HR"]) + sayi(r["AR"]) > 0)
+    sec_ = [v for v in kayit.values() if v[1] is not None and v[2]]
+    KIRMIZI_DURUM.clear()
+    if sec_:
+        KIRMIZI_DURUM.update(n=len(sec_), don=statistics.mean(v[2][0] * v[1] for v in sec_),
+                             isabet=statistics.mean(v[1] for v in sec_), p=statistics.mean(v[2][1] for v in sec_))
+        print(f"Seçilen kırmızı kart bahisleri: {len(sec_)} sonuçlandı; tuttu %{100 * KIRMIZI_DURUM['isabet']:.0f} (beklenen "
+              f"%{100 * KIRMIZI_DURUM['p']:.0f}); 100 TL'den {100 * KIRMIZI_DURUM['don']:.0f} TL döndü")
+    return kayit
 
 
 def kart_nedeni(m, taraf):
@@ -11318,6 +11464,10 @@ def calistir(a):
         ayrinti_tani(havuz, ham)
     except Exception as h:
         print(f"Ayrıntı tanısı yapılamadı: {type(h).__name__}: {h}")
+    try:  # kârlı İddaa kırmızı kart bahisleri (uzun oranlı; asıl yeri sürpriz kupon)
+        havuz = kirmizi_secenekleri_ekle(havuz, ham, simdi, a.klasor)
+    except Exception as h:
+        print(f"Kırmızı kart seçenekleri eklenemedi: {type(h).__name__}: {h}")
     try:  # kârlı İddaa kart bahisleri kuponlara girer (kullanıcı kararı)
         havuz = kart_secenekleri_ekle(havuz)
         if KART_FIRSAT:
@@ -11544,7 +11694,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191342"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191356"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
