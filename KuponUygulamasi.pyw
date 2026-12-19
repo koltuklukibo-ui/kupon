@@ -9273,7 +9273,9 @@ def kart_secenekleri_ekle(havuz):
     ortalamasıyla 100 TL'den 105+ dönüş ve hiçbir tahmin zarar demiyor. İhtimal olarak tahminlerin ortalaması kullanılır."""
     if not KART_FIRSAT:
         return havuz
-    if KART_DURUM.get("sn", 0) >= 60 and KART_DURUM.get("sdon", 1) < 0.97:
+    if (KART_DURUM.get("sn", 0) >= 60 and KART_DURUM.get("sdon", 1) < 0.97) or \
+            (KART_DURUM.get("sn", 0) >= 30 and KART_DURUM.get("sdon", 1) < 0.85):
+        # acil fren: ilk 30 maçta açıkça kötüyse (100 TL'den 85 altı) beklemeden kapanır
         # emniyet: sistemin seçtiği kart bahisleri 60+ maçta gerçekte zarar ettirdiyse açık kapanmış ya da yokmuş demektir
         print(f"Kart bahisleri kuponlara alınmadı: seçilen {KART_DURUM['sn']} bahis 100 TL'den {100 * KART_DURUM['sdon']:.0f} TL döndü")
         KART_FIRSAT.clear()
@@ -11021,7 +11023,38 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
     kaydet_ve_ac(cikti, sayfa, not a.acma)
 
 
+GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
+
+
+def kendini_guncelle():
+    """Bilgisayardaki uygulama her açılışta GitHub'daki son sürümle karşılaştırılır; farklıysa indirilir, derlenip
+    geçerli olduğu doğrulanır, eski sürüm veri klasörüne yedeklenir ve yeni sürüm başlatılır. Böylece güncelleme için
+    dosya indirmek gerekmez. GitHub'da (sayfa yayını) ve deneme çalıştırmalarında yapılmaz."""
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("KUPON_GUNCELLENDI"):
+        return False
+    try:
+        ben = Path(__file__).resolve()
+        istek = urllib.request.Request(GUNCEL_ADRES, headers={"User-Agent": "kupon-uygulamasi/1.0", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(istek, timeout=15) as r:
+            yeni = r.read()
+        eski = ben.read_bytes()
+        if yeni == eski or len(yeni) < 100_000 or b"def calistir(" not in yeni:
+            return False
+        compile(yeni.decode("utf-8"), str(ben), "exec")  # bozuk dosya asla yazılmaz
+        (veri_klasoru() / "KuponUygulamasi.onceki.pyw").write_bytes(eski)
+        gecici = ben.with_suffix(".yeni")
+        gecici.write_bytes(yeni)
+        os.replace(gecici, ben)
+        ortam = dict(os.environ, KUPON_GUNCELLENDI="1")
+        subprocess.Popen([sys.executable, str(ben)] + sys.argv[1:], env=ortam)
+        return True
+    except Exception:
+        return False  # internet yoksa ya da yazılamıyorsa eski sürümle devam
+
+
 def main():
+    if "--klasor" not in sys.argv and kendini_guncelle():
+        return
     p = argparse.ArgumentParser()
     p.add_argument("--klasor")
     p.add_argument("--tarih")
