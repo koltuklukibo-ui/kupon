@@ -4218,12 +4218,13 @@ def risk(p):
 
 
 def form_rozeti(detay, lig, takim):
-    v = takim_maclari(detay.tum.get(lig, []), takim)[-5:]
+    v = takim_maclari(detay.tum.get(lig, []), takim)
     if not v:
         return ""
-    harf = ["G" if f > a else "B" if f == a else "M" for _, f, a, _ in v]
-    return ("<span class='form' title='Son 5 maç: G galibiyet, B beraberlik, M mağlubiyet; sağdaki en yeni'>"
-            + "".join(f"<i class='{h}'>{h}</i>" for h in harf) + "</span>")
+    # bütün sezon; kutu son 5'i gösterir, sola kaydırınca eskiler görünür (her harfin üstünde tarih, yer ve skor)
+    return ("<span class='form' title='G galibiyet, B beraberlik, M mağlubiyet; sağdaki en yeni, sola kaydır: eski maçlar'>"
+            + "".join(f"<i class='{h}' title='{t:%d.%m} {'iç saha' if ev else 'deplasman'} {int(f)}-{int(a)}'>{h}</i>"
+                      for t, f, a, ev in reversed(v) for h in ["G" if f > a else "B" if f == a else "M"]) + "</span>")
 
 
 def _bulunma(n):
@@ -6438,7 +6439,11 @@ details[open]>summary{margin-bottom:6px}
 .fis-bos{padding:0 20px 18px;color:var(--soluk)}
 .fis-not{margin:0;padding:0 20px 8px;color:var(--soluk)}
 .rozetler{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:6px 0;font-size:13px;color:var(--metin2)}
-.form{display:inline-flex;align-items:center;gap:3px;vertical-align:middle}
+.form{display:inline-flex;align-items:center;gap:3px;vertical-align:middle;max-width:111px;overflow-x:auto;direction:rtl;
+ scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+ -webkit-mask-image:linear-gradient(90deg,transparent,#000 10px);mask-image:linear-gradient(90deg,transparent,#000 10px)}
+.form::-webkit-scrollbar{display:none}
+.form i{flex:0 0 auto;scroll-snap-align:end;direction:ltr}
 .form i{width:19px;height:19px;border-radius:6px;display:inline-grid;place-items:center;font:600 11px var(--govde);font-style:normal}
 .form .G{background:var(--iyi-z);color:var(--iyi)}.form .B{background:var(--yuzey2);color:var(--soluk)}.form .M{background:var(--kotu-z);color:var(--kotu)}
 .etiket{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:550}
@@ -11065,7 +11070,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612190258"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191300"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
