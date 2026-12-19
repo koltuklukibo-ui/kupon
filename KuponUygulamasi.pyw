@@ -8447,8 +8447,9 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     if tek:
         m, s = tek[2][0]
         en_az = f"%{100 * (1 - s[2]):.0f}"
+        oran_ = (f"İddaa oranı {IDDAA[(mac_no(m), s[0])][0]:.2f}" if (mac_no(m), s[0]) in IDDAA else f"oran ≈{s[1]:.2f}")
         yazi.append(f"Bugünün en az riskli tek seçimi: {m['HomeTeam']} - {m['AwayTeam']}, {s[0]} "
-                    f"(oran {s[1]:.2f}, tutma ihtimali %{100 * s[2]:.0f}).")
+                    f"({oran_}, tutma ihtimali %{100 * s[2]:.0f}).")
     pay_ = f"%{100 * sum(tum) / len(tum):.1f}" if paylar else "-"
     sayilar = ((str(len(havuz)), "maç incelendi"), (pay_, "bahis şirketinin ortalama payı"),
                (en_az, "en az riskli seçimin riski"))
@@ -11010,7 +11011,9 @@ def calistir(a):
             print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi'}")
         except Exception as h:
             print(f"Telefona bildirim yapılamadı: {h}")
-    veri = {mac_no(m): [[s[0], s[1], round(s[2], 4), s[4], int(s[7]), s[5], IDDAA.get((mac_no(m), s[0]), (0,))[0],
+    # sayfadaki her oran İddaa'nın oranı (kullanıcı İddaa'da oynuyor); İddaa'da yoksa yabancı oran "≈" ile kalır
+    veri = {mac_no(m): [[s[0], IDDAA.get((mac_no(m), s[0]), (s[1],))[0], round(s[2], 4), s[4],
+                         int(s[7] and (mac_no(m), s[0]) not in IDDAA), s[5], IDDAA.get((mac_no(m), s[0]), (0,))[0],
                          int(bool(gerekcesiz_bahis(detay, m, s)))]
                         for s in sec] for m, sec in havuz}
     adlar = {mac_no(m): f"{m['Date']} {m['Time']} · {m['HomeTeam']} - {m['AwayTeam']} ({LIGLER[m['Div']]})"
@@ -11051,7 +11054,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612190242"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612190251"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
