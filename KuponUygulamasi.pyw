@@ -4139,7 +4139,9 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
             for secenek in uygun:
                 o, p, c = secenek[1], secenek[2], secenek[5]
                 t = oran * o
-                if t > ust or sayac[c] >= sinir or (secenek[7] and sayac[5] >= tah_sinir):
+                # kart bahsi sınırı: gerçek sonuçlar bulguyu doğrularsa (80+ maçta Alt kârlı) kuponda 3 kart bahsi olabilir
+                lim_ = sinir + (1 if c == KART and KART_DURUM.get("n", 0) >= 80 and KART_DURUM.get("alt", 0) >= 1.0 else 0)
+                if t > ust or sayac[c] >= lim_ or (secenek[7] and sayac[5] >= tah_sinir):
                     continue
                 yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(secenek[7]),)
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
@@ -5438,7 +5440,9 @@ def iddaa_suzgeci(bolum, ozet=None):
         return bolum
     v, cikan, mac_yok = [], 0, 0
     for m, sec in bolum:
-        kalan = [s for s in sec if (mac_no(m), s[0]) in IDDAA]
+        # kullanıcı İddaa'da oynuyor: kuponun oranı (en az 5 kuralı, toplam oran) İddaa'nın kendi oranıyla hesaplanır;
+        # yabancı sitelerin oranı İddaa'dan bacak başı %10-15 yüksek olduğu için eskiden "5+" kupon İddaa'da ~4 ediyordu
+        kalan = [(s[0], IDDAA[(mac_no(m), s[0])][0]) + tuple(s[2:]) for s in sec if (mac_no(m), s[0]) in IDDAA]
         cikan += len(sec) - len(kalan)
         if kalan:
             v.append((m, kalan))
@@ -5501,7 +5505,7 @@ def tablo(baslik, kupon, detay):
         f" data-iddaa='{IDDAA.get((mac_no(m), s[0]), ('',))[0]}'>"
         f"<td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
         f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b></td>"
-        f"<td class='oran'>{'≈' if s[7] else ''}{s[1]:.2f}<br><small>{iddaa_notu(m, s)}değer sınırı {1 / s[2]:.2f}</small></td>"
+        f"<td class='oran'>{'≈' if s[7] and (mac_no(m), s[0]) not in IDDAA else ''}{s[1]:.2f}<br><small>{iddaa_notu(m, s)}değer sınırı {1 / s[2]:.2f}</small></td>"
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}"
         f"<button onclick='secenekler(this)'>Bahsi değiştir</button><div class='liste'></div></td></tr>"
@@ -5523,7 +5527,7 @@ def tablo(baslik, kupon, detay):
     siklik += iddaa_oynanirlik(sec)
     return (f"<section class='fis'{tur}><div class='fis-ust'><div><h2>{baslik}</h2>"
             f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
-            f"<div class='fis-oran'><span>Toplam oran</span><b class='toplam'>{'≈' if any(s[7] for _, s in sec) else ''}"
+            f"<div class='fis-oran'><span>Toplam oran</span><b class='toplam'>{'≈' if any(s[7] and (mac_no(m), s[0]) not in IDDAA for m, s in sec) else ''}"
             f"{oran:.2f}</b></div></div>"
             f"<div class='fis-risk'><p>Kupon riski <b class='kriski'>{risk(p)}</b></p>"
             f"<div class='cubuk'><i class='{risk_sinifi(p)}' style='width:{100 * (1 - p):.0f}%'></i></div></div>"
@@ -5548,7 +5552,7 @@ function secenekler(dugme){
  var satir=dugme.closest('tr').previousElementSibling, liste=VERI[satir.dataset.mac].slice();
  if(satir.closest('section').dataset.tur==='iddaa') liste=liste.filter(function(s){return s[6]}).map(function(s){s=s.slice();s[1]=s[6];s[4]=0;return s});
  liste=liste.filter(function(s){return !s[7]});  // gerekçesiz (yalnız oranı yükseltecek) bahis önerilmez
- if(typeof IDDAA_VAR!=='undefined'&&IDDAA_VAR) liste=liste.filter(function(s){return s[6]});  // yalnız İddaa'da oynanabilenler
+ if(typeof IDDAA_VAR!=='undefined'&&IDDAA_VAR) liste=liste.filter(function(s){return s[6]}).map(function(s){s=s.slice();s[1]=s[6];s[4]=0;return s});  // yalnız İddaa'da oynanabilenler, İddaa oranıyla
  liste.sort(function(a,b){return b[2]-a[2]});
  liste.forEach(function(s){
   var d=document.createElement('div'); d.className='secenek';
@@ -9683,7 +9687,7 @@ def iddaa_kuponu(havuz):
             v = [(s[0], IDDAA[(mac_no(m), s[0])][0], s[2], s[3], s[4], s[5], s[6], False)
                  + (tuple(s[8:10]) if len(s) > 9 else (s[2], s[2]))
                  for s in sec if (mac_no(m), s[0]) in IDDAA and IDDAA[(mac_no(m), s[0])][1] <= n
-                 and (iddaa_pay_farki(s[0]) or 0) <= 0.02]
+                 and ((iddaa_pay_farki(s[0]) or 0) <= 0.02 or s[2] * IDDAA[(mac_no(m), s[0])][0] >= 1.02)]
             if v:
                 h.append((m, v))
         if len(h) < n:
