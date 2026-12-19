@@ -5633,6 +5633,7 @@ function secenekler(dugme){
 KENDI = """<section id='kendi'><h2>Kuponum</h2>
 <p><small>Bir maç seç, bahis ara ve <b>Ekle</b>'ye bas, ya da Kuponlar sekmesinden hazır kuponu al. Her maçtan tek
 bahis alınır. İddaa'daki oranı yazıp <b>Oynadım</b> dersen takibe girer.</small></p>
+<input id='ktakim' type='search' placeholder='Takım ara (ör. Walsall)' aria-label='Takım ara'>
 <select id='kmac'></select> <input id='kara' placeholder='Ara: korner, gol, kart, takım...'>
 <div id='sepet'></div><div id='kliste'></div></section>
 <section><h2>Oynadıklarım: gerçek kâr-zarar</h2>
@@ -5651,7 +5652,17 @@ KENDI_BETIK = """
  function yaz_(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Tarayıcı kaydetmeye izin vermiyor.')}}
  sepet=oku('sepet',{}); kayit=oku('oynanan',[]);
  Object.keys(sepet).forEach(function(k){if(!VERI[k]||!MACLAR[k]||sepet[k].mac!==MACLAR[k]) delete sepet[k]});
- Object.keys(MACLAR).forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=MACLAR[k];mac.appendChild(o)});
+ function sade(x){return String(x).toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i')}
+ function maclariDiz(q){
+  var once=mac.value; mac.innerHTML=''; var n=0;
+  Object.keys(MACLAR).forEach(function(k){if(q&&sade(MACLAR[k]).indexOf(q)<0)return;
+   var o=document.createElement('option');o.value=k;o.textContent=MACLAR[k];mac.appendChild(o);n++});
+  if(!n){var o=document.createElement('option');o.value='';o.textContent='Bu takımın maçı yok';mac.appendChild(o)}
+  if(mac.value!==once) mac.dispatchEvent(new Event('change'));
+ }
+ maclariDiz('');
+ var takimAra=document.getElementById('ktakim');
+ if(takimAra) takimAra.oninput=function(){maclariDiz(sade(takimAra.value.trim()))};
  function el(ad,yazi){var x=document.createElement(ad); if(yazi!==undefined)x.textContent=yazi; return x}
  function sayiya(x){return parseFloat(String(x||'').replace(',','.'))}
  function sakla(){yaz_('sepet',sepet)}
@@ -11054,7 +11065,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612190251"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612190258"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
