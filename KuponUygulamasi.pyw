@@ -77,6 +77,7 @@ def sonuclar(lig, sezon, klasor, deneme):
                       "HF": x.get("home_fouls"), "AF": x.get("away_fouls"), "DK": x.get("goal_minutes"),
                       "HTHG": x.get("ht_home"), "HTAG": x.get("ht_away"),
                       "HC": x.get("home_corners"), "AC": x.get("away_corners"),
+                      "HC1": x.get("home_corners_1h"), "AC1": x.get("away_corners_1h"),
                       "HY": x.get("home_yellow"), "AY": x.get("away_yellow"),
                       "HR": x.get("home_red"), "AR": x.get("away_red")})
     return takma_adlari_birlestir(lig, cikti)
@@ -2535,7 +2536,9 @@ def _kor_cikti(x, y, k, n):
     if x and k: o.append("Ev iki yarıda da gol atar")
     if y and n: o.append("Dep iki yarıda da gol atar")
     if x and y and k and n: o.append("İki yarıda da KG")
-    if (h, a) in ((0, 0), (1, 1), (2, 2), (1, 0), (0, 1), (2, 1), (1, 2)): o.append(f"Skor {h}-{a}")
+    if h <= 4 and a <= 4: o.append(f"Skor {h}-{a}")
+    if x <= 3 and y <= 3: o.append(f"İY skor {x}-{y}")
+    if x <= 2 and y <= 2 and h <= 4 and a <= 4: o.append(f"İY/MS skor {x}-{y} {h}-{a}")
     if x > y and h < a: o.append("Geri dönüş (dep)")
     if y > x and a < h: o.append("Geri dönüş (ev)")
     return o
@@ -2861,7 +2864,7 @@ def profesyonel_sinama(klasor=None):
     sinyalleri sınar: (1) oranların son maçlardaki sürprizlere aşırı tepkisi (Wheatcroft 2020), (2) bitiricilik
     şansı (gol - isabetli şut beklentisi) ortalamaya döner mi, (3) dinlenme günü farkı, (4) gollü sürprizlere aşırı
     tepki (alt/üst). Her sinyal ilk 3 sezonda ayarlanır, son 2 sezonda sınanır. Sonuç bir kez hesaplanıp saklanır."""
-    dosya = veri_klasoru() / "profesyonel_sinama_v12.json"
+    dosya = veri_klasoru() / "profesyonel_sinama_v13.json"
     if dosya.exists():
         try:
             return json.loads(dosya.read_text(encoding="utf-8"))
@@ -11483,7 +11486,7 @@ def calistir(a):
             if ps_.get("kor_nokta") or ps_.get("kor_nokta_hata"):
                 print(f"Kör nokta sınaması ({ps_.get('kor_nokta_mac')} maç, {ps_.get('kor_nokta_kutu')} kutu; seçenek, maç, model ort. ihtimal, "
                       f"gerçek/model, z, ilk 3 sezon gerçek/model, son 2 sezon gerçek/model): "
-                      + json.dumps(ps_.get("kor_nokta") or ps_.get("kor_nokta_hata"), ensure_ascii=False))
+                      + json.dumps((ps_.get("kor_nokta") or [])[:45] or ps_.get("kor_nokta_hata"), ensure_ascii=False))
             if ps_.get("kirmizi_test"):
                 print("Kırmızı kart sınaması: " + json.dumps({a_: v_ for a_, v_ in ps_.items() if a_.startswith("kirmizi")}, ensure_ascii=False))
             if ps_.get("kart_siklik") or ps_.get("kart_hata"):
@@ -11678,7 +11681,7 @@ def calistir(a):
 <meta name="theme-color" content="#EFE6D4"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<style>{STIL}</style>
+<style>{STIL}</style>{TASARIM_YUKLEYICI}
 <header class='ust'><div class='ust-ic'><h1>Kupon<small>{bugun:%d.%m.%Y} · güncelleme {simdi:%H:%M}</small></h1>
 <div class='imza'>M.TahaUludag</div></div><nav aria-label='Sekmeler'><div class='nav-dis'><div class='nav-ic'>{menu}</div></div></nav></header>
 <main><p class='duyuru'><b>Uyarı:</b> 20.11-13.12.2026 sınamasında bu uygulamanın kuponları zarar etti. Güncel sınama için
@@ -11693,8 +11696,18 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
+# Anlık tasarım: sayfa açılışta depodaki tasarim/ klasörünün en son sürümünü (GitHub'dan sorup, jsDelivr'den) yükler;
+# tasarım değişikliği veri çalıştırmasını beklemeden görünür. Erişilemezse sayfaya gömülü tasarımla açılır.
+TASARIM_YUKLEYICI = """<script>(function(){var K='tasarim_surum',D='https://cdn.jsdelivr.net/gh/koltuklukibo-ui/kupon@';
+function yukle(s){var l=document.createElement('link');l.rel='stylesheet';l.href=D+s+'/tasarim/stil.css';document.head.appendChild(l);
+var j=document.createElement('script');j.src=D+s+'/tasarim/ek.js';j.defer=true;document.head.appendChild(j)}
+try{var x=JSON.parse(localStorage.getItem(K)||'null');if(x&&Date.now()-x.t<60000){yukle(x.s);return}}catch(e){}
+if(!window.fetch)return;
+fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&per_page=1',{cache:'no-store'})
+.then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
+try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191356"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191418"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
