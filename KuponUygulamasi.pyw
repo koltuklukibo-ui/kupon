@@ -9339,11 +9339,27 @@ def kart_modeli(m, ham):
     return 1 / (1 + math.exp(-max(-30, min(30, sum(a * b for a, b in zip(KART_W, x))))))
 
 
+# İddaa'nın gol modelinin kör noktaları: 5 sezonda (23.076 maç, Pinnacle kapanışına uydurulmuş model) gerçekleşme /
+# model oranı; ilk 3 ve son 2 sezonda tutarlı. Geride kalan bastırıyor, önde olan çekiliyor: geri dönüş ve beraberlik
+# modelin sandığından sık. (seçenek: İddaa anahtarı, koşul (maç sonu ev, dep, ilk yarı ev, dep), gerçek/model)
+KOR_NOKTA = {
+    "İY/MS 1/2": ("2_90||1/2", lambda h, a, x, y: x > y and h < a, 1.375),
+    "İY/MS 2/1": ("2_90||2/1", lambda h, a, x, y: y > x and h > a, 1.262),
+    "İY/MS 1/X": ("2_90||1/0", lambda h, a, x, y: x > y and h == a, 1.136),
+    "İY/MS 2/X": ("2_90||2/0", lambda h, a, x, y: y > x and h == a, 1.141),
+    "MS X ve 2.5 Üst": ("2_7|2.5|0 ve Üst", lambda h, a, x, y: h == a and h + a > 2, 1.184),
+    "MS X ve KG Var": ("2_698||0 ve Var", lambda h, a, x, y: h == a and h > 0, 1.097),
+    "Handikap (0:1) X": ("2_100|-1|0", lambda h, a, x, y: h - a == 1, 1.072),
+    "Handikap (1:0) X": ("2_100|1|0", lambda h, a, x, y: a - h == 1, 1.048),
+    "KG Var ve 2.5 Üst": ("2_700|2.5|Üst ve Var", lambda h, a, x, y: h > 0 and a > 0 and h + a > 2, 1.034),
+}
+
+
 def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
     """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
     ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
     ev sahibi / deplasman gol yemeden kazanır mı: Pinnacle'a uydurulmuş skor modeliyle eşleşiyor mu."""
-    kart, temiz, t699 = [], [], []
+    kart, temiz, t699, kor = [], [], [], {}
     for m, sec in havuz:
         h_ = IDDAA_HAM.get(mac_no(m))
         if not h_:
@@ -9359,6 +9375,12 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
         l_ = piyasa_beklentisi(m) if m.get("oran") else None
         if l_:
             D = skor_dagilimi(l_[0], l_[1], detay_yari_payi_varsayilan(m))
+            top_ = sum(D.values()) or 1
+            for ad_, (an_, f_, oran_) in KOR_NOKTA.items():
+                o_ = h_.get(an_)
+                if o_:
+                    p_ = sum(q for sk, q in D.items() if f_(*sk)) / top_
+                    kor.setdefault(ad_, []).append((p_, o_, oran_, m))
             o699 = {ad_: h_.get(f"2_699||{ad_}") for ad_ in ("1 ve Var", "1 ve Yok", "0 ve Var", "0 ve Yok", "2 ve Var", "2 ve Yok")}
             if all(o699.values()):
                 t699.append((D, o699, m))
@@ -9373,6 +9395,11 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                     o_e = h_.get(f"{kod_}||Evet")
                     if o_e:
                         temiz.append((kod_ + " " + tn, p_, 1 / o_e, o_e, m))
+    if kor:  # İddaa'nın gol modelinin kör noktaları: 5 sezonda gerçekleşme / model oranıyla düzeltilmiş dönüş
+        print("Kör nokta - İddaa oranları (seçenek: maç, ort. oran, model × oran, düzeltilmiş dönüş ort./en iyi, 1.05 üstü): " + " | ".join(
+            f"{ad_}: {len(v_)}, {statistics.mean(o for _, o, _, _ in v_):.2f}, {statistics.mean(p * o for p, o, _, _ in v_):.2f}, "
+            f"{statistics.mean(p * o * r for p, o, r, _ in v_):.2f}/{max(p * o * r for p, o, r, _ in v_):.2f}, "
+            f"{sum(p * o * r >= 1.05 for p, o, r, _ in v_)}" for ad_, v_ in kor.items()))
     if t699:  # 2_699: 6 seçenek "sonuç ve Var/Yok"; hangi tanım İddaa'nın oranlarıyla örtüşüyor
         snc = lambda p, q: "1" if p > q else "0" if p == q else "2"
         # 19 Ara 2026: 114 maçta ilişki 0.999, fark 0.3 puan -> 2_699 = İlk yarı sonucu ve ilk yarı karşılıklı gol; İddaa
