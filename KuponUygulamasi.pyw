@@ -1885,8 +1885,9 @@ def hareket_sekmesi(havuz, simdi):
         bolum.append("<section><h2>İddaa kart 4.5 fırsatları</h2><p><small>İddaa toplam kart pazarını "
                      "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) hemen her ligde yaklaşık yarı yarıya "
                      "fiyatlıyor; oysa bu sezon 4.5 üstü kart, Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı. "
-                     "Aşağıdakiler en az iki bağımsız tahmine (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, hakem "
-                     "etkili kart modelimiz) göre ortalamada 100 TL'den 105+ dönmesi beklenen ve hiçbir tahminin zarar "
+                     "Aşağıdakiler en az iki bağımsız tahmine (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, takımların "
+                     "kart ve faul eğilimine, hakeme ve maç dengesine bakan, 5 sezonda sınanmış kart modelimiz) göre "
+                     "ortalamada 100 TL'den 105+ dönmesi beklenen ve hiçbir tahminin zarar "
                      f"demediği bahisler; kuponlara da giriyor. {olcum}</small></p><table>"
                      "<tr><th>Maç</th><th>Bahis</th><th>Tahminler</th><th>İddaa</th><th>100 TL'den</th></tr>"
                      + "".join(f"<tr><td><small>{e(m['Date'][:5])} {e(m['Time'])}</small><br>{e(m['HomeTeam'])} - "
@@ -1894,6 +1895,19 @@ def hareket_sekmesi(havuz, simdi):
                                + "<br>".join(f"{e(a_)} %{100 * p_:.0f}" for a_, p_ in ps.items())
                                + f"</small></td><td>{o_:.2f}</td><td><b>{100 * ev:.0f} TL</b></td></tr>"
                                for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12]) + "</table></section>")
+    z_ = ZAMANLAMA
+    if z_.get("n", 0) >= 300:
+        d_n, d_ilk, d_son = z_["degerli"]
+        fark_ = d_ilk - d_son
+        hukum = ("İddaa değerli görünen bahislerin oranını sonradan düşürüyor: <b>erken oynamak</b> daha çok kazandırıyor."
+                 if fark_ >= 0.01 else "İddaa değerli görünen bahislerin oranını sonradan yükseltiyor: <b>beklemek</b> daha iyi."
+                 if fark_ <= -0.01 else "Erken ya da geç oynamak arasında belirgin fark yok.")
+        kart_ = (f" Kart Alt oranları ilk görüldüğü andan maça kadar ortalama %{100 * (z_['kart'][1] - 1):+.1f} değişti "
+                 f"({z_['kart'][0]} maç)." if "kart" in z_ and z_["kart"][0] >= 30 else "")
+        bolum.append(f"<section><h2>Ne zaman oynamalı?</h2><p><small>Maçı bitmiş {z_['n']} İddaa bahsinde oran, İddaa'da ilk "
+                     f"görüldüğü andan maç başlayana kadar %{100 * z_['degisen']:.0f} oranında değişti (ortalama "
+                     f"%{100 * (z_['ort'] - 1):+.1f}). İlk anda en cömert görünen {d_n} bahis 100 TL'den ilk oranla "
+                     f"{100 * d_ilk:.1f} TL, maç öncesi son oranla {100 * d_son:.1f} TL döndürüyordu. {hukum}{kart_}</small></p></section>")
     # değer tarayıcı: İddaa'da oranı yüksek (1.60+) ama ihtimali makul (%40+) bahisler, beklenen dönüşe göre
     tar = []
     for m, sec in havuz:
@@ -8239,6 +8253,14 @@ def bildirimler(kayit, havuz, simdi, klasor):
     if gk:
         mesajlar.append(([i for i, _ in gk], "İddaa'da geride kalan oran",
                          "\n".join(t for _, t in gk) + "\nOynamadan önce İddaa'daki oranın değişmediğine bak.", 4))
+    kf = [(f"kart§{mac_no(m)}§{taraf}", f"{m['HomeTeam']} - {m['AwayTeam']} ({m['Time']}): Toplam kart 4.5 {taraf}, "
+                                         f"İddaa {o_:.2f}, tahminlerle 100 TL'den ortalama {100 * ev:.0f} TL")
+          for ev, m, taraf, o_, ps, _ in KART_FIRSAT if ev >= 1.10]
+    kf = [(i, t) for i, t in kf if i not in gonderilen][:5]
+    if kf:
+        mesajlar.append(([i for i, _ in kf], "Kârlı kart bahsi",
+                         "\n".join(t for _, t in kf) + "\nOynamadan önce İddaa'daki oranın aynı olduğuna bak. "
+                         "Kart bulgusu gerçek sonuçlarla henüz doğrulanmadı.", 3))
     gonderildi = 0
     for kimlikler, baslik, metin, oncelik in mesajlar:
         try:
@@ -9261,8 +9283,11 @@ def kart_kaydi(kart, ham, simdi, klasor):
     for p_biz, p_id, ou, oa, m in kart:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
         if simdi < bas:
-            kayit[f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}"] = [
-                ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4), None]
+            a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}"
+            eski_ = kayit.get(a_)
+            ilk_ = eski_[5] if eski_ and len(eski_) > 5 else ([eski_[0], eski_[1], None] if eski_ else
+                                                              [ou, oa, f"{simdi:%Y-%m-%dT%H:%M}"])
+            kayit[a_] = [ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4), None, ilk_, f"{simdi:%Y-%m-%dT%H:%M}"]
     sinir = simdi.date() - timedelta(days=200)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gun_ = {}
@@ -9275,11 +9300,17 @@ def kart_kaydi(kart, ham, simdi, klasor):
         r = gun_[lig].get((ev_, dep_, tarih(gun)))
         if r and None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR"))):
             v[4] = [sayi(r["HY"]) + sayi(r["AY"]), sayi(r["HR"]) + sayi(r["AR"])]
+    # zamanlama: İddaa kart oranı ilk görüldüğü andan maç başlayana kadar nasıl kaydı (dünden önceki maçlar)
+    kay_ = [v for a, v in kayit.items() if len(v) > 5 and v[5] and (tarih(a.split("|")[0]) or simdi.date()) < simdi.date()]
+    if kay_:
+        ZAMANLAMA["kart"] = (len(kay_), statistics.mean(v[1] / v[5][1] for v in kay_),
+                             sum(abs(v[1] - v[5][1]) >= 0.01 for v in kay_))
     son = [v for v in kayit.values() if v[4] is not None]
     if son:
         def don(kural, taraf):
             t_ = 0.0
-            for ou, oa, *_r, (s_, k_) in son:
+            for v_ in son:
+                ou, oa, (s_, k_) = v_[0], v_[1], v_[4]
                 say = s_ + (k_ if kural == 1 else 2 * k_)
                 t_ += (ou if say > 4.5 else 0) if taraf == "Üst" else (oa if say < 4.5 else 0)
             return t_ / len(son)
@@ -9516,12 +9547,16 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                       f"{statistics.mean(p * o for p, _, o in v_):.2f}, en iyi {max(p * o for p, _, o in v_):.2f}")
 
 
+ZAMANLAMA = {}  # İddaa oranlarının ilk görülen → maç öncesi son kayması (ne zaman oynamalı)
+
+
 def iddaa_deger(havuz, ham, klasor, simdi):
     """İddaa'nın her bahsinde beklenen dönüş: yabancı sitelerin payı ayıklanmış ihtimali × İddaa oranı (1 = başa baş,
     0.85 = 100 TL'de ortalama 15 TL kayıp). Günlük özet bahis türüne ve ihtimal dilimine göre yazılır; her bahis maç
     başlayana kadar güncellenerek kaydedilir, sonuçlandıkça gerçek dönüş ölçülür (İddaa karnesi). Böylece İddaa'nın
     hangi bahislerde en az kaybettirdiği tahminle değil gerçek sonuçla görülür."""
     IDDAA_DEGER.clear()
+    ZAMANLAMA.clear()
     satir, turev, korner_ = [], [], []
     for m, sec in havuz:
         bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
@@ -9604,7 +9639,8 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         eski_ = kayit.get(a_)
         # 5. alan: İddaa'da ilk görülen oran (sonradan İddaa oranının kayması bir şey söylüyor mu, ölçmek için)
         ilk_ = (eski_[4] if len(eski_) > 4 else eski_[0]) if eski_ else round(o, 2)
-        kayit[a_] = [round(o, 2), round(s[9] if len(s) > 9 and s[9] and not s[7] else s[2], 4), mbs, None, ilk_]
+        zaman_ = (eski_[5] if len(eski_) > 5 else None) if eski_ else f"{simdi:%Y-%m-%dT%H:%M}"
+        kayit[a_] = [round(o, 2), round(s[9] if len(s) > 9 and s[9] and not s[7] else s[2], 4), mbs, None, ilk_, zaman_]
     sinir = simdi.date() - timedelta(days=120)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gunluk = {}
@@ -9619,6 +9655,24 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         if r:
             sonuc = bahis_sonucu(bahis, r)
             v[3] = None if sonuc is None else int(bool(sonuc))
+    # zamanlama: İddaa oranı ilk görüldüğü andan maç başlayana kadar nasıl kaydı (dünden önceki maçlar, son oran kesin).
+    # İddaa ilk anda cömert göründüğü bahislerin oranını sonradan düşürüyorsa erken oynamak kazandırır.
+    kay_ = [(a, v) for a, v in kayit.items() if len(v) > 4 and v[4] and v[0] and (tarih(a.split("|")[0]) or simdi.date()) < simdi.date()]
+    if kay_:
+        deg_ = [(a, v) for a, v in kay_ if v[1] * v[4] >= 0.92]
+        ZAMANLAMA.update(n=len(kay_), degisen=sum(abs(v[0] - v[4]) >= 0.01 for _, v in kay_) / len(kay_),
+                         ort=statistics.mean(v[0] / v[4] for _, v in kay_),
+                         degerli=(len(deg_), statistics.mean(v[1] * v[4] for _, v in deg_) if deg_ else 0,
+                                  statistics.mean(v[1] * v[0] for _, v in deg_) if deg_ else 0))
+        aile_ = {}
+        for a, v in kay_:
+            aile_.setdefault(bahis_ailesi(a.split("|", 4)[4]), []).append(v[0] / v[4])
+        print(f"İddaa oran kayması (ilk görülen → maç öncesi son, {len(kay_)} bahis): %{100 * ZAMANLAMA['degisen']:.0f}'i değişti, "
+              f"ortalama {100 * (ZAMANLAMA['ort'] - 1):+.1f}%; ilk anda değerli görünenler ({len(deg_)}): 100 TL'den ilk oranla "
+              f"{100 * ZAMANLAMA['degerli'][1]:.1f}, son oranla {100 * ZAMANLAMA['degerli'][2]:.1f}; türe göre: "
+              + ", ".join(f"{a_} {100 * (statistics.mean(v_) - 1):+.1f}% ({len(v_)})" for a_, v_ in aile_.items() if len(v_) >= 30)
+              + (f"; kart Alt: {ZAMANLAMA['kart'][0]} maç, {ZAMANLAMA['kart'][2]} değişti, ortalama {100 * (ZAMANLAMA['kart'][1] - 1):+.1f}%"
+                 if "kart" in ZAMANLAMA else ""))
     IDDAA_KARNE.clear()
     gunler_ = sorted({tarih(a.split("|")[0]) for a in kayit} - {None})
     print(f"İddaa kaydı: {len(kayit)} bahis, {len({a.rsplit('|', 1)[0] for a in kayit})} maç"
