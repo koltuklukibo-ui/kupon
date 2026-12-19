@@ -4139,13 +4139,13 @@ def sadelestir(secenekler):
     return list(en.values())
 
 
-def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False):
+def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None):
     """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır).
     p_min: her bahsin en az bu ihtimalle tutması gerekir (5+ oranlı kuponlarda %50: hiçbir bahis kupona yalnızca
     oranı yükseltmek için girmez)."""
     if onay:
         temiz = [(m, t) for m, s in havuz if (t := [x for x in s if onayli(x)])]
-        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger)
+        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir)
         if k and len(k[2]) >= min(min_mac, len(havuz)):
             return k
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
@@ -4168,9 +4168,13 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 t = oran * o
                 # kart bahsi sınırı: gerçek sonuçlar bulguyu doğrularsa (80+ maçta Alt kârlı) kuponda 3 kart bahsi olabilir
                 lim_ = sinir + (1 if c == KART and KART_DURUM.get("sn", 0) >= 60 and KART_DURUM.get("sdon", 0) >= 1.0 else 0)
-                if t > ust or sayac[c] >= lim_ or (secenek[7] and sayac[5] >= tah_sinir):
+                if c == KART and kart_sinir is not None:
+                    lim_ = kart_sinir
+                # oranı tahmini bahis sınırı yalnız İddaa'da gerçek oranı olmayanlar için (İddaa oranı varsa tahmin yok)
+                tahmini = secenek[7] and (mac_no(m), secenek[0]) not in IDDAA
+                if t > ust or sayac[c] >= lim_ or (tahmini and sayac[5] >= tah_sinir):
                     continue
-                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(secenek[7]),)
+                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(tahmini),)
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
                 # değer: tutma ihtimali yerine beklenen dönüş (ihtimal × oran): oranı gerçek ihtimalinden cömert
                 # bahisler ve az maç seçilir (her maç payı yeniden keser)
@@ -10850,6 +10854,19 @@ def calistir(a):
             ozet["eski oran"] += len(eski)
             bolum_k = [x for x in bolum_k if x not in eski]
         bolum_k = iddaa_suzgeci(bolum_k, ozet)
+        if IDDAA and not a.klasor:
+            try:
+                yapi_ = []
+                for n_ in (2, 3, 4, 5):
+                    for ks_ in (2, 3, 4):
+                        k_ = kupon_kur(bolum_k, 5, 10, 1.15, 6.0, n_, n_, kart_sinir=ks_)
+                        if k_ and len(k_[2]) == n_:
+                            P_ = math.exp(k_[0])
+                            yapi_.append(f"{n_} maç/kart≤{ks_}: oran {k_[1]:.1f}, tutma %{100 * P_:.1f}, 100 TL'den {100 * P_ * k_[1]:.0f}, "
+                                         f"kart {sum(s[0].startswith('Toplam kart') for _, s in k_[2])}")
+                print(f"Kupon yapısı ({baslik}, İddaa oranıyla 5-10): " + " | ".join(yapi_))
+            except Exception as h:
+                print(f"Kupon yapısı tanısı yapılamadı: {type(h).__name__}: {h}")
         if ligler == AVRUPA:
             govde += ("<p><small>Avrupa kupalarında takım başına yalnızca 5-6 maçlık veri var; kart ve şut "
                       "verisi yok; bahisler oranlara ve gol verisine dayanır. Liglere göre daha az güvenilir.</small></p>")
