@@ -809,13 +809,8 @@ def espn_mac_kadrosu(lig_kodu, eid, depo, taze):
     return v
 
 
-def espn_fikstur(lig_kodu, bas, son, depo):
-    """Ligin bu aralıktaki maçları (2 saatte bir): [{id, t, bitti, ev: [id, ad, kısa ad], dep: [...]}]"""
-    a_ = f"f|{lig_kodu}|{bas}|{son}"
-    x = depo.get(a_)
-    if x and time.time() - x["t"] < 2 * 3600:
-        return x["v"]
-    j = _espn_al(lig_kodu, f"scoreboard?dates={bas:%Y%m%d}-{son:%Y%m%d}&limit=500")
+def _espn_olaylar(j):
+    """Fikstür/takım programı cevabından sade maç listesi: [{id, t, bitti, ev: [id, ad, kısa ad], dep: [...]}]"""
     ev = []
     for y in j.get("events") or []:
         c = (y.get("competitions") or [{}])[0]
@@ -824,8 +819,29 @@ def espn_fikstur(lig_kodu, bas, son, depo):
         yan = lambda t: [str(t.get("id") or ""), t.get("displayName") or t.get("name") or "", t.get("shortDisplayName") or ""]
         ev.append({"id": str(y.get("id") or ""), "t": y.get("date") or "", "bitti": bool(durum.get("completed")),
                    "ev": yan(tak.get("home") or {}), "dep": yan(tak.get("away") or {})})
-    depo[a_] = {"t": time.time(), "v": ev}
     return ev
+
+
+def espn_fikstur(lig_kodu, gun, depo):
+    """Ligin o günkü maçları (2 saatte bir)."""
+    a_ = f"f|{lig_kodu}|{gun:%Y%m%d}"
+    x = depo.get(a_)
+    if x and time.time() - x["t"] < 2 * 3600:
+        return x["v"]
+    v = _espn_olaylar(_espn_al(lig_kodu, f"scoreboard?dates={gun:%Y%m%d}"))
+    depo[a_] = {"t": time.time(), "v": v}
+    return v
+
+
+def espn_program(lig_kodu, tid, depo):
+    """Takımın bu sezonki lig maçları (6 saatte bir); son lig maçlarını bulmak için."""
+    a_ = f"s|{lig_kodu}|{tid}"
+    x = depo.get(a_)
+    if x and time.time() - x["t"] < 6 * 3600:
+        return x["v"]
+    v = _espn_olaylar(_espn_al(lig_kodu, f"teams/{tid}/schedule"))
+    depo[a_] = {"t": time.time(), "v": v}
+    return v
 
 
 def _espn_zaman(x):
@@ -858,11 +874,12 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
         if not maclar:
             continue
         bilgi = KILIT_BILGI["lig"].setdefault(lig, {"mac": len(maclar), "eslesen": 0, "takim": 0, "eksik": 0})
-        try:
-            olay = espn_fikstur(kod_, (simdi - timedelta(days=24)).date(), ufuk.date(), depo)
-        except Exception as h:
-            KILIT_BILGI["hata"].append(f"{lig} fikstür: {str(h)[:80]}")
-            continue
+        olay = []
+        for i_ in range((ufuk.date() - simdi.date()).days + 1):
+            try:
+                olay += espn_fikstur(kod_, simdi.date() + timedelta(days=i_), depo)
+            except Exception as h:
+                KILIT_BILGI["hata"].append(f"{lig} fikstür: {str(h)[:80]}")
         acik = [y for y in olay if not y["bitti"]]
         for m in maclar:
             x = None
@@ -874,31 +891,34 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
             if x:
                 bilgi["eslesen"] += 1
                 gorev.append((lig, kod_, m, x, olay))
-    # ağ isteklerini önce toplu ve paralel yap (kadrolar, son iki lig maçı, maça 2 saatten az kaldıysa ilk 11)
-    istek = set()
-    for lig, kod_, m, x, olay in gorev:
-        for tid in (x["ev"][0], x["dep"][0]):
-            istek.add(("k", kod_, tid))
-            once = sorted((y for y in olay if y["bitti"] and tid in (y["ev"][0], y["dep"][0])),
-                          key=lambda y: _espn_zaman(y) or simdi)[-2:]
-            for y in once:
-                istek.add(("m", kod_, y["id"]))
-        if bas_(m) - simdi <= timedelta(hours=2):
-            istek.add(("o", kod_, x["id"]))
-
+    # ağ isteklerini toplu ve paralel yap: önce kadrolar ve takım programları, sonra son iki lig maçının kadroları ve
+    # (maça 2 saatten az kaldıysa) açıklanan ilk 11
     def getir(t):
         try:
             if t[0] == "k":
                 espn_kadro(t[1], t[2], depo)
+            elif t[0] == "s":
+                espn_program(t[1], t[2], depo)
             else:
                 espn_mac_kadrosu(t[1], t[2], depo, t[0] == "o")
             return None
         except Exception as h:
             return f"{t[0]} {t[2]}: {str(h)[:50]}"
+    istek = {(t_, kod_, tid) for lig, kod_, m, x, olay in gorev for tid in (x["ev"][0], x["dep"][0]) for t_ in ("k", "s")}
     with ThreadPoolExecutor(6) as h_:
         hatalar = [z for z in h_.map(getir, sorted(istek)) if z]
+    son_iki = {}
+    for lig, kod_, m, x, olay in gorev:
+        for tid in (x["ev"][0], x["dep"][0]):
+            prg = (depo.get(f"s|{kod_}|{tid}") or {}).get("v") or []
+            son_iki[(kod_, tid, mac_no(m))] = sorted((y for y in prg if y["bitti"] and (_espn_zaman(y) or simdi) < bas_(m)),
+                                                     key=lambda y: _espn_zaman(y) or simdi)[-2:]
+    istek2 = {("m", kod_, y["id"]) for (kod_, _, _), v in son_iki.items() for y in v}
+    istek2 |= {("o", kod_, x["id"]) for lig, kod_, m, x, olay in gorev if bas_(m) - simdi <= timedelta(hours=2)}
+    with ThreadPoolExecutor(6) as h_:
+        hatalar += [z for z in h_.map(getir, sorted(istek2)) if z]
     KILIT_BILGI["hata"] += hatalar[:5]
-    KILIT_BILGI["istek"] = (len(istek), len(hatalar))
+    KILIT_BILGI["istek"] = (len(istek) + len(istek2), len(hatalar))
     n_ = 0
     for lig, kod_, m, x, olay in gorev:
         bilgi = KILIT_BILGI["lig"][lig]
@@ -917,8 +937,7 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
             kilit = [p for p in kadro if p["ga_pay"] >= 0.25 or (p["ilk_pay"] >= 0.6 and (
                 p["ga_pay"] >= 0.15 or (p["mevki"] in ("G", "D") and p["ilk_pay"] >= 0.75)
                 or (p["mevki"] == "M" and p["ilk_pay"] >= 0.85)))]
-            once = sorted((y for y in olay if y["bitti"] and tid in (y["ev"][0], y["dep"][0])
-                           and (_espn_zaman(y) or simdi) < bas_(m)), key=lambda y: _espn_zaman(y) or simdi)[-2:]
+            once = son_iki.get((kod_, tid, mac_no(m))) or []
             mk = lambda y: ((depo.get(f"m|{kod_}|{y['id']}") or {}).get("v") or {}).get(tid)
             son = mk(once[-1]) if once else None
             sonda = mk(once[0]) if len(once) == 2 else None
@@ -6667,9 +6686,12 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=3):
 
 
 def kupon_listesi(havuz, detay=None):
-    """Kuponlar sırayla kurulur (önce ana kupon). Bir maç için seçilen bahisler tek bir senaryoya uymalı:
-    sonraki kuponlar o maçta daha önce seçilenlere ters düşen bahsi alamaz."""
-    secilen = {}
+    """Kuponlar sırayla kurulur (önce ana kupon). Kullanıcı kararı: bir maç yalnız bir kuponda yer alır; aynı bahis iki
+    kuponda olursa o bahis yatınca iki kupon birden yatar (kuponlar birbirinden bağımsız olmalı)."""
+    secilen, kullanilan = {}, set()
+
+    def bos(h):
+        return [(m, sec) for m, sec in h if mac_no(m) not in kullanilan]
 
     def uyumlu(h):
         if detay is None or not secilen:
@@ -6684,6 +6706,7 @@ def kupon_listesi(havuz, detay=None):
 
     def kaydet(k):
         for m, s in (k[2] if k else []):
+            kullanilan.add(mac_no(m))
             secilen.setdefault(mac_no(m), []).append(s[0])
             if detay is not None:
                 SECILEN.setdefault((mac_no(m), m.get("Date")), []).append(s[0])
@@ -6696,14 +6719,14 @@ def kupon_listesi(havuz, detay=None):
     # 5+ oranlı kuponlarda her bahis tek başına tutmaya daha yakın (%50+) ve en fazla 5 maç: 5 orana az maçla ulaşmak
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
     # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
-    ana = kaydet(en_iyi_yapi(havuz))
-    ikinci = kaydet(en_iyi_yapi(uyumlu(haric(ana))))
-    saglam = kaydet(saglam_kupon(uyumlu(havuz)))
-    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(havuz))))] if IDDAA else []
-    az = az_kayip(uyumlu(havuz))
+    ana = kaydet(en_iyi_yapi(bos(havuz)))
+    ikinci = kaydet(en_iyi_yapi(uyumlu(bos(haric(ana)))))
+    saglam = kaydet(saglam_kupon(uyumlu(bos(havuz))))
+    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(bos(havuz)))))] if IDDAA else []
+    az = az_kayip(uyumlu(bos(havuz)))
     for _, k in az:
         kaydet(k)
-    surpriz = surpriz_kupon(uyumlu(havuz), detay)
+    surpriz = kaydet(surpriz_kupon(uyumlu(bos(havuz)), detay))
     return az + iddaa_ + [("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -6795,8 +6818,9 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
     liste = kupon_listesi(havuz, detay)
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
     parcalar = [tablo(b, k, detay) for b, k in liste]
-    try:
-        sis = sistem_kuponu(havuz) if IDDAA else None
+    kullanilan = {mac_no(m) for _, k in liste if k for m, _ in k[2]}
+    try:  # sistem kuponu da öteki kuponlardaki maçları almaz
+        sis = sistem_kuponu([(m, sec) for m, sec in havuz if mac_no(m) not in kullanilan]) if IDDAA else None
     except Exception as h:
         sis = None
         print(f"Sistem kuponu kurulamadı: {type(h).__name__}: {h}")
@@ -12606,7 +12630,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191455"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191506"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
