@@ -9287,7 +9287,7 @@ def kart_kaydi(kart, ham, simdi, klasor):
             eski_ = kayit.get(a_)
             ilk_ = eski_[5] if eski_ and len(eski_) > 5 else ([eski_[0], eski_[1], None] if eski_ else
                                                               [ou, oa, f"{simdi:%Y-%m-%dT%H:%M}"])
-            kayit[a_] = [ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4), None, ilk_, f"{simdi:%Y-%m-%dT%H:%M}"]
+            kayit[a_] = [ou, oa, PINN_KART.get((mac_no(m), 4.5)), round(p_biz, 4) if p_biz is not None else None, None, ilk_, f"{simdi:%Y-%m-%dT%H:%M}"]
     sinir = simdi.date() - timedelta(days=200)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gun_ = {}
@@ -9401,12 +9401,15 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
             continue
         o_u, o_a = h_.get("2_49|4.5|Üst"), h_.get("2_49|4.5|Alt")
         if o_u and o_a:
-            t = istatistik_tahmini(ham.get(m["Div"], []), m["HomeTeam"], m["AwayTeam"], "HY", "AY", (4.5,),
-                                   m.get("hakem_carpan", 1.0))
-            if t:
-                p_biz = t[1] if t[0].endswith("Üst") else 1 - t[1]
-                p_id = arindir([o_u, o_a])[0]
-                kart.append((p_biz, p_id, o_u, o_a, m))
+            # eski sarı kart modeli yalnız tanı için; sonuç vermese de maç değerlendirilir (kart fırsatı lig sıklığı,
+            # 5 sezonda sınanmış kart modeli ve Pinnacle'dan en az ikisiyle karar verir)
+            try:
+                t = istatistik_tahmini(ham.get(m["Div"], []), m["HomeTeam"], m["AwayTeam"], "HY", "AY", (4.5,),
+                                       m.get("hakem_carpan", 1.0))
+            except Exception:
+                t = None
+            p_biz = (t[1] if t[0].endswith("Üst") else 1 - t[1]) if t else None
+            kart.append((p_biz, arindir([o_u, o_a])[0], o_u, o_a, m))
         l_ = piyasa_beklentisi(m) if m.get("oran") else None
         if l_:
             D = skor_dagilimi(l_[0], l_[1], detay_yari_payi_varsayilan(m))
@@ -9527,7 +9530,13 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
             f"{m['HomeTeam']}-{m['AwayTeam']} {taraf} {o_:.2f} ortalama {100 * ev:.0f} TL ("
             + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items()) + ")" for ev, m, taraf, o_, ps, _ in KART_FIRSAT[:12])
               + f" | toplam {len(KART_FIRSAT)}")
+    kart_t = [z for z in kart if z[0] is not None]
+    ligsiz = Counter(LIGLER.get(m["Div"], m["Div"]) for p_biz, p_id, ou, oa, m in kart if m["Div"] not in lig_siklik)
     if kart:
+        print(f"Kart kapsamı: İddaa kart oranı olan {len(kart)} maç; ligin kart verisi olan {len(kart) - sum(ligsiz.values())}; "
+              f"fırsat {len(KART_FIRSAT)}" + (f"; kart verisi olmayan ligler: {dict(ligsiz.most_common(8))}" if ligsiz else ""))
+    if kart_t:
+        kart = kart_t
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
         en = sorted(kart, key=lambda z: -max(z[0] * z[2], (1 - z[0]) * z[3]))[:4]
