@@ -1,7 +1,7 @@
 """Günlük kupon uygulaması.
 Veri: github.com/oladeeayo/open-matchday (yalnızca bu sezon), Premier League sakatlıkları: fantasy.premierleague.com.
 Çift tıklayınca kendini kurar: açılışta, her gün 12.00 ve 21.30'da yenilenir."""
-import argparse, csv, gzip, html, io, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, csv, gzip, html, io, itertools, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -6145,10 +6145,103 @@ def kupon_listesi(havuz, detay=None):
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
 
 
+def sistem_hesabi(bacaklar, k):
+    """bacaklar: [(ihtimal, oran)]; k'li sistem: bütün k'li kombinasyonlar ayrı kupon, 100 TL toplam yatırım eşit
+    bölünür. Dönüş: (kâr ihtimali [dönüş > 100], en az bir kombinasyonun tutma ihtimali, beklenen dönüş,
+    {tutan maç sayısı: (en az, en çok dönüş)})."""
+    n = len(bacaklar)
+    kombs = list(itertools.combinations(range(n), k))
+    pay = 100 / len(kombs)
+    kar = bir = ev = 0.0
+    tablo_ = {}
+    for maske in range(1 << n):
+        tut = [(maske >> i) & 1 for i in range(n)]
+        pr = math.prod(p if t else 1 - p for (p, _), t in zip(bacaklar, tut))
+        don = sum(pay * math.prod(bacaklar[i][1] for i in c) for c in kombs if all(tut[i] for i in c))
+        ev += pr * don
+        kar += pr if don > 100 else 0
+        bir += pr if don > 0 else 0
+        j = sum(tut)
+        if j >= k:
+            lo, hi = tablo_.get(j, (float("inf"), 0.0))
+            tablo_[j] = (min(lo, don), max(hi, don))
+    return kar, bir, ev, tablo_
+
+
+def sistem_kuponu(havuz, n=4, k=3):
+    """Sistem kuponu: günün beklenen dönüşü en yüksek bahislerinden (MBS'si k'ye uygun, farklı maçlar) n bacak; her
+    k'li kombinasyonun oranı 5-10 bandına yakın. Önce beklenen dönüşü 100+ olanlar, sonra kâr ihtimali en yüksek olan."""
+    aday = []
+    for m, sec in havuz:
+        iyi = None
+        for s in sec:
+            x_ = IDDAA.get((mac_no(m), s[0]))
+            if not x_ or x_[1] > k or not 1.45 <= s[1] <= 2.6 or s[2] < 0.45 or not onayli(s):
+                continue
+            if iyi is None or s[2] * s[1] > iyi[1][2] * iyi[1][1]:
+                iyi = (m, s)
+        if iyi:
+            aday.append(iyi)
+    aday = sorted(aday, key=lambda x: -x[1][2] * x[1][1])[:10]
+    en = None
+    for grup in itertools.combinations(aday, n):
+        kombi = [math.prod(c) for c in itertools.combinations([s[1] for _, s in grup], k)]
+        if min(kombi) < 4.5 or max(kombi) > 12:
+            continue
+        kar, bir, ev, tablo_ = sistem_hesabi([(s[2], s[1]) for _, s in grup], k)
+        skor = (ev >= 100, kar, ev)
+        if en is None or skor > en[0]:
+            duz = max(math.prod(s[2] for _, s in c) for c in itertools.combinations(grup, k))
+            en = (skor, list(grup), kar, bir, ev, tablo_, n, k, duz)
+    return en
+
+
+def sistem_html(sonuc, detay):
+    if not sonuc:
+        return ""
+    e = html.escape
+    _, grup, kar, bir, ev, tablo_, n, k, duz = sonuc
+    satir = "".join(
+        f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
+        f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b></td>"
+        f"<td class='oran'>{s[1]:.2f}<br><small>MBS {IDDAA.get((mac_no(m), s[0]), (0, 1))[1]}</small></td>"
+        f"<td class='risk'>{risk(s[2])}</td></tr>"
+        f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}</td></tr>" for m, s in grup)
+    odeme = " · ".join(f"{j} maç tutarsa <b>{lo:.0f}" + (f"–{hi:.0f}" if hi - lo >= 1 else "") + " TL</b>"
+                       for j, (lo, hi) in sorted(tablo_.items()))
+    oranlar = [math.prod(c) for c in itertools.combinations([s[1] for _, s in grup], k)]
+    return (f"<section class='fis'><div class='fis-ust'><div><h2>Sistem kuponu ({n} maç, {k}'lü sistem)</h2>"
+            f"<p class='fis-alt'>{math.comb(n, k)} kupon: her biri {k} maçlık, oranları {min(oranlar):.1f}–{max(oranlar):.1f}</p></div>"
+            f"<div class='fis-oran'><span>Kâr ihtimali</span><b class='toplam'>%{100 * kar:.0f}</b></div></div>"
+            f"<div class='fis-risk'><p>Kupon riski <b class='kriski'>{risk(kar)}</b></p>"
+            f"<div class='cubuk'><i class='{risk_sinifi(kar)}' style='width:{100 * (1 - kar):.0f}%'></i></div></div>"
+            f"<p class='fis-not'><small>İddaa'da bu {n} maçı seçip kupon ekranında <b>Sistem {k}</b> işaretle: bütün {k}'lü "
+            f"kombinasyonlar ayrı kupon olarak oynanır ve yatırım {math.comb(n, k)} kupona eşit bölünür. {n} maçtan biri "
+            f"yatsa da kazanırsın. Toplam 100 TL için: {odeme}. Bizim ihtimallerimizle kâra geçme ihtimali "
+            f"%{100 * kar:.0f}; aynı bacaklarla kurulan en iyi düz {k}'lü kupon %{100 * duz:.0f} tutardı. Beklenen dönüş "
+            f"100 TL'den {ev:.0f} TL (düz kuponla aynı mantık: sistem ihtimali artırır, beklenen dönüşü değiştirmez). "
+            f"Her kombinasyonun oranı ve MBS'si İddaa kurallarına uygun.</small></p>"
+            f"<div class='delik'></div><table class='bacaklar'>"
+            f"<tr class='baslik'><th>Tarih</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>{satir}</table>"
+            f"</section>")
+
+
 def kuponlar(havuz, detay, bolum_adi, kayit):
     liste = kupon_listesi(havuz, detay)
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
-    return "".join(tablo(b, k, detay) for b, k in liste)
+    parcalar = [tablo(b, k, detay) for b, k in liste]
+    try:
+        sis = sistem_kuponu(havuz) if IDDAA else None
+    except Exception as h:
+        sis = None
+        print(f"Sistem kuponu kurulamadı: {type(h).__name__}: {h}")
+    if sis:
+        print(f"Sistem kuponu ({bolum_adi}): {sis[6]} maç {sis[7]}'lü; kâr ihtimali %{100 * sis[2]:.0f}, en az bir kombinasyon "
+              f"%{100 * sis[3]:.0f}, beklenen dönüş {sis[4]:.0f}; düz {sis[7]}'lü %{100 * sis[8]:.0f}; bacaklar: "
+              + ", ".join(f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {s[1]:.2f} %{100 * s[2]:.0f}" for m, s in sis[1]))
+        i_ = next((i for i, (b, _) in enumerate(liste) if b.startswith("Ana kupon")), len(parcalar) - 1)
+        parcalar.insert(i_ + 1, sistem_html(sis, detay))
+    return "".join(parcalar)
 
 
 def skor_tahmini(beklenti, adet=3):
@@ -8653,6 +8746,15 @@ def _sov(x):
         return str(x or "")
 
 
+def iddaa_ayrinti(kim):
+    """Bir maçın İddaa ayrıntısı: bültende görünmeyen ek pazarlar dahil (büyük maçlarda 70+ pazar türü)."""
+    istek = urllib.request.Request(f"{IDDAA_SITE}/event/{kim}", headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+    with urllib.request.urlopen(istek, timeout=15) as r:
+        d_ = json.loads(r.read())
+    v_ = d_.get("data") if isinstance(d_, dict) else None
+    return v_ if isinstance(v_, dict) else None
+
+
 def iddaa_pazar_sayimi(olaylar):
     """Açık arama: bütün bültende hangi pazar türleri var, hangisi maçtan maça neredeyse aynı fiyatlanıyor (kart
     gibi kaba fiyatlama izi: payı ayıklanmış ihtimalin maçlar arası yayılımı küçük). Büyük maçların ek pazarları için
@@ -8675,22 +8777,22 @@ def iddaa_pazar_sayimi(olaylar):
         f"{kod}: {n}, {ornek[kod]}, %{100 * (statistics.median(pay_[kod]) - 1):.0f}, "
         f"%{100 * statistics.mean(p0[kod]):.0f}/{100 * (statistics.pstdev(p0[kod]) if len(p0[kod]) > 1 else 0):.1f}"
         for kod, n in say.most_common() if n >= 3))
-    if olaylar:  # büyük maçın ayrıntısında bültende görünmeyen pazar var mı
-        en = max(olaylar, key=lambda e: len(e.get("m") or []))
-        kim = en.get("i") or en.get("id") or en.get("ei")
+    if olaylar:  # büyük maçların ayrıntısındaki (bültende görünmeyen) pazarlar: seçenek adları ve oranlarıyla
         bilinen = {f"{p_.get('t')}_{p_.get('st')}" for e in olaylar for p_ in e.get("m") or []}
-        for yol in (f"event/{kim}", f"events/{kim}", f"events?st=1&type=1&version=0", f"event-detail?eventId={kim}"):
+        for en in sorted(olaylar, key=lambda e: -len(e.get("m") or []))[:3]:
             try:
-                istek = urllib.request.Request(f"{IDDAA_SITE}/{yol}", headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
-                with urllib.request.urlopen(istek, timeout=15) as r:
-                    d_ = json.loads(r.read())
-                v_ = d_.get("data") if isinstance(d_, dict) else None
-                evs = (v_.get("events") if isinstance(v_, dict) and "events" in v_ else [v_] if isinstance(v_, dict) else v_) or []
-                kodlar = {f"{p_.get('t')}_{p_.get('st')}" for e in evs if isinstance(e, dict) for p_ in e.get("m") or []}
-                print(f"Pazar sayımı - ayrıntı yolu {yol.split('?')[0]}: {len(evs)} olay, {len(kodlar)} pazar türü; bültende olmayan: "
-                      f"{sorted(kodlar - bilinen)[:30]}")
+                d_ = iddaa_ayrinti(en.get("i"))
+                if not d_:
+                    continue
+                print(f"Ayrıntı pazarları {en.get('hn')}-{en.get('an')}: olay alanları {sorted(d_.keys())}; pazar alanları "
+                      f"{sorted((d_.get('m') or [{}])[0].keys())}")
+                print(f"Ayrıntı pazarları {en.get('hn')}-{en.get('an')}: " + " | ".join(
+                    f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}"
+                    + (f" [{p_.get('mn') or p_.get('n') or ''}]" if (p_.get('mn') or p_.get('n')) else "") + ": "
+                    + ", ".join(f"{o.get('n')}={o.get('odd')}" for o in (p_.get("o") or [])[:8])
+                    for p_ in d_.get("m") or [] if f"{p_.get('t')}_{p_.get('st')}" not in bilinen))
             except Exception as h:
-                print(f"Pazar sayımı - ayrıntı yolu {yol.split('?')[0]}: {type(h).__name__} {str(h)[:60]}")
+                print(f"Ayrıntı pazarları alınamadı: {type(h).__name__} {str(h)[:80]}")
 
 
 def iddaa_esle(havuz, klasor):
@@ -11204,7 +11306,7 @@ Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alam
 
 GUNCEL_ADRES = "https://raw.githubusercontent.com/koltuklukibo-ui/kupon/main/KuponUygulamasi.pyw"
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191316"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612191324"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
