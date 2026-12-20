@@ -2174,6 +2174,147 @@ def clv(b):
     return b["oran"] / b["son_oran"] - 1
 
 
+_IDDAA_SONUC = {}
+DERS_KURAL = set()   # derslerden çıkan kurallar: "rotasyon", "motivasyon", "sakatlık" (kupon_listesi uygular)
+DERS_SAYAC = Counter()
+
+
+def iddaa_mac_ozeti(gun, ev, dep):
+    """Biten maçın İddaa verisi: (ev sahibinin maç boyu baskı payı ya da None, ev kırmızı, dep kırmızı)."""
+    ymd = f"{gun:%Y%m%d}"
+    if ymd not in _IDDAA_SONUC:
+        try:
+            istek = urllib.request.Request(f"https://statisticsv2.iddaa.com/live-results?sportId=1&date={ymd}",
+                                           headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+            with urllib.request.urlopen(istek, timeout=20) as r_:
+                _IDDAA_SONUC[ymd] = json.loads(r_.read()).get("data") or {}
+        except Exception:
+            _IDDAA_SONUC[ymd] = {}
+    d = _IDDAA_SONUC[ymd]
+    olay = d.get("events") or []
+    olay = olay if isinstance(olay, list) else list(olay.values())
+    en, puan = None, 0.0
+    for x in olay:
+        if not isinstance(x, dict):
+            continue
+        p_ = (_benzerlik(x.get("homeTeam", ""), ev) + _benzerlik(x.get("awayTeam", ""), dep)) / 2
+        if p_ >= 0.8 and p_ > puan:
+            en, puan = x, p_
+    if not en:
+        return None
+    sc = (d.get("sc") or {}).get(str(en.get("eventId"))) or {}
+    kh, ka = (sc.get("ht") or {}).get("rc") or 0, (sc.get("at") or {}).get("rc") or 0
+    pay = None
+    try:
+        istek = urllib.request.Request(f"https://statisticsv2.iddaa.com/statistics/soccer/momentum/{en.get('mapId')}",
+                                       headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+        with urllib.request.urlopen(istek, timeout=20) as r_:
+            mo = (json.loads(r_.read()).get("data") or {}).get("mo") or []
+        h_, a_ = sum(y.get("h") or 0 for y in mo if isinstance(y, dict)), sum(y.get("a") or 0 for y in mo if isinstance(y, dict))
+        if len(mo) >= 60 and h_ + a_ > 0:
+            pay = h_ / (h_ + a_)
+    except Exception:
+        pass
+    return pay, kh, ka
+
+
+def ders_cikar(gecmis, simdi):
+    """Kullanıcı isteği (20.12): "tutmazsa not alsın, neleri kaçırdığını kendisi okusun ve ders alsın". Son 3 günün
+    yatan bahisleri için: (1) maçın şut verisi yoksa İddaa'nın maç boyu baskı verisiyle nedeni bulunur (şanssızlık
+    mı, yanlış okuma mı); (2) yapay zeka maç sonu haberlerini okuyup nedenini ve dersini tek cümle yazar (günde en
+    çok 6 maç). Son 30 günde aynı kaçınılabilir neden (rotasyon, motivasyon, sakatlık) 4+ kez çıktıysa kural olur."""
+    yatan = [b for k in gecmis.values() for b in k["maclar"] if b.get("sonuc") is False
+             and 0 <= (simdi.date() - tarih(b["tarih"])).days <= 3]
+    gorulen, iddaa_ = set(), 0
+    for b in yatan:
+        a_ = (b["tarih"], b["ev"], b["dep"], b["ad"])
+        if a_ in gorulen:
+            continue
+        gorulen.add(a_)
+        nd = b.get("neden") or ["veri yok", ""]
+        if nd[0] in ("veri yok", "belirsiz") and not b.get("iddaa_bakildi") and iddaa_ < 12:
+            b["iddaa_bakildi"] = True
+            iddaa_ += 1
+            oz = iddaa_mac_ozeti(tarih(b["tarih"]), b["ev"], b["dep"])
+            t_ = bahis_tarafi(b["ad"]) if kategori(b["ad"]) == 0 else (
+                0 if b["ad"].startswith("Ev sahibi") else 1 if b["ad"].startswith("Deplasman") else None)
+            if oz and t_ is not None:
+                pay, kh, ka = oz
+                takim = (b["ev"], b["dep"])[t_]
+                if (kh if t_ == 0 else ka):
+                    b["neden"] = ["kırmızı kart", f"{takim} kırmızı kart gördü; skor {b.get('skor', '?')}."]
+                elif pay is not None:
+                    kendi = pay if t_ == 0 else 1 - pay
+                    b["neden"] = (["şanssızlık", f"İddaa'nın baskı verisine göre maç boyu {takim} üstündü (%{100 * kendi:.0f}) "
+                                                 f"ama skor {b.get('skor', '?')} oldu."] if kendi >= 0.6 else
+                                  ["yanlış okuma", f"İddaa'nın baskı verisine göre rakip üstündü ({takim} yalnız "
+                                                   f"%{100 * kendi:.0f}); beklenen üstünlük kurulamadı."] if kendi <= 0.4 else
+                                  ["denk maç", f"İddaa'nın baskı verisine göre maç denkti ({takim} %{100 * kendi:.0f})."])
+    # yapay zeka maç sonu okuması
+    yz = gemini_anahtari()
+    okunan = 0
+    for b in yatan:
+        if not yz or okunan >= 6 or b.get("ders") or not b.get("skor") or _GEMINI.get("kota"):
+            continue
+        try:
+            haber_ = [x for x in bing_haberleri(f"{b['ev']} {b['dep']}", "tr")
+                      + (bing_haberleri(f"{b['ev']} {b['dep']} report", "en") if b["lig"] not in ("T1", "T2") else [])
+                      if x[0].date() >= tarih(b["tarih"])][:5]
+        except Exception:
+            haber_ = []
+        okunan += 1
+        if not haber_:
+            b["ders"] = ["diğer", "Maç sonu haberi bulunamadı.", ""]
+            continue
+        soru = (f"Futbol maçı: {b['ev']} - {b['dep']}, skor {b['skor']}. Bizim bahsimiz: {b['ad']} (tutma ihtimali "
+                f"%{100 * (b.get('p') or 0):.0f}). Bahis tutmadı. Maç sonu haberleri:\n"
+                + "\n".join(f"- {x[1]}: {x[3][:300]}" for x in haber_)
+                + "\nBu haberlere göre bahis neden tutmadı? Yalnız haberlerde yazanı kullan, uydurma. JSON yaz: "
+                '{"kategori":"sakatlık|kırmızı kart|rotasyon|motivasyon|erken gol|hakem|şanssızlık|yanlış okuma|diğer",'
+                '"neden":"tek cümle Türkçe","ders":"benzer bahiste gelecekte neye bakılmalı, tek cümle Türkçe"}. '
+                'Haberlerde neden yoksa kategori "diğer" olsun.')
+        try:
+            cevap, _ = gemini_sor(yz, soru)
+            j = json.loads(cevap[cevap.find("{"):cevap.rfind("}") + 1])
+            kat = str(j.get("kategori") or "diğer").strip().lower()
+            b["ders"] = [kat, str(j.get("neden") or "").strip()[:220], str(j.get("ders") or "").strip()[:220]]
+        except Exception as h:
+            print(f"Maç sonu okunamadı ({b['ev']} - {b['dep']}): {type(h).__name__}")
+    # son 30 günün dersleri: kaçınılabilir neden 4+ kez çıktıysa kural
+    DERS_SAYAC.clear()
+    gorulen.clear()
+    for k in gecmis.values():
+        for b in k["maclar"]:
+            a_ = (b["tarih"], b["ev"], b["dep"], b["ad"])
+            if b.get("ders") and a_ not in gorulen and (simdi.date() - tarih(b["tarih"])).days <= 30:
+                gorulen.add(a_)
+                DERS_SAYAC[b["ders"][0]] += 1
+    DERS_KURAL.clear()
+    DERS_KURAL.update(k_ for k_ in ("rotasyon", "motivasyon", "sakatlık") if DERS_SAYAC[k_] >= 4)
+    if okunan or iddaa_:
+        print(f"Ders defteri: {iddaa_} yatan bahsin nedenine İddaa baskı verisiyle bakıldı, {okunan} maçın maç sonu "
+              f"haberi okundu; son 30 gün: {dict(DERS_SAYAC)}; kural: {sorted(DERS_KURAL) or 'yok'}")
+
+
+def ders_defteri_html(gecmis, simdi):
+    e = html.escape
+    v = sorted({(b["tarih"], b["ev"], b["dep"], b["ad"]): b for k in gecmis.values() for b in k["maclar"]
+                if b.get("ders") and b["ders"][0] != "diğer"}.values(), key=lambda b: tarih(b["tarih"]), reverse=True)
+    if not v and not DERS_KURAL:
+        return ""
+    kural_ = {"rotasyon": "rotasyon riski olan maçlar hiçbir kupona girmiyor",
+              "motivasyon": "motivasyon sorunu işaretli maçlar hiçbir kupona girmiyor",
+              "sakatlık": "kilit eksiği bahsi zayıflatan maçlar hiçbir kupona girmiyor"}
+    return ("<div class='karne'><p><b>Ders defteri</b> (yatan bahislerin maç sonu haberlerinden; yapay zeka okur)</p><ul>"
+            + "".join(f"<li><span class='cip orta'>{e(b['ders'][0])}</span> <b>{e(b['ev'])} - {e(b['dep'])}</b>, "
+                      f"{e(b['ad'])} ({e(b.get('skor', ''))}): {e(b['ders'][1])}"
+                      + (f" <small>Ders: {e(b['ders'][2])}</small>" if len(b['ders']) > 2 and b['ders'][2] else "")
+                      + "</li>" for b in v[:8]) + "</ul>"
+            + ("<p><b>Uygulanan kurallar:</b> " + "; ".join(kural_[k] for k in sorted(DERS_KURAL)) + ".</p>"
+               if DERS_KURAL else "<p><small>Aynı kaçınılabilir neden (rotasyon, motivasyon, sakatlık) son 30 günde 4 kez "
+               "çıkarsa kurala dönüşür ve o tür maçlar kupona girmez.</small></p>") + "</div>")
+
+
 def tekil_bacaklar(gecmis, simdi, gun_=60):
     """Aynı bahis birden çok kupona girebildiği için maç ve bahis başına tek kayıt (son gün_ gün)."""
     v = {}
@@ -2252,11 +2393,18 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
             for r in sonuc_onbellek[b["lig"]]:
                 if (r["HomeTeam"], r["AwayTeam"]) == (b["ev"], b["dep"]) and abs((tarih(r["Date"]) - gun).days) <= 1:
                     b["sonuc"] = bahis_sonucu(b["ad"], r)
+                    if sayi(r.get("FTHG")) is not None and sayi(r.get("FTAG")) is not None:
+                        b["skor"] = f"{sayi(r.get('FTHG')):.0f}-{sayi(r.get('FTAG')):.0f}"
                     if b["sonuc"] is False:
                         try:
                             b["neden"] = tutmama_nedeni(b["ad"], r)
                         except Exception:
                             b["neden"] = None
+    if not klasor:
+        try:
+            ders_cikar(gecmis, simdi)
+        except Exception as h:
+            print(f"Ders çıkarılamadı: {type(h).__name__}: {h}")
     try:
         gecici = dosya.with_suffix(".tmp")
         gecici.write_text(json.dumps(gecmis, ensure_ascii=False), encoding="utf-8")
@@ -2365,7 +2513,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                 print(f"Yorumcu karnesi: {n_} tahmin, tutan {t_}, oranların beklediği {e_:.1f}")
         except Exception as h:
             print(f"Kupon karnesi yazılamadı: {type(h).__name__}: {h}")
-    ozet += yorumcu_karnesi_html() + iddaa_karnesi_html() + keskin_karnesi_html()
+    ozet += ders_defteri_html(gecmis, simdi) + yorumcu_karnesi_html() + iddaa_karnesi_html() + keskin_karnesi_html()
     return (f"<section><h2>Geçmiş kuponlar: tuttu mu?</h2>{ozet}{satirlar}<p><small>✅ tuttu · ❌ yattı · "
             "⏳ sonuç bekleniyor. Sonuçlar genelde ertesi akşam gelir. 100+ kuponlar takip edilmez.</small></p></section>")
 
@@ -7856,6 +8004,15 @@ def kupon_listesi(havuz, detay=None):
     tam = havuz
     if detay is not None:
         havuz = [(m, v) for m, sec in tam if (v := [s for s in sec if esikten_uzak(detay, m, s)])]
+        if DERS_KURAL:  # ders defterinden çıkan kurallar (aynı hataya düşmemek için)
+            def _b(m):
+                return detay.baglam.get(mac_no(m), ([], {}))[1] or {}
+            havuz = [(m, [s for s in sec if not ("sakatlık" in DERS_KURAL and
+                                                  (kilit_karari(detay, m, s) or ("",))[0] in ("kotu", "orta"))])
+                     for m, sec in havuz
+                     if not ("rotasyon" in DERS_KURAL and _b(m).get("rotasyon"))
+                     and not ("motivasyon" in DERS_KURAL and _b(m).get("motivasyon"))]
+            havuz = [(m, sec) for m, sec in havuz if sec]
 
     def haric(k):
         kullanilan = {m["HomeTeam"] for m, *_ in k[2]} if k else set()
@@ -15253,7 +15410,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202038"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202041"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
