@@ -1826,7 +1826,7 @@ def stat_modeli(maclar, ev, dep, tur):
     ek = ek_degiskenler(maclar, ev, dep)
     carpan = [math.exp(sabit + sum(c * x[k] for k, c in katsayi.items())) for x in ek]
     etki = [{k: math.exp(c * x[k]) - 1 for k, c in katsayi.items()} for x in ek]
-    return {"ev": mh * e[0] * d[1] * carpan[0], "dep": ma * d[0] * e[1] * carpan[1], "e": e, "d": d, "etki": etki,
+    return {"ev": mh * e[0] * d[1] * carpan[0], "dep": ma * d[0] * e[1] * carpan[1], "e": e, "d": d, "etki": etki, "orta": orta,
             "phi_tek": yayilim([x[2] for x in v] + [x[3] for x in v]),
             "phi_top": yayilim([x[2] + x[3] for x in v])}
 
@@ -1863,7 +1863,9 @@ def istatistik_tahmini(maclar, ev, dep, a, b, cizgiler, carpan=1.0):
     if tur != "Y":
         carpan = 1.0  # hakem yalnızca kartı etkiler
     mu *= carpan
-    STAT_MU[(ev, dep, a, b)] = (mu, phi)  # eşik payı için: bu maçta beklenen sayı ve yayılımı
+    # eşik payı ve kısa gerekçe için: beklenen sayı, yayılım ve bileşenler (takımların ortalaması, hakem)
+    STAT_MU[(ev, dep, a, b)] = (mu, phi, {"ev": model["e"][2], "dep": model["d"][2], "ev_r": model["e"][3],
+                                          "dep_r": model["d"][3], "orta": model.get("orta"), "hakem": carpan})
     birim = STAT_BIRIM[tur]
     fiil = {"C": ("kullandı", "verdirdi"), "Y": ("gördü", "gösterildi"), "T": ("attı", "izin verdi")}[tur]
     anlat = lambda ad, g: (f"{ad} maç başına {g[2]:.1f} {birim} {fiil[0]}, rakiplerine "
@@ -6545,10 +6547,29 @@ def sade_gerekce(detay, m, s):
     elif d:
         l1, l2 = d[0]
         madde.append(f"Oranlara göre beklenen skor {l1:.1f}-{l2:.1f} (toplam {l1 + l2:.1f} gol).")
-    try:
-        _, _, k1, n1, k2, n2 = gecmis_tutma(detay, m, ad)
-    except Exception:
+    # kart ve kornerde beklenen sayının nereden geldiği: iki takımın eğilimi ve hakem (kullanıcı, 20.12: "hakem
+    # ortalama ama takımlar sert oynuyorsa sistem bunu akıllıca yorumlamalı"; model ikisini birlikte hesaplar)
+    bil = next((STAT_MU.get((ev, dep, a_, b_)) for d_, a_, b_, _, _ in _STAT_SAYIM if b_ and re.fullmatch(d_, ad)), None)
+    if e_ and bil and len(bil) > 2 and bil[2].get("orta"):
+        x = bil[2]
+        kart = "kart" in e_[4]
+        sert = lambda v: " (sert)" if kart and v >= 1.15 * x["orta"] else " (sakin)" if kart and v <= 0.85 * x["orta"] else ""
+        satir = (f"{ev} maç başına {x['ev']:.1f}{sert(x['ev'])}, {dep} {x['dep']:.1f}{sert(x['dep'])} "
+                 + ("kart görüyor" if kart else "korner kullanıyor") + f" (ligde takım başına {x['orta']:.1f})")
+        if kart:
+            h_ = x.get("hakem") or 1.0
+            satir += ("; hakem kart vermeye eğilimli" if h_ >= 1.05 else "; hakem az kart verir" if h_ <= 0.95
+                      else "; hakem ortalama" if m.get("hakem") else "; hakem henüz belli değil")
+            satir += ". Beklenen sayı bunların hepsiyle birlikte hesaplandı."
+        else:
+            satir += "."
+        madde.append(satir)
         n1 = n2 = 0
+    else:
+        try:
+            _, _, k1, n1, k2, n2 = gecmis_tutma(detay, m, ad)
+        except Exception:
+            n1 = n2 = 0
     if n1 >= 3 and n2 >= 3:
         madde.append(f"Bu sezon bu sonuç {ev} evindeki {n1} maçın {k1}'{_bulunma(k1)}, {dep} deplasmandaki "
                      f"{n2} maçın {k2}'{_bulunma(k2)} oldu.")
@@ -7002,7 +7023,7 @@ KENDI_BETIK = """
 """
 
 
-SEKMELER = (("kupon", "Kuponlar"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
+SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
             ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
             ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
@@ -8827,6 +8848,44 @@ def hakem_kisa(m, detay=None):
     return yazi
 
 
+def gunun_maclari(havuz, detay, simdi):
+    """Kullanıcı isteği (20.12): "günün maçları" sayfası: bugün ve yarın, her ligde saat sırasıyla hangi maçlar
+    oynanacak. Her maçta oranlardan 1/X/2 ihtimali ve hakem; başlayan "oynanıyor", biten "bitti" diye işaretlenir."""
+    e = html.escape
+    bugun = simdi.date()
+    gunler = {}
+    for m, _ in havuz:
+        g = tarih(m["Date"])
+        if g and bugun <= g <= bugun + timedelta(days=1):
+            gunler.setdefault(g, {}).setdefault(m["Div"], []).append(m)
+    if not gunler:
+        return "<section><h2>Günün maçları</h2><p>Bugün ve yarın için maç bulunamadı.</p></section>"
+    sira = list(BUYUK) + list(AVRUPA)
+    parca = []
+    for g in sorted(gunler):
+        ad_ = "Bugün" if g == bugun else "Yarın"
+        ligler = sorted(gunler[g], key=lambda l: (sira.index(l) if l in sira else 99, LIGLER.get(l, l)))
+        toplam = sum(len(v) for v in gunler[g].values())
+        ic = []
+        for l in ligler:
+            satir = []
+            for m in sorted(gunler[g][l], key=baslama_ms):
+                taraf = [m.get("oran", {}).get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
+                ih = ""
+                if all(taraf):
+                    p1, px, p2 = arindir(taraf)
+                    ih = f"<span class='ihtimal'>1 %{100 * p1:.0f} · X %{100 * px:.0f} · 2 %{100 * p2:.0f}</span>"
+                satir.append(f"<li class='gun-mac' data-bas='{baslama_ms(m)}'><span class='saat'>{e(m['Time'])}"
+                             f"<span class='durum'></span></span><span class='takimlar'>{e(m['HomeTeam'])} - "
+                             f"{e(m['AwayTeam'])}<small>{e(hakem_kisa(m, detay))}</small></span>{ih}</li>")
+            ic.append(f"<div class='lig-blok'><h4>{e(LIGLER.get(l, l))} <small>{len(satir)} maç</small></h4>"
+                      f"<ul class='gun-liste'>{''.join(satir)}</ul></div>")
+        parca.append(f"<section><h2>{ad_} <small>{g:%d.%m.%Y}, {toplam} maç</small></h2>{''.join(ic)}</section>")
+    return ("<p class='gun-not'><small>Ligler önce Süper Lig ve 5 büyük lig, sonra Avrupa kupaları, sonra öbürleri; her "
+            "ligde saat sırasıyla. Yüzdeler oranlardan (pay ayıklanmış). Başlayan maçta “oynanıyor”, bitende “bitti” "
+            "yazar.</small></p>" + "".join(parca))
+
+
 def hakem_sekmesi(havuz, detay):
     e = html.escape
     sirali = sorted(havuz, key=lambda x: baslama_ms(x[0]))
@@ -9103,7 +9162,7 @@ td details{max-width:calc(100vw - 76px)}
 :root{--cizgi-guclu:rgba(70,52,30,.22)}
 td,th{border-bottom-color:var(--cizgi-guclu)}
 #ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
-section ul:not(.cipler):not(.kilit-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
+section ul:not(.cipler):not(.kilit-liste):not(.gun-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
 .saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
 #saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
 .saat-kutu small{font-size:10.5px;margin-top:3px}
@@ -9128,6 +9187,20 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+.gun-not{margin:14px 2px 0}
+.lig-blok h4{margin:18px 0 4px;font-size:15.5px;font-weight:650}.lig-blok:first-of-type h4{margin-top:6px}
+.lig-blok h4 small{font-weight:500;margin-left:4px}
+h2 small{font-weight:500;font-size:13px;margin-left:6px}
+.gun-liste{list-style:none;padding:0;margin:0}
+.gun-mac{display:grid;grid-template-columns:72px 1fr auto;column-gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--cizgi-guclu)}
+.gun-mac .saat{font-weight:700;color:var(--vurgu);font-variant-numeric:tabular-nums;line-height:1.2}
+.gun-mac .saat .durum:not(:empty){display:block;margin:3px 0 0;width:max-content}
+.gun-mac .takimlar{font-weight:600;line-height:1.35}
+.gun-mac .takimlar small{display:block;font-weight:400;font-size:12px}
+.gun-mac .ihtimal{font-size:13px;color:var(--metin2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.gun-mac.bitti{opacity:.5}
+.gun-mac.canli{background:linear-gradient(90deg,var(--orta-z),transparent 60%);border-radius:10px}
+@media(max-width:560px){.gun-mac{grid-template-columns:56px 1fr}.gun-mac .ihtimal{grid-column:2;margin-top:3px}}
 .neden.sade .tercih{font-weight:600;color:var(--vurgu)}
 .neden.sade ul{margin:6px 0 0;padding-left:18px}.neden.sade li{margin:3px 0;line-height:1.45}
 .hakem-kisa{color:var(--metin2)}
@@ -14436,7 +14509,7 @@ def calistir(a):
     js = lambda ad, v: f"var {ad}=" + json.dumps(v, ensure_ascii=False).replace("<", "\\u003c") + ";"
     gecmis_html += ("<details><summary><b>Görüşlerimin karnesi</b></summary>"
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
-    icerik = {"kupon": govde, "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
+    icerik = {"kupon": govde, "gun": gunun_maclari(havuz, detay, simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
               "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
               "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
@@ -14484,7 +14557,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201930"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201935"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

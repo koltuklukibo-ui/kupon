@@ -194,7 +194,7 @@ td details{max-width:calc(100vw - 76px)}
 :root{--cizgi-guclu:rgba(70,52,30,.22)}
 td,th{border-bottom-color:var(--cizgi-guclu)}
 #ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
-section ul:not(.cipler):not(.kilit-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
+section ul:not(.cipler):not(.kilit-liste):not(.gun-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
 .saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
 #saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
 .saat-kutu small{font-size:10.5px;margin-top:3px}
@@ -219,6 +219,20 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+.gun-not{margin:14px 2px 0}
+.lig-blok h4{margin:18px 0 4px;font-size:15.5px;font-weight:650}.lig-blok:first-of-type h4{margin-top:6px}
+.lig-blok h4 small{font-weight:500;margin-left:4px}
+h2 small{font-weight:500;font-size:13px;margin-left:6px}
+.gun-liste{list-style:none;padding:0;margin:0}
+.gun-mac{display:grid;grid-template-columns:72px 1fr auto;column-gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--cizgi-guclu)}
+.gun-mac .saat{font-weight:700;color:var(--vurgu);font-variant-numeric:tabular-nums;line-height:1.2}
+.gun-mac .saat .durum:not(:empty){display:block;margin:3px 0 0;width:max-content}
+.gun-mac .takimlar{font-weight:600;line-height:1.35}
+.gun-mac .takimlar small{display:block;font-weight:400;font-size:12px}
+.gun-mac .ihtimal{font-size:13px;color:var(--metin2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.gun-mac.bitti{opacity:.5}
+.gun-mac.canli{background:linear-gradient(90deg,var(--orta-z),transparent 60%);border-radius:10px}
+@media(max-width:560px){.gun-mac{grid-template-columns:56px 1fr}.gun-mac .ihtimal{grid-column:2;margin-top:3px}}
 .neden.sade .tercih{font-weight:600;color:var(--vurgu)}
 .neden.sade ul{margin:6px 0 0;padding-left:18px}.neden.sade li{margin:3px 0;line-height:1.45}
 .hakem-kisa{color:var(--metin2)}
