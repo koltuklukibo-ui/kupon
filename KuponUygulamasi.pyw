@@ -6827,6 +6827,26 @@ def saglam_kupon(havuz, adet=5):
     return sum(math.log(s[2]) for _, s in sec), oran, sec
 
 
+def guvenli_kupon(havuz, mac_sayisi=3):
+    """Kullanıcı isteği (20.12): eşiğe yakın bahis (ör. beklenen 9 kornerde 8.5 Üst, yazı-tura) yerine payı olan çizgi.
+    Her bahis en az %65 tutmalı ve gerçek İddaa oranıyla oynanmalı (tahmini oran yok); her maçtan en az kaybettiren
+    (ihtimal × oran en yüksek) bahis alınır, en iyi 2-3 maç birleştirilir. Güçlü taraf İddaa'da daha az pay taşıdığı
+    için bu bahisler 100 TL'de daha az kaybettirir (İddaa'nın 2014-2025 Türkiye oranları: 3.5 Alt 89, 4.5 Alt 92)."""
+    en = []
+    for m, secenekler in havuz:
+        v = [s for s in secenekler if not s[7] and onayli(s) and s[2] >= 0.65 and 1.18 <= s[1] <= 1.65]
+        if v:
+            en.append((m, max(v, key=lambda s: (s[2] * s[1], s[2]))))
+    en.sort(key=lambda x: (-round(x[1][2] * x[1][1], 3), -x[1][2]))
+    sec = []
+    for x in en:
+        if len(sec) < mac_sayisi and iddaa_mbs(*x) <= mac_sayisi:
+            sec.append(x)
+    if len(sec) < 2:
+        return None
+    return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
+
+
 def az_kayip(havuz):
     """Bahis şirketi payı en düşük, gerçek oranlı seçimlerden tek maç ve 2'li kuponlar."""
     en = []
@@ -6998,6 +7018,7 @@ def kupon_listesi(havuz, detay=None):
     SISTEM_SONUC[id(havuz)] = sis
     if sis:
         kaydet((0.0, 1.0, sis[1]))
+    guvenli = kaydet(guvenli_kupon(uyumlu(bos(havuz))))
     ikinci = kaydet(en_iyi_yapi(uyumlu(bos(haric(ana)))))
     saglam = kaydet(saglam_kupon(uyumlu(bos(havuz))))
     iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(bos(havuz)))))] if IDDAA else []
@@ -7005,7 +7026,8 @@ def kupon_listesi(havuz, detay=None):
     for _, k in az:
         kaydet(k)
     surpriz = kaydet(surpriz_kupon(uyumlu(bos(havuz)), detay))
-    return az + iddaa_ + [("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
+    return [("Güvenli kupon: her bahis en az %65, eşikten uzak çizgi", guvenli)] + az + iddaa_ + [
+            ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
@@ -13883,7 +13905,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201805"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201835"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
