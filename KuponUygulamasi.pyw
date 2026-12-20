@@ -2292,8 +2292,8 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "düştüyse piyasa da bizim gördüğümüzü görmüş demektir. Profesyonellerin bahis kalitesini ölçtüğü yol "
                  "budur; tuttu-tutmadı sonucundan çok daha az şansa bağlıdır.</p></div>")
     tum_ = [b for b in tekil_bacaklar(gecmis, simdi) if b.get("sonuc") is not None]
+    grup_ = {}
     if tum_:
-        grup_ = {}
         for b in tum_:
             grup_.setdefault(bahis_ailesi(b["ad"]), []).append(b)
         ozet += ("<div class='karne'><p><b>Bahis türlerine göre karne</b> (son 60 gün, " + str(len(tum_)) + " bahis; tutan "
@@ -2320,6 +2320,28 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "tersine aktı. <b>Ek şart:</b> asıl beklenti doğru çıktı ama bahsin ek şartı (ilk yarı, fark, "
                  "ikinci parça) tutmadı. <b>Kıl payı:</b> kart, korner ya da şut çizgisi 1 farkla kaçtı.</p></details>"
                  "</div>")
+    if not klasor:  # günlüğe karne özeti (yalnız bilgi; seçimi değiştirmez)
+        try:
+            kup = [(k, durum(k)) for k in gecmis.values() if durum(k) is not None]
+            bek = [math.prod(b.get("p") or 0 for b in k["maclar"]) for k, _ in kup]
+            print(f"Kupon karnesi: sonuçlanan {len(kup)} kupon, tutan {sum(d for _, d in kup)}"
+                  + (f", ihtimallere göre beklenen {sum(bek):.1f}" if bek and all(bek) else "")
+                  + "; oran dilimine göre: " + ", ".join(
+                      f"{a}: {sum(d for k, d in kup if lo <= k['oran'] < hi)}/{sum(1 for k, d in kup if lo <= k['oran'] < hi)}"
+                      for a, lo, hi in (("<2", 0, 2), ("2-5", 2, 5), ("5-10", 5, 10), ("10+", 10, 1e9))))
+            if tum_:
+                print("Bacak karnesi (son 60 gün): " + "; ".join(
+                    f"{a_} {sum(bool(b['sonuc']) for b in v_)}/{len(v_)} (beklenen %{100 * sum(b.get('p') or 0 for b in v_) / len(v_):.0f})"
+                    for a_, v_ in sorted(grup_.items(), key=lambda z: -len(z[1]))))
+            if yatan:
+                print("Tutmayanların nedeni: " + ", ".join(f"{t} {n}" for t, n in Counter(b["neden"][0] for b in yatan).most_common()))
+            if kap:
+                print(f"Kapanış oranı karnesi: {len(kap)} bahis, ortalama {100 * sum(kap) / len(kap):+.1f}%")
+            if YORUMCU_KARNE.get("genel"):
+                n_, t_, e_ = YORUMCU_KARNE["genel"]
+                print(f"Yorumcu karnesi: {n_} tahmin, tutan {t_}, oranların beklediği {e_:.1f}")
+        except Exception as h:
+            print(f"Kupon karnesi yazılamadı: {type(h).__name__}: {h}")
     ozet += yorumcu_karnesi_html() + iddaa_karnesi_html() + keskin_karnesi_html()
     return (f"<section><h2>Geçmiş kuponlar: tuttu mu?</h2>{ozet}{satirlar}<p><small>✅ tuttu · ❌ yattı · "
             "⏳ sonuç bekleniyor. Sonuçlar genelde ertesi akşam gelir. 100+ kuponlar takip edilmez.</small></p></section>")
@@ -13861,7 +13883,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200848"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201805"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
