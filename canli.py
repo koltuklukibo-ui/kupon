@@ -140,6 +140,36 @@ def bahis_adi(st, sov, n, ev, dep, h, a):
     return n
 
 
+ISTAT = "https://statisticsv2.iddaa.com/statistics/soccer"
+_BASKI, _ICGORU = {}, {}  # canlı maç no -> (zaman, veri): 3 dakika (baskı) ve 5 dakika (içgörü) önbellek
+
+
+def baski(kid, dk):
+    """İddaa'nın dakika dakika baskı (momentum) verisi: son 10 dakikada ev sahibinin baskı payı (0-1) ya da None."""
+    x = _BASKI.get(kid)
+    if not x or time.time() - x[0] > 180:
+        try:
+            mo = (al(f"{ISTAT}/momentum/{kid}").get("data") or {}).get("mo") or []
+        except Exception:
+            mo = []
+        x = _BASKI[kid] = (time.time(), mo)
+    son = [y for y in x[1] if isinstance(y, dict) and dk - 10 <= (y.get("m") or 0) <= dk]
+    h_, a_ = sum(y.get("h") or 0 for y in son), sum(y.get("a") or 0 for y in son)
+    return h_ / (h_ + a_) if len(son) >= 5 and h_ + a_ > 0 else None
+
+
+def icgoruler(kid):
+    """İddaa'nın maç içi veri notları (Opta benzeri, Türkçe): en yeni 3 not."""
+    x = _ICGORU.get(kid)
+    if not x or time.time() - x[0] > 300:
+        try:
+            bi = (al(f"{ISTAT}/bet-insights/{kid}").get("data") or {}).get("bi") or []
+        except Exception:
+            bi = []
+        x = _ICGORU[kid] = (time.time(), bi)
+    return [str(y.get("f")).strip() for y in x[1][:3] if isinstance(y, dict) and y.get("f")]
+
+
 def on_mac_topla(durum, simdi):
     """Maç öncesi bülten: başlamasına 30 saatten az kalan maçların son maç sonucu ve alt/üst oranları (maç başlayınca
     bültenden düştüğü için başlamadan önce kaydedilir; 10 dakikada bir yenilenir, son görülen oran kalır)."""
@@ -233,6 +263,11 @@ def dongu(durum, simdi, konu):
             continue
         lh, la = lb
         rh, ra = kalan_beklenti(lh, la, dk, h, a, kh, ka)
+        # son 10 dakikanın baskısı: baskı kuran takımın kalan sürede gol bulma hızı biraz artar (en çok %20)
+        sh = baski(kid, dk)
+        if sh is not None:
+            rh *= min(1.2, max(0.85, 1 + 0.5 * (sh - 0.5)))
+            ra *= min(1.2, max(0.85, 1 + 0.5 * (0.5 - sh)))
         for m in e.get("m") or []:
             if m.get("s") != 1 or m.get("t") != 4:
                 continue
@@ -254,9 +289,9 @@ def dongu(durum, simdi, konu):
                 k = f"{kid}|{st}|{sov}|{n}"
                 if k in gonderilen and simdi.timestamp() - gonderilen[k] < 20 * 60:
                     continue
-                yeni.append((g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra), k))
+                yeni.append((g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh), k))
     yeni.sort(key=lambda x: -x[0])
-    for g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra), k in yeni:
+    for g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh), k in yeni:
         kid = str(e.get("i"))
         saatte = sum(1 for o in durum.get("oneriler", []) if o["canli"] == kid and simdi.timestamp() - o["t"] < 3600)
         if saatte >= MAC_SAATTE:
@@ -268,12 +303,19 @@ def dongu(durum, simdi, konu):
                  f"Neden: maç öncesi oranlara göre beklenen skor {lh:.1f}-{la:.1f} idi; kalan sürede {rh:.1f}-{ra:.1f} gol "
                  f"bekleniyor. Hesabım %{100 * p:.0f} (adil oran {1 / p:.2f}); İddaa'nın oranı %{100 * ipi:.0f} diyor. "
                  f"100 TL'den ortalama {100 * g:.0f} TL.")
+        if sh is not None:
+            usten = ev if sh >= 0.5 else dep
+            metin += f"\nSon 10 dakikada baskı: {usten} %{100 * max(sh, 1 - sh):.0f} (İddaa baskı verisi)."
+        notlar = icgoruler(kid)
+        if notlar:
+            metin += "\nVeri notu: " + notlar[0]
         if od >= 3.0:
             metin += f"\nYüksek oran: 10 denemede yaklaşık {10 * p:.0f} tutar."
         metin += "\nDeneme aşamasında; oynamadan önce İddaa'daki oranın aynı olduğuna bak."
         kayit = {"t": simdi.timestamp(), "gun": f"{simdi:%Y-%m-%d}", "canli": kid, "mpi": str(e.get("mpi") or ""),
                  "mac": f"{ev} - {dep}", "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": ad, "oran": od,
-                 "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None, "bildirildi": False}
+                 "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None, "bildirildi": False,
+                 "baski": round(sh, 3) if sh is not None else None, "not": (notlar[0] if notlar else "")}
         if konu and bugun_gonderilen < GUNLUK_EN_COK:
             try:
                 u.bildirim_gonder(konu, f"Canlı: {ev} - {dep} ({dk}')", metin, 4, "stopwatch")
