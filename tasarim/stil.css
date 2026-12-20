@@ -1,9 +1,9 @@
 /* Anlık tasarım: uygulamadaki STIL ile aynı; sayfa açılışta bunu yükler */
 
-:root{color-scheme:light;
- --zemin:#F4F4F2;--yuzey:#FFFFFF;--yuzey2:#F1F1EE;--cizgi:rgba(30,30,25,.11);--yazi:#1F1F1C;--metin2:#3F3F3A;--soluk:#6A6A64;
+:root{color-scheme:only light;
+ --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
  --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
- --golge:0 1px 2px rgba(20,20,15,.05),0 8px 26px rgba(20,20,15,.06);--ust:rgba(244,244,242,.9);
+ --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(239,230,212,.86);
  --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
@@ -191,9 +191,9 @@ td details{max-width:calc(100vw - 76px)}
  nav button{padding:8px 12px;font-size:13px}
 }
 /* 20.12 revizyon: okunaklı ayraçlar, saat, maç durumu, sekme geçişi, maç kartları */
-:root{--cizgi-guclu:rgba(30,30,25,.18)}
+:root{--cizgi-guclu:rgba(70,52,30,.22)}
 td,th{border-bottom-color:var(--cizgi-guclu)}
-#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(30,30,25,.035)}
+#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
 section ul:not(.cipler):not(.kilit-liste):not(.gun-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
 .saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
 #saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
@@ -270,7 +270,8 @@ html[data-tema='koyu'] #ttablo tr[data-gun]:nth-child(even) td,html[data-tema='k
 html[data-yazi='1'] main,html[data-yazi='1'] .panel-ic{zoom:1.12}
 html[data-yazi='2'] main,html[data-yazi='2'] .panel-ic{zoom:1.25}
 .ayar{display:flex;gap:4px;margin-right:12px}
-.ayar button{width:38px;height:38px;padding:0;border-radius:12px;font:700 15px var(--govde);color:var(--metin2);background:var(--yuzey2)}
+.ayar button{width:38px;height:38px;padding:0;border-radius:12px;font:700 15px var(--govde);color:var(--metin2);background:var(--yuzey2);display:inline-flex;align-items:center;justify-content:center}
+.ayar .gunes{display:none}html[data-tema='koyu'] .ayar .gunes{display:block}html[data-tema='koyu'] .ayar .ay{display:none}
 /* paylaş */
 .fis-dugmeler{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 button.paylas{padding:10px 18px;font-weight:600}

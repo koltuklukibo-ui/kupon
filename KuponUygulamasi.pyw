@@ -7583,7 +7583,8 @@ function sekme(ad){
 function digerAc(ac){var d=document.getElementById('diger'); if(!d)return; d.hidden=ac===0?true:!d.hidden}
 // gece modu ve yazı boyutu: tarayıcıda saklanır
 function temaDegis(){var h=document.documentElement, y=h.dataset.tema==='koyu'?'':'koyu'; if(y)h.dataset.tema=y; else delete h.dataset.tema;
- try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#F4F4F2'}
+ try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#EFE6D4';
+ var cs=document.querySelector("meta[name='color-scheme']"); if(cs)cs.content=y?'dark':'only light'}
 function yaziBoyu(){var h=document.documentElement, y=String(((+(h.dataset.yazi||0))+1)%3); if(y!=='0')h.dataset.yazi=y; else delete h.dataset.yazi;
  try{localStorage.setItem('yazi',y==='0'?'':y)}catch(e){}}
 // kuponu kopyala ya da telefonda paylaş (WhatsApp vb.)
@@ -9673,10 +9674,10 @@ def sonuc_verisi(ham, bugun):
 
 
 STIL = """
-:root{color-scheme:light;
- --zemin:#F4F4F2;--yuzey:#FFFFFF;--yuzey2:#F1F1EE;--cizgi:rgba(30,30,25,.11);--yazi:#1F1F1C;--metin2:#3F3F3A;--soluk:#6A6A64;
+:root{color-scheme:only light;
+ --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
  --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
- --golge:0 1px 2px rgba(20,20,15,.05),0 8px 26px rgba(20,20,15,.06);--ust:rgba(244,244,242,.9);
+ --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(239,230,212,.86);
  --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
@@ -9864,9 +9865,9 @@ td details{max-width:calc(100vw - 76px)}
  nav button{padding:8px 12px;font-size:13px}
 }
 /* 20.12 revizyon: okunaklı ayraçlar, saat, maç durumu, sekme geçişi, maç kartları */
-:root{--cizgi-guclu:rgba(30,30,25,.18)}
+:root{--cizgi-guclu:rgba(70,52,30,.22)}
 td,th{border-bottom-color:var(--cizgi-guclu)}
-#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(30,30,25,.035)}
+#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
 section ul:not(.cipler):not(.kilit-liste):not(.gun-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
 .saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
 #saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
@@ -9943,7 +9944,8 @@ html[data-tema='koyu'] #ttablo tr[data-gun]:nth-child(even) td,html[data-tema='k
 html[data-yazi='1'] main,html[data-yazi='1'] .panel-ic{zoom:1.12}
 html[data-yazi='2'] main,html[data-yazi='2'] .panel-ic{zoom:1.25}
 .ayar{display:flex;gap:4px;margin-right:12px}
-.ayar button{width:38px;height:38px;padding:0;border-radius:12px;font:700 15px var(--govde);color:var(--metin2);background:var(--yuzey2)}
+.ayar button{width:38px;height:38px;padding:0;border-radius:12px;font:700 15px var(--govde);color:var(--metin2);background:var(--yuzey2);display:inline-flex;align-items:center;justify-content:center}
+.ayar .gunes{display:none}html[data-tema='koyu'] .ayar .gunes{display:block}html[data-tema='koyu'] .ayar .ay{display:none}
 /* paylaş */
 .fis-dugmeler{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 button.paylas{padding:10px 18px;font-weight:600}
@@ -15385,13 +15387,13 @@ def calistir(a):
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
-<meta name="theme-color" content="#F4F4F2"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#EFE6D4"><meta name="color-scheme" content="only light"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_)document.documentElement.dataset.tema=T_;if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
+<style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_){{document.documentElement.dataset.tema=T_;var c_=document.querySelector("meta[name='color-scheme']");if(c_)c_.content='dark'}}if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
 <header class='ust'><div class='ust-ic'><h1>Kupon<small>{bugun:%d.%m.%Y} · <span class='gnc'>güncelleme </span>{simdi:%H:%M}</small></h1>
 <div class='saat-kutu' aria-label='Şu anki saat'><span id='saat'>{simdi:%H:%M}</span><small>şimdi</small></div>
-<div class='ayar'><button type='button' onclick='yaziBoyu()' aria-label='Yazı boyutu' title='Yazı boyutu'>Aa</button><button type='button' onclick='temaDegis()' aria-label='Gece modu' title='Gece modu'><svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' fill='currentColor'/></svg></button></div>
+<div class='ayar'><button type='button' onclick='yaziBoyu()' aria-label='Yazı boyutu' title='Yazı boyutu'>Aa</button><button type='button' onclick='temaDegis()' aria-label='Gece ve gündüz modu' title='Gece / gündüz'><svg class='ay' viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' fill='currentColor'/></svg><svg class='gunes' viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><circle cx='12' cy='12' r='4.5' fill='currentColor'/><path d='M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8' stroke='currentColor' stroke-width='2' stroke-linecap='round'/></svg></button></div>
 <div class='imza'>M.TahaUludag</div></div><nav aria-label='Sekmeler'><div class='nav-dis'><div class='nav-ic'>{menu}</div></div></nav></header>
 <main>{kur_notu}{uyari}{sekmeler}</main>{alt_menu}{panel}
 <footer>Veri: github.com/oladeeayo/open-matchday, yalnızca {kod[:2]}/{kod[2:]} sezonu. Oranlar yabancı bahis şirketlerinin orta değeridir;
@@ -15415,7 +15417,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202046"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202051"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
