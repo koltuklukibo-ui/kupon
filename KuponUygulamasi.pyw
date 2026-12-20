@@ -6603,6 +6603,9 @@ def dis_yorumcular(havuz, simdi):
             if not m:
                 continue
             esl += 1
+            adres = re.search(r'href="(https://www\.olbg\.com/betting-tips/Football/[^"]+event_id=\d+)"', blok)
+            if adres:  # maç sayfası (gol, karşılıklı gol) maç sonucu çoğunluğu zayıf olsa da okunur
+                sayfalar.append((m, html.unescape(adres.group(1))))
             if N_ < 8 or n_ / N_ < 0.55:
                 continue
             s_ = html.unescape(sec_.group(1)).strip()
@@ -6611,9 +6614,6 @@ def dis_yorumcular(havuz, simdi):
             if ekle(m, bahis, f"OLBG'de {N_} yorumcunun {n_}'i bu sonucu seçti (%{100 * n_ / N_:.0f}).", "kalabalık",
                     "OLBG yorumcu çoğunluğu"):
                 ekl += 1
-            adres = re.search(r'href="(https://www\.olbg\.com/betting-tips/Football/[^"]+event_id=\d+)"', blok)
-            if adres:
-                sayfalar.append((m, html.unescape(adres.group(1))))
         # maç sayfaları: gol ve karşılıklı gol pazarlarında da yorumcu çoğunluğu (3 saat önbellek, en çok 12 maç)
         sec_say = 0
         for m, adres in sayfalar[:12]:
