@@ -242,6 +242,7 @@ def oyuncu_ozeti(oyuncular):
 
 class Detay:
     def __init__(self):
+        self.fpl_durum = {}  # (lig, takım) -> [(tam ad, kısa ad, durum, oynama ihtimali)]: Premier League resmi listesi
         self.gecmis, self.gol_sut, self.sakat, self.aciklama = {}, {}, {}, {}
         self.skorlar, self.ilk_yari, self.beklenti = {}, {}, {}
         self.kadro = {}
@@ -385,6 +386,11 @@ class Detay:
     def fpl(self, klasor):
         v = json.loads(indir(FPL, klasor, 3))
         toplam, notlar = {}, {}
+        tak_ad = {t["id"]: FPL_AD.get(t["name"], t["name"]) for t in v["teams"]}
+        for p in v["elements"]:  # oyuncu düzeyinde resmi durum: kilit oyuncu kararında kullanılır
+            self.fpl_durum.setdefault(("E0", tak_ad.get(p["team"], "")), []).append(
+                (f"{p.get('first_name') or ''} {p.get('second_name') or ''}", p.get("web_name") or "", p["status"],
+                 p["chance_of_playing_next_round"]))
         for p in v["elements"]:
             x = toplam.setdefault(p["team"], [0, 0, 0, 0])  # katkı, sav. dk, eksik katkı, eksik dk
             katki = p["goals_scored"] + p["assists"]
@@ -776,10 +782,36 @@ def espn_kadro(lig_kodu, tid, depo):
     return v
 
 
+def _espn_ince_mevki(p):
+    """İlk 11'deki yerden ince mevki: ESPN dizilişindeki ad (Center Left Defender, Left Back, Attacking Midfielder...)."""
+    poz = p.get("position") or {}
+    ad = f"{poz.get('name') or ''} {poz.get('displayName') or ''}".lower()
+    kis = str(poz.get("abbreviation") or "").upper()
+    if not ad.strip() or "substitute" in ad or kis == "SUB":
+        return ""
+    if "goal" in ad or kis in ("G", "GK"):
+        return "kaleci"
+    if "back" in ad or kis in ("LB", "RB", "LWB", "RWB"):
+        return "bek"
+    if "defender" in ad or kis.startswith("CD"):
+        return "stoper"
+    if "defensive mid" in ad or kis.startswith("DM"):
+        return "ön libero"
+    if "attacking mid" in ad or kis.startswith("AM"):
+        return "10 numara"
+    if "midfield" in ad:
+        return "kanat" if ("left" in ad or "right" in ad) and "center" not in ad else "merkez orta saha"
+    if "wing" in ad or kis in ("LW", "RW"):
+        return "kanat"
+    if "forward" in ad or "striker" in ad or kis.startswith(("CF", "F", "ST")):
+        return "kanat" if ("left" in ad or "right" in ad) and "center" not in ad else "santrafor"
+    return ""
+
+
 def espn_mac_kadrosu(lig_kodu, eid, depo, taze):
-    """Maçın kadroları {takım id: {kadro, ilk11, kirmizi, sari}}. Biten maç bir kez alınır; başlamamış maçınki
+    """Maçın kadroları {takım id: {kadro, ilk11, kirmizi, sari, mevki}}. Biten maç bir kez alınır; başlamamış maçınki
     (ilk 11 açıklandıysa dolu) 30 dakikada bir yenilenir."""
-    a_ = f"m|{lig_kodu}|{eid}"
+    a_ = f"m2|{lig_kodu}|{eid}"
     x = depo.get(a_)
     if x and (not taze or time.time() - x["t"] < 1800):
         return x["v"]
@@ -787,7 +819,7 @@ def espn_mac_kadrosu(lig_kodu, eid, depo, taze):
     v = {}
     for ro in j.get("rosters") or []:
         tid = str((ro.get("team") or {}).get("id") or "")
-        kad, ilk, kir, sar = [], [], [], []
+        kad, ilk, kir, sar, mev = [], [], [], [], {}
         for p in ro.get("roster") or []:
             if not isinstance(p, dict):
                 continue
@@ -797,6 +829,8 @@ def espn_mac_kadrosu(lig_kodu, eid, depo, taze):
             kad.append(aid)
             if p.get("starter"):
                 ilk.append(aid)
+                if _espn_ince_mevki(p):
+                    mev[aid] = _espn_ince_mevki(p)
             st = _espn_sayilar(p.get("stats") or [])
             oyun = [q for q in p.get("plays") or [] if isinstance(q, dict)]
             if (st.get("redCards") or 0) > 0 or any(q.get("redCard") for q in oyun):
@@ -804,7 +838,7 @@ def espn_mac_kadrosu(lig_kodu, eid, depo, taze):
             if (st.get("yellowCards") or 0) > 0 or any(q.get("yellowCard") for q in oyun):
                 sar.append(aid)
         if tid:
-            v[tid] = {"kadro": kad, "ilk11": ilk, "kirmizi": kir, "sari": sar}
+            v[tid] = {"kadro": kad, "ilk11": ilk, "kirmizi": kir, "sari": sar, "mevki": mev}
     depo[a_] = {"t": time.time(), "v": v}
     return v
 
@@ -849,6 +883,52 @@ def _espn_zaman(x):
         return datetime.fromisoformat(str(x["t"]).replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+# Eksik oyuncu başına çarpan (kendi golü, yenen gol, kendi isabetli şutu). 11 lig, 5 sezon, 25 367 takım-maç sınaması
+# (maç kadrosunda yok, takımların sezon gücüne göre; eksik_sinama). Anlamlılığa göre küçültüldü: çarpan^(min(1, |z|/2.5)).
+EKSIK_CARPAN = {
+    "kaleci": (1.0, 1.072, 1.0), "stoper": (0.997, 1.010, 0.996), "bek": (0.964, 1.009, 0.987),
+    "ön libero": (1.0, 1.032, 1.0), "merkez orta saha": (0.988, 1.002, 0.984), "10 numara": (0.931, 1.0, 0.944),
+    "kanat": (0.944, 1.0, 0.981), "santrafor": (0.955, 1.0, 0.992),
+    # mevki ayrıntısı yoksa ESPN'in kaba mevkisi
+    "defans": (0.981, 1.014, 0.990), "orta saha": (0.974, 1.014, 0.979), "forvet": (0.949, 1.0, 0.983)}
+KATKI_KATSAYI = math.log(0.809)  # takımın gol+asistindeki payı %100 olan oyuncu eksikse: gol x0.809 (z -5.1)
+HUCUMCU = {"10 numara", "kanat", "santrafor", "forvet"}
+
+
+def eksik_etkisi(ince, ga_pay, guven):
+    """(kendi gol çarpanı, yenen gol çarpanı, isabetli şut çarpanı); güven < 1 ise etki o oranda küçülür. Hücumcuda
+    gol etkisi mevki ortalaması ile oyuncunun gol+asist payının etkisinin geometrik ortalaması."""
+    k_, y_, s_ = EKSIK_CARPAN.get(ince, (1.0, 1.0, 1.0))
+    if ince in HUCUMCU:
+        k_ = math.sqrt(k_ * math.exp(KATKI_KATSAYI * ga_pay))
+    return k_ ** guven, y_ ** guven, s_ ** guven
+
+
+def eksik_etki_yazisi(takim, kendi, yenen, sut):
+    parca = []
+    if kendi < 0.995:
+        parca.append(f"gol beklentisi %{100 * (kendi - 1):.0f}")
+    if sut < 0.995:
+        parca.append(f"isabetli şut %{100 * (sut - 1):.0f}")
+    if yenen > 1.005:
+        parca.append(f"yiyeceği gol %+{100 * (yenen - 1):.0f}")
+    return f"Etkisi ({takim}): " + ", ".join(parca) + "." if parca else "Bu eksiklerin gole etkisi küçük."
+
+
+def _fpl_bul(ad, liste):
+    """ESPN adını Premier League resmi listesindeki oyuncuyla eşler: (durum, oynama ihtimali) ya da None."""
+    w = _hakem_sozcuk(ad)
+    if not w:
+        return None
+    for tam, kisa, durum, sans in liste:
+        t_, k_ = _hakem_sozcuk(tam), _hakem_sozcuk(kisa)
+        if t_ and (t_ == w or (t_[-1] == w[-1] and t_[0][0] == w[0][0])):
+            return durum, sans
+        if k_ and set(k_) <= set(w) and k_[-1] == w[-1]:
+            return durum, sans
+    return None
 
 
 def kilit_oyuncular(gelecek, detay, simdi, klasor):
@@ -922,7 +1002,7 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
     n_ = 0
     for lig, kod_, m, x, olay in gorev:
         bilgi = KILIT_BILGI["lig"][lig]
-        on_kadro = (depo.get(f"m|{kod_}|{x['id']}") or {}).get("v") or {} if bas_(m) - simdi <= timedelta(hours=2) else {}
+        on_kadro = (depo.get(f"m2|{kod_}|{x['id']}") or {}).get("v") or {} if bas_(m) - simdi <= timedelta(hours=2) else {}
         for tid, takim in ((x["ev"][0], m["HomeTeam"]), (x["dep"][0], m["AwayTeam"])):
             kadro = [dict(p) for p in ((depo.get(f"k|{kod_}|{tid}") or {}).get("v") or [])]
             tm_mac = max([p["mac"] for p in kadro] or [0])
@@ -934,54 +1014,76 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
                 p["ilk"] = max(0, p["mac"] - p["yedek"])
                 p["ilk_pay"] = min(1.0, p["ilk"] / tm_mac)
                 p["ga_pay"] = (p["gol"] + p["asist"]) / ga_top
-            kilit = [p for p in kadro if p["ga_pay"] >= 0.25 or (p["ilk_pay"] >= 0.6 and (
-                p["ga_pay"] >= 0.15 or (p["mevki"] in ("G", "D") and p["ilk_pay"] >= 0.75)
-                or (p["mevki"] == "M" and p["ilk_pay"] >= 0.85)))]
+            # kilit = ilk 11'in düzenli oyuncusu (sınamadaki tanım: lig maçlarının %60'ında ilk 11) ya da gol+asistin dörtte biri
+            kilit = [p for p in kadro if p["ga_pay"] >= 0.25 or (tm_mac >= 6 and p["ilk_pay"] >= 0.6)]
             once = son_iki.get((kod_, tid, mac_no(m))) or []
-            mk = lambda y: ((depo.get(f"m|{kod_}|{y['id']}") or {}).get("v") or {}).get(tid)
+            mk = lambda y: ((depo.get(f"m2|{kod_}|{y['id']}") or {}).get("v") or {}).get(tid)
             son = mk(once[-1]) if once else None
             sonda = mk(once[0]) if len(once) == 2 else None
             ilk11 = (on_kadro.get(tid) or {}).get("ilk11") or []
             sinir = SARI_SINIR.get(lig, 5)
             eksik = []
+            resmi = detay.fpl_durum.get((lig, takim)) if lig == "E0" else None
             for p in kilit:
                 neden = None
+                fd = _fpl_bul(p["ad"], resmi) if resmi else None
                 if len(ilk11) >= 11:
                     if p["id"] not in ilk11:
                         neden = ("açıklanan ilk 11'de yok", 1.0)
+                elif fd:  # Premier League resmi listesi ESPN işaretlerinden önce gelir
+                    durum_, sans_ = fd
+                    if durum_ in ("i", "s", "d"):
+                        yok_ = 1 - sans_ / 100 if sans_ is not None else (0.5 if durum_ == "d" else 1.0)
+                        if yok_ > 0:
+                            neden = ({"i": "sakat", "s": "cezalı", "d": "oynaması şüpheli"}[durum_]
+                                     + (f" (oynama ihtimali %{sans_:.0f})" if sans_ is not None and durum_ != "s" else "")
+                                     + ", Premier League resmi listesi", yok_)
                 elif p["sakat"]:
                     neden = (f"sakat ({p['sakat']})", 0.9)
                 elif son and p["id"] in son["kirmizi"]:
-                    neden = ("son lig maçında kırmızı kart gördü, cezalı", 1.0)
+                    neden = ("son lig maçında kırmızı kart gördü: cezalı", 1.0)
                 elif son and p["id"] in son["sari"] and p["sari"] and p["sari"] % sinir == 0:
-                    neden = (f"son lig maçında {p['sari']}. sarı kartını gördü, cezalı olabilir", 0.8)
+                    neden = (f"son lig maçında {p['sari']}. sarı kartını gördü: cezalı olabilir", 0.8)
                 elif son and son["kadro"] and p["id"] not in son["kadro"]:
                     if sonda and p["id"] in sonda["kirmizi"]:
                         continue  # son maçı kırmızı kart cezasıyla kaçırdı, şimdi dönüyor
                     if sonda and p["id"] in sonda["sari"] and p["sari"] and p["sari"] % sinir == 0:
                         continue  # sarı kart cezasını son maçta çekti
-                    neden = ("son lig maçının kadrosunda yoktu (sakat ya da cezalı olabilir)", 0.7)
+                    neden = ("muhtemelen sakat: son lig maçının kadrosunda yoktu, kart cezası yok", 0.7)
                 if neden:
-                    eksik.append((p, neden))
-            def_top = sum(p["ilk"] for p in kadro if p["mevki"] in ("G", "D")) or 1
-            hucum = min(0.25, sum(g * 0.5 * p["ga_pay"] for p, (_, g) in eksik))
-            savunma = min(0.20, sum(g * 0.5 * p["ilk"] / def_top for p, (_, g) in eksik if p["mevki"] in ("G", "D")))
+                    ince = next((x["mevki"].get(p["id"]) for x in (son, sonda) if x and x.get("mevki", {}).get(p["id"])),
+                                None) or {"G": "kaleci", "D": "defans", "M": "orta saha", "F": "forvet"}.get(p["mevki"], "")
+                    eksik.append((p, neden, ince) + eksik_etkisi(ince, p["ga_pay"], neden[1]))
+            # mevkiye göre etki (11 lig, 5 sezon sınaması): kendi golü, yenen gol, kendi isabetli şutu
+            kendi = math.prod(z[3] for z in eksik)
+            yenen = math.prod(z[4] for z in eksik)
+            hucum = min(0.25, 1 - kendi)
+            savunma = min(0.20, yenen - 1)
             sirali = sorted(kilit, key=lambda p: -(p["ga_pay"] + 0.5 * p["ilk_pay"]))
-            KILIT[(lig, takim)] = {"eksik": [(p["ad"], p["mevki"], n__[0], n__[1]) for p, n__ in eksik],
+            KILIT[(lig, takim)] = {"eksik": [(p["ad"], ince, n__[0], n__[1], ke, ye, se_) for p, n__, ince, ke, ye, se_ in eksik],
                                    "kilit": [p["ad"] for p in sirali], "ilk11": len(ilk11) >= 11,
-                                   "son": once[-1]["t"][:10] if once else None}
+                                   "son": once[-1]["t"][:10] if once else None,
+                                   "etki": (kendi, yenen, math.prod(z[5] for z in eksik))}
             if not eksik:
                 pass
             else:
                 n_ += 1
                 bilgi["eksik"] += len(eksik)
-            if lig == "E0" and (lig, takim) in detay.sakat and len(ilk11) < 11:
-                continue  # Premier League'de resmi FPL listesi önce gelir
+            if lig == "E0" and (lig, takim) in detay.kadro and len(ilk11) < 11:
+                # Premier League: resmi listedeki bütün eksikler yazıda kalır; gol beklentisine kilit oyuncuların
+                # sınamayla ölçülen etkisi işlenir
+                detay.sakat[(lig, takim)] = (hucum, savunma, [f"{p['ad']} ({ince}, {n__[0]})" for p, n__, ince, *_ in eksik]
+                                             or (detay.sakat.get((lig, takim)) or (0, 0, []))[2])
+                if eksik:
+                    detay.kadro[(lig, takim)] += " " + eksik_etki_yazisi(takim, kendi, yenen, KILIT[(lig, takim)]["etki"][2])
+                continue
             kilit_ad = ", ".join(p["ad"] for p in sirali[:6])
-            notlar = [f"{p['ad']} ({MEVKI_TR[p['mevki']]}, {n__[0]})" for p, n__ in eksik]
+            notlar = [f"{p['ad']} ({ince}, {n__[0]})" for p, n__, ince, *_ in eksik]
             detay.sakat[(lig, takim)] = (hucum, savunma, notlar)
             detay.kadro[(lig, takim)] = (
-                f"{takim}: kilit oyunculardan " + "; ".join(notlar) + f". Kilit oyuncular: {kilit_ad}." if eksik else
+                f"{takim}: kilit oyunculardan " + "; ".join(notlar) + ". " + eksik_etki_yazisi(takim, kendi, yenen,
+                                                                                               KILIT[(lig, takim)]["etki"][2])
+                + f" Kilit oyuncular: {kilit_ad}." if eksik else
                 f"{takim}: kilit oyuncuların ({kilit_ad}) hepsi " + ("açıklanan ilk 11'de." if len(ilk11) >= 11 else
                                                                     "son lig maçının kadrosundaydı; bilinen kart cezası yok."))
             detay.yalniz_isim.discard((lig, takim))
@@ -994,7 +1096,8 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
 
 def kilit_karari(detay, m, s):
     """Kilit oyuncu eksikse bu bahis için kısa karar: (sınıf, metin) ya da None."""
-    eks = {t: [x[0] for x in (KILIT.get((m["Div"], t)) or {}).get("eksik", [])] for t in (m["HomeTeam"], m["AwayTeam"])}
+    eks = {t: [f"{x[0]} ({x[1]}, {_kisa_neden(x[2])})" for x in (KILIT.get((m["Div"], t)) or {}).get("eksik", [])]
+           for t in (m["HomeTeam"], m["AwayTeam"])}
     if not any(eks.values()):
         return None
     adlar = "; ".join(f"{t}: {', '.join(v[:3])}" for t, v in eks.items() if v)
@@ -1019,9 +1122,32 @@ def kilit_karari(detay, m, s):
     return ("iyi", f"Oynanır: kilit eksik var ({adlar}) ama bu bahsi pek etkilemiyor ({deg}).")
 
 
+def _kisa_neden(n):
+    for a, b in (("muhtemelen sakat", "muhtemelen sakat"), ("ilk 11'de yok", "ilk 11'de yok"), ("kırmızı", "cezalı"),
+                 ("sarı", "cezalı olabilir"), ("şüpheli", "oynaması şüpheli"), ("cezalı", "cezalı"), ("sakat", "sakat")):
+        if a in n:
+            return b
+    return "eksik"
+
+
 def kilit_rozeti(detay, m, s):
     k_ = kilit_karari(detay, m, s)
     return f"<small class='kilit {k_[0]}-yazi'>{html.escape(k_[1])}</small>" if k_ else ""
+
+
+EKSIK_BULGU_HTML = (
+    "<p><b>Eksik oyuncu neyi değiştiriyor?</b> 11 lig, 5 sezon, 25 bin takım-maç: düzenli ilk 11 oyuncusu maç kadrosunda "
+    "yokken takımın sonucu, takım gücüne göre beklenenle karşılaştırıldı.</p><ul class='karar'>"
+    "<li><b>Kaleci</b> eksikse takım %7 daha çok gol yiyor (en büyük savunma etkisi).</li>"
+    "<li><b>Ön libero</b> eksikse %3, <b>stoper</b> ya da <b>bek</b> eksikse %1 daha çok gol yiyor: stoperin etkisi beklenenden "
+    "küçük, rakibin isabetli şutu %2 artıyor.</li>"
+    "<li><b>10 numara</b> eksikse gol %7, isabetli şut %6 düşüyor; <b>merkez orta saha</b> eksikse isabetli şut %2 düşüyor. "
+    "Ön libero eksikliği şutu değil, savunmayı bozuyor.</li>"
+    "<li><b>Kanat</b> eksikse gol %6, <b>santrafor</b> eksikse %4.5 düşüyor. Takımın gol ve asistinde payı büyük oyuncunun "
+    "eksikliği daha çok etkiliyor (payı %30 olan oyuncu: gol yaklaşık %6 az).</li></ul>"
+    "<p><small>Piyasa (kapanış oranları) bu eksiklerin çoğunu zaten fiyatlıyor; fiyatlamadığı ya da az fiyatladığı yerler: "
+    "kaleci (%5 daha çok gol) ve kanat oyuncusu (%4 daha az gol). Bu etkiler gol beklentisine işlendi; kupon seçimleri buna "
+    "göre değişiyor.</small></p>")
 
 
 def kilit_html(havuz, detay):
@@ -1043,12 +1169,14 @@ def kilit_html(havuz, detay):
                 ("deplasman kazanır", lambda h, a, x, y: h < a), ("2.5 üst", lambda h, a, x, y: h + a > 2.5)))
         sat.append(f"<li><b>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</b> <small>{e(m['Date'][:5])} {e(m['Time'])} · "
                    f"{e(LIGLER.get(m['Div'], m['Div']))}</small><br>"
-                   + "<br>".join(f"{e(t)}: {e(x[0])} ({e(MEVKI_TR.get(x[1], 'oyuncu'))}) {e(x[2])}" for t, x in eks)
+                   + "<br>".join(f"{e(t)}: <b>{e(x[0])}</b> ({e(x[1] or 'oyuncu')}) {e(x[2])}" for t, x in eks)
+                   + "".join(f"<br><small>{e(eksik_etki_yazisi(t, *KILIT[(m['Div'], t)]['etki']))}</small>"
+                             for t in (m["HomeTeam"], m["AwayTeam"]) if (KILIT.get((m["Div"], t)) or {}).get("eksik"))
                    + (f"<br><small>Tahmine etkisi: {e(etki)}</small>" if etki else "") + "</li>")
     kap = ", ".join(f"{LIGLER.get(l, l)} {b['eslesen']}/{b['mac']} maç" for l, b in KILIT_BILGI.get("lig", {}).items())
-    return ("<section><h2>Kilit oyuncu eksikleri</h2><p><small>5 büyük lig ve Süper Lig, önümüzdeki 3 gün. Kilit oyuncu: bu "
-            "sezon maçların çoğunda ilk 11'e çıkan ve takımın gol ve asistinde payı büyük olan ya da savunmanın sabit "
-            "oyuncusu. İşaretler: açıklanan ilk 11 (maça 2 saatten az kala), son lig maçındaki kırmızı kart ve ceza "
+    return ("<section><h2>Kilit oyuncu eksikleri</h2>" + EKSIK_BULGU_HTML + "<p><small>5 büyük lig ve Süper Lig, önümüzdeki 3 gün. Kilit oyuncu: bu "
+            "sezon lig maçlarının en az %60'ında ilk 11'e çıkan ya da takımın gol ve asistinin dörtte birini yapan oyuncu. "
+            "Premier League'de resmi sakat/cezalı listesi kullanılır. Öteki liglerde işaretler: açıklanan ilk 11 (maça 2 saatten az kala), son lig maçındaki kırmızı kart ve ceza "
             "sınırındaki sarı, son lig maçının kadrosunda olmamak (sakat ya da cezalı olabilir). Eksikler gol "
             "beklentisine işlendi; her kupon bahsinin altında oynanır/oynanmaz kararı var."
             + (f" Kapsam: {e(kap)}." if kap else "") + "</small></p>"
@@ -12996,7 +13124,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200021"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200030"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
