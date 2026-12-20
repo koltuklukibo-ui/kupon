@@ -15386,7 +15386,7 @@ def calistir(a):
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
-<meta name="theme-color" content="#EFE6D4"><meta name="color-scheme" content="only light"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#EFE6D4"><meta name="color-scheme" content="only light"><meta name="darkreader-lock"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_){{document.documentElement.dataset.tema=T_;var c_=document.querySelector("meta[name='color-scheme']");if(c_)c_.content='dark'}}if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
@@ -15416,7 +15416,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202051"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202053"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

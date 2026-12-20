@@ -4,12 +4,12 @@ from pathlib import Path
 
 KILIT = """<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
-<title>Kupon</title><meta name="theme-color" content="#EFE6D4"><link rel="manifest" href="manifest.webmanifest">
+<title>Kupon</title><meta name="theme-color" content="#EFE6D4"><meta name="color-scheme" content="only light"><meta name="darkreader-lock"><link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Kupon">
 <style>
-:root{color-scheme:light;--zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--yazi:#2A2219;--soluk:#6F6253;--vurgu:#24675C;--ana:#fff;--kotu:#B83A32;--cizgi:rgba(70,52,30,.14)}
+:root{color-scheme:only light;--zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--yazi:#2A2219;--soluk:#6F6253;--vurgu:#24675C;--ana:#fff;--kotu:#B83A32;--cizgi:rgba(70,52,30,.14)}
 body{margin:0;font-family:'Onest',system-ui,-apple-system,sans-serif;background:var(--zemin);color:var(--yazi);min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
 .kart{width:100%;max-width:360px;background:var(--yuzey);border-radius:24px;overflow:hidden;box-shadow:0 1px 2px rgba(20,22,40,.04),0 16px 40px rgba(20,22,40,.08)}
 .kart-ust{padding:24px 24px 18px;display:flex;justify-content:space-between;align-items:baseline}
