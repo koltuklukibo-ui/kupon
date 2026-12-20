@@ -6503,6 +6503,7 @@ def iddaa_yazarlari(havuz, simdi):
 
 
 DIS_YORUMCU_DURUM = {}  # kaynak -> (okunan, eşleşen, eklenen) ya da hata
+WDW_ACIK = False
 
 
 def _dis_sayfa(url):
@@ -6579,10 +6580,11 @@ def dis_yorumcular(havuz, simdi):
         DIS_YORUMCU_DURUM["OLBG"] = (oku, esl, ekl)
     except Exception as h_:
         DIS_YORUMCU_DURUM["OLBG"] = f"{type(h_).__name__}: {str(h_)[:80]}"
-    # WinDrawWin: uzman tahmini (bugün, yarın); yalnız orta ve büyük güvenli olanlar
+    # WinDrawWin: uzman tahmini (bugün, yarın); yalnız orta ve büyük güvenli olanlar. 20.12: site GitHub'ın
+    # sunucularına 403 veriyor (bot engeli); engel aşılmaz, kapalı (WDW_ACIK)
     oku = esl = ekl = 0
     try:
-        for yol, gun in (("today", simdi.date()), ("tomorrow", simdi.date() + timedelta(days=1))):
+        for yol, gun in () if not WDW_ACIK else (("today", simdi.date()), ("tomorrow", simdi.date() + timedelta(days=1))):
             h = _dis_sayfa(f"https://www.windrawwin.com/predictions/{yol}/")
             for parca_ in h.split('class="wtdesklnk">')[1:]:
                 ad = re.match(r'([^<]+)</a>', parca_)
@@ -6607,7 +6609,8 @@ def dis_yorumcular(havuz, simdi):
                          + (f"; skor tahmini {sk.group(1)}-{sk.group(2)}." if sk else "."))
                 if ekle(m, bahis, neden, "tahmin sitesi", "WinDrawWin"):
                     ekl += 1
-        DIS_YORUMCU_DURUM["WinDrawWin"] = (oku, esl, ekl)
+        if WDW_ACIK:
+            DIS_YORUMCU_DURUM["WinDrawWin"] = (oku, esl, ekl)
     except Exception as h_:
         DIS_YORUMCU_DURUM["WinDrawWin"] = f"{type(h_).__name__}: {str(h_)[:80]}"
     print("Dış yorumcular (okunan, bizim maçla eşleşen, eklenen): "
@@ -14889,7 +14892,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201950"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201955"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
