@@ -2495,10 +2495,10 @@ def hareket_sekmesi(havuz, simdi):
             olcum += (f" Sistemin seçtiği {KART_DURUM['sn']} kart bahsi %{100 * KART_DURUM['sisabet']:.0f} tuttu (beklenen "
                       f"%{100 * KART_DURUM['sp']:.0f}); seçildiği andaki İddaa oranıyla 100 TL'den {100 * KART_DURUM['sdon']:.0f} TL döndü. "
                       "İkinci sarıdan gelen kırmızının belirsiz kaldığı maçlar kaybedilmiş sayılır.")
-        bolum.append("<section><h2>İddaa kart 4.5 fırsatları</h2><p><small>İddaa toplam kart pazarını "
-                     "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz) hemen her ligde yaklaşık yarı yarıya "
-                     "fiyatlıyor; oysa bu sezon 4.5 üstü kart, Hollanda'da maçların %26'sında, İspanya'da %55'inde çıktı. "
-                     "Aşağıdakiler en az iki bağımsız tahmine (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, takımların "
+        bolum.append("<section><h2>İddaa kart 4.5 fırsatları</h2><p><small>İddaa'nın toplam kart pazarı "
+                     "(sarı 1, kırmızı 2 sayılır; oyunda olmayanların kartı sayılmaz). 20.12.2026 düzeltmesi: önceki kart "
+                     "oranları yanlış pazardan, ilk yarı korner pazarından alınıyordu; gerçek kart pazarı maça göre "
+                     "fiyatlanıyor, bu yüzden fırsat seyrek. Aşağıdakiler en az iki bağımsız tahmine (Pinnacle'ın kart çizgisi, ligin bu sezonki sıklığı, takımların "
                      "kart ve faul eğilimine, hakeme ve maç dengesine bakan, 5 sezonda sınanmış kart modelimiz) göre "
                      "ortalamada 100 TL'den 105+ dönmesi beklenen ve hiçbir tahminin zarar "
                      f"demediği bahisler; kuponlara da giriyor. {olcum}</small></p><table>"
@@ -7964,35 +7964,13 @@ def penalti_sinama(kod, klasor=None):
 
 
 def penalti_ihtimali(m):
-    """Maçta en az bir penaltı verilme ihtimali (lig, takımlar, hakem) ya da None."""
+    """Maçta en az bir penaltı verilme ihtimali ya da None. 5 sezon sınaması (20.12.2026): takım ve hakem çarpanları
+    tahmini kötüleştirdi (log-kayıp 0.5424, yalnız lig 0.5350); bu yüzden yalnız ligin penaltı oranı kullanılır."""
     md = PENALTI_MODEL.get("model")
     if not md or m["Div"] not in md["lig"]:
         return None
-    l = m["Div"]
-    rh, ra = md["lig"][l]
-    ad_id = {}
-    for a_, ad in md["ad"].items():
-        if a_.startswith(l + "|"):
-            ad_id.setdefault(ad, a_.split("|", 1)[1])
-
-    def bul(takim):
-        for ad, i in ad_id.items():
-            if _ayni_takim(ad, takim):
-                return i
-        return None
-    ie, idp = bul(m["HomeTeam"]), bul(m["AwayTeam"])
-    kz = lambda i: md["kazanan"].get(f"{l}|{i}", 1.0) if i else 1.0
-    vr = lambda i: md["veren"].get(f"{l}|{i}", 1.0) if i else 1.0
-    fr = 1.0
-    if m.get("hakem"):
-        es = _hakem_birlestir({h.split("|", 1)[1] for h in md["hakem"] if h.startswith(l + "|")} | {m["hakem"]})
-        hed = es.get(m["hakem"])
-        for h, v in md["hakem"].items():
-            if h.startswith(l + "|") and es.get(h.split("|", 1)[1]) == hed:
-                fr = v
-                break
-    lam = (rh * kz(ie) * vr(idp) + ra * kz(idp) * vr(ie)) * fr
-    return 1 - math.exp(-lam / PENALTI_DONUSUM), bool(ie and idp), fr != 1.0
+    rh, ra = md["lig"][m["Div"]]
+    return 1 - math.exp(-(rh + ra) / PENALTI_DONUSUM), False, False
 
 
 def penalti_tani(havuz):
@@ -10313,7 +10291,11 @@ def _iddaa_secenek(ad):
         (r"Toplam gol 6 ve üzeri", lambda g: ("2_4", "", "6+ gol")),
         (r"Karşılıklı gol (Var|Yok) ve (\d+\.5) (Alt|Üst)", lambda g: ("2_700", g[1], f"{g[2]} ve {g[0]}")),
         (r"Korner (\d+\.5) (Alt|Üst)", lambda g: ("2_48", g[0], g[1])),
-        (r"Toplam kart (\d+\.5) (Alt|Üst)", lambda g: ("2_49", g[0], g[1])),
+        # İddaa'nın kendi pazar tablosu (get_market_config, 20.12.2026): 2_658 = "Toplam Kart Sayısı Alt/Üst";
+        # 2_49 = "1. Yarı Toplam Korner Sayısı" (önceden yanlışlıkla kart sanılmıştı)
+        (r"Toplam kart (\d+\.5) (Alt|Üst)", lambda g: ("2_658", g[0], g[1])),
+        (r"Ev sahibi korner (\d+\.5) (Alt|Üst)", lambda g: ("2_822", g[0], g[1])),
+        (r"Deplasman korner (\d+\.5) (Alt|Üst)", lambda g: ("2_823", g[0], g[1])),
     )
     for desen, f in kurallar:
         x = re.fullmatch(desen, ad)
@@ -10424,11 +10406,10 @@ def iddaa_pazar_adlari():
     gez(v, "", "")
     IDDAA_PAZAR_ADLARI.clear()
     IDDAA_PAZAR_ADLARI.update({a: " | ".join(dict.fromkeys(b)) for a, b in bul.items()})
-    ilgili = ("2_49", "2_48", "2_658", "2_865", "2_822", "2_823", "2_824", "2_802", "2_17", "2_915", "2_913", "2_67",
-              "2_68", "2_52", "2_53", "2_56", "2_6", "2_84", "2_85", "2_866", "2_937", "2_101", "2_60", "2_69", "2_72")
-    ust = list(v.get("data", {}).keys()) if isinstance(v.get("data"), dict) else type(v.get("data")).__name__
-    print(f"İddaa pazar tablosu: {len(IDDAA_PAZAR_ADLARI)} kod; veri anahtarları {ust}; "
-          + "; ".join(f"{a} = {IDDAA_PAZAR_ADLARI.get(a, '?')}" for a in ilgili))
+    print(f"İddaa pazar tablosu: {len(IDDAA_PAZAR_ADLARI)} kod. Bizim eşlemelerimiz İddaa'da: " + "; ".join(
+        f"{a} {b} = {IDDAA_PAZAR_ADLARI.get(a, '?').split(' | ')[0]}" for a, b in
+        list(IDDAA_PAZAR_AD.items()) + [("2_658", "Toplam kart"), ("2_822", "Ev sahibi korner"), ("2_823", "Deplasman korner"),
+                                        ("2_17", "Kırmızı kart"), ("2_802", "Penaltı")]))
 
 
 def ayrinti_kimlik(havuz, ham):
@@ -10600,10 +10581,6 @@ TAM_SKOR_FIRSAT = []
 
 
 def ayrinti_tani(havuz, ham):
-    try:
-        iddaa_pazar_adlari()
-    except Exception as h:
-        print(f"İddaa pazar tablosu alınamadı: {type(h).__name__}: {h}")
     try:
         ayrinti_kimlik(havuz, ham)
     except Exception as h:
@@ -10792,6 +10769,38 @@ def iddaa_pazar_sayimi(olaylar):
                     for p_ in d_.get("m") or [] if f"{p_.get('t')}_{p_.get('st')}" not in bilinen))
             except Exception as h:
                 print(f"Ayrıntı pazarları alınamadı: {type(h).__name__} {str(h)[:80]}")
+
+
+AYRINTI_KODLARI = {"2_658", "2_822", "2_823", "2_865", "2_824", "2_802", "2_17"}
+
+
+def iddaa_ayrinti_esle(havuz):
+    """Bültende olmayan, yalnız maç ayrıntısında bulunan pazarlardaki bahislere İddaa oranı (ve payı ayıklanmış ihtimal)."""
+    say = Counter()
+    for m, sec in havuz:
+        mn = mac_no(m)
+        ay_ = IDDAA_AYR.get(mn)
+        if not ay_:
+            continue
+        for s in sec:
+            if (mn, s[0]) in IDDAA:
+                continue
+            k_ = _iddaa_secenek(s[0])
+            if not k_ or k_[0] not in AYRINTI_KODLARI:
+                continue
+            sov = _sov(k_[1]) if k_[1] else ""
+            o = ay_.get(f"{k_[0]}|{sov}|{k_[2]}")
+            if not o or o <= 1.01:
+                continue
+            IDDAA[(mn, s[0])] = (o, ay_.get(f"{k_[0]}|{sov}|MBS", 1) or 1)
+            grup = [v for a, v in ay_.items() if a.startswith(f"{k_[0]}|{sov}|") and not a.endswith("|MBS") and v > 1.01]
+            t_ = sum(1 / v for v in grup)
+            if len(grup) >= 2 and 1.0 < t_ < 1.6:
+                IDDAA_P[(mn, s[0])] = (1 / o) / t_
+            say[k_[0]] += 1
+    if say:
+        print("İddaa ayrıntı pazarı eşlemesi: " + ", ".join(f"{IDDAA_PAZAR_ADLARI.get(a, a)} {n}" for a, n in say.most_common()))
+    return say
 
 
 def iddaa_esle(havuz, klasor):
@@ -11578,14 +11587,13 @@ def kart_secenekleri_ekle(havuz):
             neden = ((f"Neden: {kart_nedeni(m, taraf)} " if kart_nedeni(m, taraf) else "")
                      + "İddaa toplam kart pazarı (sarı 1, kırmızı 2 sayılır): "
                      + ", ".join(f"{a_} %{100 * p_:.0f}" for a_, p_ in ps.items())
-                     + f". İddaa {o_:.2f} veriyor; tahminlerin ortalamasıyla 100 TL'den {100 * ev:.0f} TL, hiçbiri zarar "
-                     "demiyor. İddaa bu pazarı ligler arasında az ayırıyor; bu sezon 4.5 üstü kart Hollanda'da maçların "
-                     "%26'sında, İspanya'da %55'inde çıktı. Kart modeli takımların kart ve faul eğilimine, hakeme ve maçın "
-                     "dengesine bakıyor; geçmiş 2 sezonda bu kuralla seçilen Alt bahisleri %70 tuttu.")
+                     + f". İddaa'nın toplam kart pazarı {o_:.2f} veriyor; tahminlerin ortalamasıyla 100 TL'den "
+                     f"{100 * ev:.0f} TL, hiçbiri zarar demiyor. Kart modeli takımların kart ve faul eğilimine, hakeme ve "
+                     "maçın dengesine bakıyor.")
             v = [s for s in v if s[0] != ad]
             # kart kararı zaten "hiçbir tahmin zarar demiyor" şartıyla verildi: tutarlılık denetimine en temkinli tahmin gider
             v.append((ad, o_, p, "kart", neden, KART, p, False, min(ps.values()), min(ps.values())))
-            IDDAA[(mac_no(m), ad)] = (o_, IDDAA_HAM.get(mac_no(m), {}).get("2_49|4.5|MBS", 1) or 1)
+            IDDAA[(mac_no(m), ad)] = (o_, (IDDAA_AYR.get(mac_no(m)) or {}).get("2_658|4.5|MBS", 1) or 1)
         yeni.append((m, v))
     return yeni
 
@@ -11594,7 +11602,9 @@ def kart_kaydi(kart, ham, simdi, klasor, secim=None):
     """İddaa kart 4.5 (2_49) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
     sarı + 2×kırmızı) 'Alt' ve 'Üst' bahislerinin gerçek dönüşünü ölçer. İddaa'nın oranı Pinnacle'dan ve bizim
     hakem etkili modelimizden sürekli 12-15 puan 'Üst' yönünde; ya İddaa kartı farklı sayıyor ya da Alt değerli."""
-    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "kart_kayit.json"
+    # v2: 20.12.2026'dan önceki kayıtta oranlar yanlış pazardandı (2_49 = ilk yarı korner); yeni kayıt gerçek kart
+    # pazarının (2_658) oranlarıyla başlar, emniyet de buna bakar
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "kart_kayit_v2.json"
     try:
         kayit = json.loads(dosya.read_text(encoding="utf-8"))
     except Exception:
@@ -11926,7 +11936,8 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                     korner.append((float(cz_), ku_, ka_, arindir([ku_, ka_])[0],
                                    ((tk_[1] if tk_[0].endswith("Üst") else 1 - tk_[1]) if tk_ else None),
                                    KESKIN_P.get((mac_no(m), f"Korner {cz_} Üst")), m))
-        o_u, o_a = h_.get("2_49|4.5|Üst"), h_.get("2_49|4.5|Alt")
+        ay_k = IDDAA_AYR.get(mac_no(m)) or {}
+        o_u, o_a = ay_k.get("2_658|4.5|Üst"), ay_k.get("2_658|4.5|Alt")  # gerçek toplam kart pazarı (ayrıntı)
         if o_u and o_a:
             # eski sarı kart modeli yalnız tanı için; sonuç vermese de maç değerlendirilir (kart fırsatı lig sıklığı,
             # 5 sezonda sınanmış kart modeli ve Pinnacle'dan en az ikisiyle karar verir)
@@ -13204,6 +13215,12 @@ def calistir(a):
     iddaa_esle(havuz, a.klasor)
     try:
         iddaa_ayrinti_topla(a.klasor)
+        if not a.klasor:
+            try:
+                iddaa_pazar_adlari()
+            except Exception as h_:
+                print(f"İddaa pazar tablosu alınamadı: {type(h_).__name__}: {h_}")
+        iddaa_ayrinti_esle(havuz)
     except Exception as h:
         print(f"İddaa ayrıntısı alınamadı: {type(h).__name__}: {h}")
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
@@ -13524,7 +13541,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200105"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200114"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
