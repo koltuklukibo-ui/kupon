@@ -357,6 +357,10 @@ def main():
         durum["son_tur"] = simdi.timestamp()
         DOSYA.write_text(json.dumps(durum, ensure_ascii=False), encoding="utf-8")
         turlar += 1
+        if turlar == 1 or turlar % 15 == 0:
+            on_ = durum.get("on", {})
+            print(f"{simdi:%H:%M} tur {turlar}: canlı maç {n_canli}, maç öncesi gücü bilinen {len(on_)} maç, "
+                  f"bugünkü öneri {sum(1 for o in durum.get('oneriler', []) if o.get('gun') == f'{simdi:%Y-%m-%d}')}")
         yakin = any(simdi.timestamp() - 300 <= v.get("d", 0) <= simdi.timestamp() + 5400 for v in durum.get("on", {}).values())
         time.sleep(60 if (n_canli or yakin) else 300)
     sonuclari_isle(durum, datetime.now(TR))

@@ -5,6 +5,10 @@ on:
     - cron: "40 14 * * *"   # 17:40'tan ~22:20'ye
     - cron: "25 19 * * *"   # 22:25'ten ~02:25'e
   workflow_dispatch:         # elle çalıştırma düğmesi
+    inputs:
+      sure:
+        description: "Kaç dakika izlesin"
+        default: "280"
 permissions:
   contents: read
 concurrency:
@@ -24,7 +28,7 @@ jobs:
       - name: Canlı maçları izle
         env:
           NTFY_KONU: ${{ secrets.NTFY_KONU }}
-          CANLI_SURE: "280"
+          CANLI_SURE: ${{ inputs.sure || '280' }}
         run: python3 canli.py
       - name: Canlı kaydını sakla
         if: always()
