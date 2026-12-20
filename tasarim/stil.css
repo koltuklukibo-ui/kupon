@@ -1,9 +1,9 @@
 /* Anlık tasarım: uygulamadaki STIL ile aynı; sayfa açılışta bunu yükler */
 
 :root{color-scheme:light;
- --zemin:#F6F1E8;--yuzey:#FFFDF9;--yuzey2:#F5EFE5;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
+ --zemin:#F4F4F2;--yuzey:#FFFFFF;--yuzey2:#F1F1EE;--cizgi:rgba(30,30,25,.11);--yazi:#1F1F1C;--metin2:#3F3F3A;--soluk:#6A6A64;
  --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
- --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(246,241,232,.9);
+ --golge:0 1px 2px rgba(20,20,15,.05),0 8px 26px rgba(20,20,15,.06);--ust:rgba(244,244,242,.9);
  --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
@@ -191,9 +191,9 @@ td details{max-width:calc(100vw - 76px)}
  nav button{padding:8px 12px;font-size:13px}
 }
 /* 20.12 revizyon: okunaklı ayraçlar, saat, maç durumu, sekme geçişi, maç kartları */
-:root{--cizgi-guclu:rgba(70,52,30,.22)}
+:root{--cizgi-guclu:rgba(30,30,25,.18)}
 td,th{border-bottom-color:var(--cizgi-guclu)}
-#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
+#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(30,30,25,.035)}
 section ul:not(.cipler):not(.kilit-liste):not(.gun-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
 .saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
 #saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
@@ -219,6 +219,12 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+.gorus-kutu{margin:8px 0;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--yuzey2);border-left:4px solid var(--soluk)}
+.gorus-kutu.iyi{background:var(--iyi-z);border-left-color:var(--iyi)}
+.gorus-kutu.orta{background:var(--orta-z);border-left-color:var(--orta)}
+.gorus-kutu.kotu{background:var(--kotu-z);border-left-color:var(--kotu)}
+.gorus-kutu .risk-not{color:var(--kotu);font-weight:500}
+.kisa-neden{color:var(--metin2);font-weight:400}
 /* kutucuklar (kullanıcı isteği, 20.12: puan durumundaki G/B/M kutuları gibi) */
 .cipler-s{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .cip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;font:600 12px/1.5 var(--govde);
