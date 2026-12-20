@@ -1,0 +1,33 @@
+name: Oran nöbeti
+on:
+  schedule:
+    - cron: "*/15 6-20 * * *"   # Türkiye saatiyle 09:00-23:45 arası 15 dakikada bir
+  workflow_dispatch:            # elle çalıştırma düğmesi
+permissions:
+  contents: read
+concurrency:
+  group: nobet
+jobs:
+  nobet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Önceki nöbet kaydını geri yükle
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponNobet
+          key: nobet-veri-${{ github.run_id }}
+          restore-keys: nobet-veri-
+      - name: İddaa'yı Pinnacle'la karşılaştır
+        env:
+          PINN_ANAHTAR: ${{ secrets.PINN_ANAHTAR }}
+          NTFY_KONU: ${{ secrets.NTFY_KONU }}
+        run: python3 nobet.py
+      - name: Nöbet kaydını sakla
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponNobet
+          key: nobet-veri-${{ github.run_id }}-${{ github.run_attempt }}

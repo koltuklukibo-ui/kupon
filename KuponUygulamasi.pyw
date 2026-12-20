@@ -2448,6 +2448,74 @@ def hareket_kurali_html():
                f"<div style='overflow-x:auto'>{tablo_}</div>" if tablo_ else "") + kendi + "</section>")
 
 
+NOBET_KLASOR = Path.home() / "KuponNobet"  # oran nöbeti (ayrı iş akışı, 15 dakikada bir) kaydı
+
+
+def nobet_durumu():
+    try:
+        return json.loads((NOBET_KLASOR / "nobet_durum.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def nobet_aktif(simdi):
+    d = nobet_durumu()
+    return bool(d and d.get("ozet") and d["ozet"][-1][0] > simdi.timestamp() - 2 * 3600)
+
+
+def nobet_html(simdi):
+    """Oran nöbeti: İddaa'nın bütün oranları 15 dakikada bir Pinnacle'ın adil oranıyla karşılaştırılır; değerli
+    oranlar telefona bildirilir. Burada: son kontrol, açık uyarılar, uyarıların maç başındaki değeri (karne) ve
+    bu yolun neden seçildiğini gösteren araştırma."""
+    e = html.escape
+    d = nobet_durumu()
+    yazi = ["<section><h2>Oran nöbeti</h2><p>Her gün 09:00-23:45 arası 15 dakikada bir İddaa'daki bütün maçların "
+            "oranları (maç sonucu, çifte şans, bütün alt/üst çizgileri, takım golleri, ilk yarı, korner) Pinnacle'ın o "
+            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse telefona bildirim gelir.</p>"]
+    if not d or not d.get("ozet"):
+        yazi.append("<p><small>Nöbet henüz çalışmadı.</small></p>")
+    else:
+        s_ = d["ozet"][-1]
+        yazi.append(f"<p><small>Son kontrol {datetime.fromtimestamp(s_[0], TR):%d.%m %H:%M}: İddaa ile Pinnacle'da ortak "
+                    f"{s_[2]} maç, {s_[3]} oran. En iyi oran 100 TL'den {100 * s_[7]:.0f} TL; değerli (103+) {s_[10]} "
+                    "oran.</small></p>")
+        goz = d.get("gozlem", {})
+        acik = sorted((x for x in d.get("uyarilar", []) if x.get("bas", 0) > simdi.timestamp()),
+                      key=lambda x: -x.get("getiri", 0))
+        if acik:
+            satir = []
+            for x in acik[:12]:
+                g_ = goz.get(x["k"], {}).get("son")
+                simdiki = (f"; son kontrolde İddaa {g_[1]:.2f}, adil {1 / g_[2]:.2f} → 100 TL'den {100 * g_[1] * g_[2]:.0f}"
+                           if g_ and g_[2] else "")
+                satir.append(f"<li><b>{e(x['mac'])}</b> ({datetime.fromtimestamp(x['bas'], TR):%d.%m %H:%M}): "
+                             f"{e(x['ad'])}. Uyarıda İddaa {x['oran']:.2f}, adil {1 / x['p']:.2f}, 100 TL'den "
+                             f"{100 * x['getiri']:.0f}{simdiki}. MBS {x.get('mbs', 1)}.</li>")
+            yazi.append("<p><b>Açık uyarılar</b></p><ul>" + "".join(satir) + "</ul><p><small>MBS 1 ise tek maç "
+                        "oynanır. MBS 2 ya da 3 ise yalnız başka değerli bahislerle birleştir: değersiz bahisle "
+                        "birleştirmek değeri yok eder. Oynamadan önce İddaa'daki oranın aynı olduğuna bak.</small></p>")
+        biten = [x for x in d.get("uyarilar", []) if "kapanis" in x]
+        if biten:
+            yazi.append(f"<p><small>Karne: biten {len(biten)} uyarı. Uyarı anında 100 TL'den ortalama "
+                        f"{100 * statistics.mean(x['getiri'] for x in biten):.0f}; aynı İddaa oranı maç başındaki "
+                        f"Pinnacle ihtimaliyle {100 * statistics.mean(x['kapanis']['getiri_uyari_orani'] for x in biten):.0f}. "
+                        "İkincisi 100'ün üstündeyse uyarılar gerçekten değerli demektir.</small></p>")
+    yazi.append("<details><summary><b>Neden bu yol? (araştırma, 20.12.2026)</b></summary><ul>"
+                "<li>İddaa'nın gerçek oranlarıyla 2014-2025 arası 7.422 Türkiye maçında (Süper Lig ve 1. Lig) 132 bahis "
+                "seçeneğinin hiçbiri uzun vadede kâr etmedi. En az kaybettirenler çok düşük oranlılar: ilk yarı 2.5 alt "
+                "100 TL'den 93, 4.5 alt 92.</li><li>Oran dilimi, lig ve büyük takım (GS, FB, BJK, TS) ayrımıyla 930 alt grup "
+                "denendi: 2014-2021'de kârlı görünen 15 grubun hiçbiri 2021-2025'te kârlı çıkmadı.</li><li>İddaa'nın "
+                "Süper Lig oranları Pinnacle kadar isabetli. Maç başlarken İddaa oranının Pinnacle'ın adil oranını geçtiği "
+                "bahis 10.458 bahiste 7 tane (%0.07).</li><li>Korner modelimiz İddaa'nın korner oranlarını yenemedi "
+                "(değerli dediği bahisler 100 TL'den 80-89 döndü).</li><li><b>Açık adayı: İddaa'nın erken oranları.</b> "
+                "Ekim-Aralık 2026'da saatlik kaydedilmiş İddaa oranlarında (937 maç) seçeneklerin %1.7'si bir an İddaa'nın "
+                "kendi kapanıştaki adil oranını en az %3 geçti. Çoğu deplasman ya da az şanslı taraf, maça 2-3 gün kala. "
+                "Değer çoğunlukla 18-57 saat açık kaldı, sonra İddaa oranı düşürdü. Nöbet bu anları Pinnacle'ın o anki "
+                "oranıyla doğrulayıp yakalar; karne, uyarıların maç başında gerçekten değerli olup olmadığını "
+                "ölçer.</li></ul></details></section>")
+    return "".join(yazi)
+
+
 def hareket_sekmesi(havuz, simdi):
     """Oranı en çok değişen maçlar: İngiliz bahis şirketlerinin açılış oranı → sabahki oran → Pinnacle'da bugün ilk
     görülen → Pinnacle'ın şimdiki oranı. Büyük hareket genelde haber demektir (sakatlık, ilk 11, rotasyon); İddaa oranı
@@ -10058,7 +10126,7 @@ def bildirimler(kayit, havuz, simdi, klasor):
     if yeni_:
         mesajlar.append(([i for i, _ in yeni_], "Kupondaki bir bahis zayıfladı",
                          "\n".join(t for _, t in yeni_) + "\nOynamadıysan bu bahsi değiştirmeyi düşün.", 4))
-    gk = [(f"gec§{mac_no(m)}§{ad}", f"{m['HomeTeam']} - {m['AwayTeam']}: {ad}, İddaa {o_i:.2f}, adil oran {adil:.2f}, "
+    gk = [] if nobet_aktif(simdi) else [(f"gec§{mac_no(m)}§{ad}", f"{m['HomeTeam']} - {m['AwayTeam']}: {ad}, İddaa {o_i:.2f}, adil oran {adil:.2f}, "
                                     f"100 TL'den ortalama {100 * g:.0f} TL")
           for g, m, ad, o_i, adil, ky, kes in GEC_KALAN[:3]]
     gk = [(i, t) for i, t in gk if i not in gonderilen]
@@ -13502,7 +13570,7 @@ def calistir(a):
     icerik = {"kupon": govde, "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
               "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
-              "hareket": kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
+              "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
     menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
                    for k, ad in SEKMELER)
     sekmeler = "".join(f"<div class='sekme' id='s-{k}'{'' if k == 'kupon' else ' hidden'}>{icerik[k]}</div>"
@@ -13541,7 +13609,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200114"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200159"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

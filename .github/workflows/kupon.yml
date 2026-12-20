@@ -29,6 +29,13 @@ jobs:
           path: ~/KuponUygulamasi
           key: kupon-veri-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: kupon-veri-
+      - name: Oran nöbeti kaydını al   # yalnız okunur: sayfada açık uyarılar ve nöbet karnesi
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponNobet
+          key: nobet-veri-yok
+          restore-keys: nobet-veri-
       - name: Kuponu hazırla
         env:
           SIFRE: ${{ secrets.SIFRE }}
