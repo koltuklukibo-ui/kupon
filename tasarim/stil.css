@@ -190,4 +190,36 @@ td details{max-width:calc(100vw - 76px)}
  td,th{padding:9px 4px;font-size:14px}
  nav button{padding:8px 12px;font-size:13px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* 20.12 revizyon: okunaklı ayraçlar, saat, maç durumu, sekme geçişi, maç kartları */
+:root{--cizgi-guclu:rgba(70,52,30,.22)}
+td,th{border-bottom-color:var(--cizgi-guclu)}
+#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
+section ul:not(.cipler):not(.kilit-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
+.saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
+#saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
+.saat-kutu small{font-size:10.5px;margin-top:3px}
+.durum:not(:empty){display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--orta-z);color:var(--orta);vertical-align:1px}
+tr.bitti .durum{background:var(--yuzey2);color:var(--soluk)}
+tr.bitti td{opacity:.55}
+tr.canli td:first-child{box-shadow:inset 3px 0 0 var(--orta)}
+nav button{transition:background .2s,color .2s,box-shadow .2s}
+.sekme.giris{animation:sekme-gir .26s cubic-bezier(.2,.7,.2,1)}
+@keyframes sekme-gir{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.gizli-secim{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;margin:0;padding:0;border:0}
+.mac-kartlar{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin:8px 0 12px;max-height:440px;overflow:auto;padding:2px}
+.mac-kartlar .gun-baslik{grid-column:1/-1;font-weight:650;font-size:13px;color:var(--soluk);margin:10px 2px 0;padding-bottom:5px;border-bottom:1px solid var(--cizgi-guclu)}
+.mac-kartlar .gun-baslik:first-child{margin-top:0}
+.mac-kartlar .bos{grid-column:1/-1;color:var(--soluk)}
+.mac-kart{display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:2px;text-align:left;border-radius:14px;padding:10px 12px;background:var(--yuzey2);border:1px solid var(--cizgi);color:var(--yazi)}
+.mac-kart .saat{grid-row:1/3;align-self:center;font-weight:700;font-size:15px;color:var(--vurgu);font-variant-numeric:tabular-nums}
+.mac-kart .ad{font-weight:600;line-height:1.3}
+.mac-kart small{font-size:12px;line-height:1.35}
+.mac-kart.secili{background:var(--vurgu-z);border-color:var(--vurgu);box-shadow:inset 0 0 0 1px var(--vurgu)}
+.ara-satir{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
+.bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
+.esik{color:var(--metin2)}
+.hakem-kisa{color:var(--metin2)}
+.son-hali{background:var(--iyi-z);color:var(--iyi);padding:9px 14px!important;margin:0 16px 10px;border-radius:12px}
+@media(max-width:560px){.saat-kutu{margin-right:8px}#saat{font-size:19px}.imza{font-size:21px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}.sekme.giris{animation:none}}
