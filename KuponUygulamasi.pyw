@@ -10392,6 +10392,45 @@ def _poisson_ters(p_alt, c):
     return (a + b) / 2
 
 
+IDDAA_PAZAR_ADLARI = {}  # İddaa'nın kendi pazar tablosu: "2_49" -> ad (get_market_config)
+
+
+def iddaa_pazar_adlari():
+    """İddaa'nın pazar tablosu (get_market_config): kod -> ad. Bulunamayan kodlar için yapı tanısı yazar."""
+    istek = urllib.request.Request("https://sportsbookv2.iddaa.com/sportsbook/get_market_config",
+                                   headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+    with urllib.request.urlopen(istek, timeout=20) as r:
+        v = json.loads(r.read())
+    bul = {}
+
+    def gez(x, yol, ust_ad):
+        if isinstance(x, dict):
+            ad = x.get("n") if isinstance(x.get("n"), str) else ust_ad
+            for a, y in x.items():
+                if isinstance(a, str) and re.fullmatch(r"\d+_\d+", a):
+                    if isinstance(y, str):
+                        bul.setdefault(a, []).append(y)
+                    elif isinstance(y, dict) and isinstance(y.get("n"), str):
+                        bul.setdefault(a, []).append(y["n"])
+                    else:
+                        bul.setdefault(a, []).append(f"[{ad}]")
+                gez(y, yol + "/" + str(a), ad)
+        elif isinstance(x, list):
+            for i, y in enumerate(x):
+                if isinstance(y, str) and re.fullmatch(r"\d+_\d+", y):
+                    bul.setdefault(y, []).append(f"[{ust_ad}]")
+                else:
+                    gez(y, yol + f"[{i}]", ust_ad)
+    gez(v, "", "")
+    IDDAA_PAZAR_ADLARI.clear()
+    IDDAA_PAZAR_ADLARI.update({a: " | ".join(dict.fromkeys(b)) for a, b in bul.items()})
+    ilgili = ("2_49", "2_48", "2_658", "2_865", "2_822", "2_823", "2_824", "2_802", "2_17", "2_915", "2_913", "2_67",
+              "2_68", "2_52", "2_53", "2_56", "2_6", "2_84", "2_85", "2_866", "2_937", "2_101", "2_60", "2_69", "2_72")
+    ust = list(v.get("data", {}).keys()) if isinstance(v.get("data"), dict) else type(v.get("data")).__name__
+    print(f"İddaa pazar tablosu: {len(IDDAA_PAZAR_ADLARI)} kod; veri anahtarları {ust}; "
+          + "; ".join(f"{a} = {IDDAA_PAZAR_ADLARI.get(a, '?')}" for a in ilgili))
+
+
 def ayrinti_kimlik(havuz, ham):
     """İddaa'nın ayrıntı pazarlarında kodun ne olduğunu veriyle bulma: her kod ve çizgide ima edilen ortalama (Poisson
     tersinden) ile Pinnacle'ın korner beklentisi (toplam, ev, deplasman) ve kart modelimizin beklentisi (toplam, ev,
@@ -10561,6 +10600,10 @@ TAM_SKOR_FIRSAT = []
 
 
 def ayrinti_tani(havuz, ham):
+    try:
+        iddaa_pazar_adlari()
+    except Exception as h:
+        print(f"İddaa pazar tablosu alınamadı: {type(h).__name__}: {h}")
     try:
         ayrinti_kimlik(havuz, ham)
     except Exception as h:
@@ -13481,7 +13524,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200058"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200105"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
