@@ -1850,7 +1850,15 @@ def istatistik_tahmini(maclar, ev, dep, a, b, cizgiler, carpan=1.0):
     lig = toplamlar(maclar, a, b)
     e = toplamlar(maclar, a, b, lambda m: m["HomeTeam"] == ev)
     d = toplamlar(maclar, a, b, lambda m: m["AwayTeam"] == dep)
-    if len(e) < 4 or len(d) < 4:
+    yer = ("iç sahada", "deplasmanda")
+    if (len(e) < 4 or len(d) < 4) and any(m.get("_kk") for m in maclar[-400:]):
+        # İddaa'nın son 6 maç verisiyle kurulan liglerde iç saha/deplasman ayrımı için maç az: bütün maçlarına bakılır
+        e = toplamlar(maclar, a, b, lambda m: ev in (m["HomeTeam"], m["AwayTeam"]))
+        d = toplamlar(maclar, a, b, lambda m: dep in (m["HomeTeam"], m["AwayTeam"]))
+        yer = ("son maçlarında", "son maçlarında")
+        if len(e) < 5 or len(d) < 5:
+            return None
+    elif len(e) < 4 or len(d) < 4:
         return None
     tur = "T" if a.endswith("ST") else a[-1]
     model = stat_modeli(maclar, ev, dep, tur)
@@ -1877,8 +1885,8 @@ def istatistik_tahmini(maclar, ev, dep, a, b, cizgiler, carpan=1.0):
             p = sayim_ustu(c, mu, phi)
             p = p if ust else 1 - p
             neden = (f"{anlat(ev, model['e'])}. {anlat(dep, model['d'])}. İki takımın gücü birlikte "
-                     f"hesaplanınca bu maçta beklenen {birim}: {mu:.1f}. Geçmişte {ev} iç sahada {len(e)} maçın "
-                     f"{say(e)} tanesinde, {dep} deplasmanda {len(d)} maçın {say(d)} tanesinde oldu "
+                     f"hesaplanınca bu maçta beklenen {birim}: {mu:.1f}. Geçmişte {ev} {yer[0]} {len(e)} maçın "
+                     f"{say(e)} tanesinde, {dep} {yer[1]} {len(d)} maçın {say(d)} tanesinde oldu "
                      f"(lig geneli %{100 * say(lig) / len(lig):.0f}).")
             for ad_, etki in zip((ev, dep), model["etki"]):
                 if a.startswith("H" if ad_ == dep else "A") and not b:
@@ -12160,7 +12168,12 @@ def iddaa_bulteni(klasor):
         istek = urllib.request.Request(f"{IDDAA_SITE}/{yol}", headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
         with urllib.request.urlopen(istek, timeout=20) as r:
             return json.loads(r.read())
-    return al("events?st=1&type=0&version=0", "iddaa_events.json")["data"]["events"]
+    if klasor not in _BULTEN:  # aynı çalıştırmada bülten bir kez indirilir (kart/korner verisi ve oran eşleme ortak)
+        _BULTEN[klasor] = al("events?st=1&type=0&version=0", "iddaa_events.json")["data"]["events"]
+    return _BULTEN[klasor]
+
+
+_BULTEN = {}
 
 
 def _benzerlik(a, b):
@@ -12715,6 +12728,146 @@ def iddaa_ayrinti_esle(havuz):
     return say
 
 
+def iddaa_olayi_bul(m, olaylar, say=True):
+    """Bizim maçın İddaa bültenindeki karşılığı (ya da None): saat ±3 saat, takım adları benzer, maç sonucu oranları
+    bizimkilerle uyuşuyor (uyuşmuyorsa yanlış maç eşleşmiştir)."""
+    bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+    en, puan = None, 0.0
+    for e in olaylar:
+        if abs(e.get("d", 0) - bas.timestamp()) > 3 * 3600:
+            continue
+        a, b = _benzerlik(e.get("hn", ""), m["HomeTeam"]), _benzerlik(e.get("an", ""), m["AwayTeam"])
+        p = (a + b) / 2
+        if (p >= 0.78 or (max(a, b) >= 0.95 and min(a, b) >= 0.3)) and p > puan:
+            en, puan = e, p
+    if not en:
+        return None
+    bizim = [(m.get("oran") or {}).get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
+    onun = next(([o.get("odd") for o in p_.get("o") or []] for p_ in en.get("m") or []
+                 if f"{p_.get('t')}_{p_.get('st')}" == "1_1"), None)
+    if all(bizim) and onun and len(onun) == 3 and all(x and x > 1.01 for x in onun):
+        if max(abs(a_ - b_) for a_, b_ in zip(arindir(bizim), arindir(onun))) > 0.15:
+            if say:
+                DENETIM["oranları tutmayan İddaa eşleşmesi"] += 1
+            return None
+    return en
+
+
+IDDAA_KK_BILGI = {}
+
+
+def iddaa_kart_korner(gelecek, ham, simdi):
+    """Kullanıcı isteği (21.12): "başka maçlarda daha isabetli bahisler". 11 ligimizin (TFF 1. Lig, Serie B, Hırvatistan,
+    Polonya, İsviçre, Japonya, Mısır, Hollanda 2, Almanya 3, Portekiz 2, Belçika 2) veri kaynağında korner ve kart yok;
+    bu liglerde korner/kart bahsi hiç kurulamıyordu. İddaa'nın kendi istatistik servisi bültendeki her maç için iki
+    takımın son 6 maçını korner ve kartıyla verir. Bunlar maç kayıtlarımıza işlenir, birikir (120 gün) ve korner/kart
+    modeli bu liglerde de çalışır. Sınama (4 sezon, 22 lig, 21-23 bin maç): son 6 maçın ligin ortalamasına yarı yarıya
+    çekilmesi bütün sezon verisi kadar isabetli çıktı (kart: çizgiden 1+ uzak bahislerde %72.8'e %73.5; korner %58.8'e
+    %59.2); modelimiz zaten az maçta lig ortalamasına çekiyor. Ligin ortalaması için en az 40 maç gerekir."""
+    def veri_var(lig):
+        return sum(1 for r in ham.get(lig, []) if sayi(r.get("HC")) is not None and sayi(r.get("HY")) is not None) >= 40
+    hedef = [m for m in gelecek if m["Div"] in ham and m["Div"] not in AVRUPA and not veri_var(m["Div"])
+             and -3600 < baslama_ms(m) / 1000 - simdi.timestamp() < 36 * 3600]
+    if not hedef:
+        return
+    dosya = veri_klasoru() / "iddaa_kk.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    kayit.setdefault("mac", {})
+    kayit.setdefault("ad", {})
+    kayit.setdefault("olay", {})
+    olaylar = iddaa_bulteni(None)
+    istenen = []
+    for m in hedef:
+        en = iddaa_olayi_bul(m, olaylar, False)
+        if en and en.get("i") and simdi.timestamp() - kayit["olay"].get(str(en["i"]), 0) > 12 * 3600:
+            istenen.append((m, en["i"]))
+    bilgi = Counter(sorulan=len(istenen))
+
+    def al(i):
+        istek = urllib.request.Request(f"https://statisticsv2.iddaa.com/statistics/soccer/card-corners/{i}",
+                                       headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+        with urllib.request.urlopen(istek, timeout=15) as r_:
+            return json.loads(r_.read()).get("data") or {}
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as hav:
+        cevaplar = list(hav.map(lambda x: (x[0], x[1], _guvenli(al, x[1])), istenen[:80]))
+    for m, i, d in cevaplar:
+        if not isinstance(d, dict) or not d.get("h"):
+            bilgi["gelmeyen"] += 1
+            continue
+        lig = m["Div"]
+        adlar = kayit["ad"].setdefault(lig, {})
+        for yan, bizim in (("h", m["HomeTeam"]), ("a", m["AwayTeam"])):
+            if (d.get(yan) or {}).get("n"):
+                adlar[d[yan]["n"]] = bizim
+        kayitlar = [x for yan in ("h", "a") for x in (d.get(yan) or {}).get("m") or []
+                    if "c" in (x.get("h") or {}) and "c" in (x.get("a") or {})]
+        lig_adi = Counter(x.get("ln") for x in kayitlar).most_common(1)
+        maclar_ = kayit["mac"].setdefault(lig, {})
+        for x in kayitlar:
+            if lig_adi and x.get("ln") != lig_adi[0][0]:
+                continue  # kupa ve Avrupa maçları ligin ortalamasını bozmasın
+            h_, a_ = x["h"], x["a"]
+            maclar_[str(x.get("mid"))] = [x.get("t"), h_.get("n"), a_.get("n"), h_.get("c"), a_.get("c"),
+                                          h_.get("yc"), a_.get("yc")]
+        kayit["olay"][str(i)] = simdi.timestamp()
+        bilgi["gelen"] += 1
+    sinir = simdi.timestamp() - 120 * 86400
+    for lig in list(kayit["mac"]):
+        kayit["mac"][lig] = {k: v for k, v in kayit["mac"][lig].items() if (v[0] or 0) >= sinir}
+    kayit["olay"] = {k: v for k, v in kayit["olay"].items() if v >= simdi.timestamp() - 3 * 86400}
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    islenen = iddaa_kk_isle(ham, kayit, {m["Div"] for m in hedef})
+    IDDAA_KK_BILGI.update(bilgi=dict(bilgi), islenen=islenen)
+    print(f"İddaa istatistik servisi (korner/kart verisi olmayan liglerimiz): {dict(bilgi)}; maç kayıtlarına işlenen "
+          f"korner/kart: " + (", ".join(f"{LIGLER.get(l, l)} {n}" for l, n in islenen.items()) or "yok")
+          + "; modelin kurulabildiği ligler (en az 40 maç): "
+          + (", ".join(LIGLER.get(l, l) for l, n in islenen.items() if n >= 40) or "henüz yok, veri birikiyor"))
+
+
+def _guvenli(f, *x):
+    try:
+        return f(*x)
+    except Exception as h:
+        return h
+
+
+def iddaa_kk_isle(ham, kayit, ligler):
+    """Biriken İddaa korner/kart kayıtlarını aynı günün maç kaydımıza işler (maç eklenmez; gol verisi bozulmasın).
+    Takımlardan biri adıyla eşlenmişse yeterli: bir takım aynı gün iki maç oynamaz."""
+    islenen = {}
+    for lig in ligler:
+        rows = ham.get(lig) or []
+        adlar = (kayit.get("ad") or {}).get(lig) or {}
+        dizin = {}
+        for r in rows:
+            dizin[(r["Date"], r["HomeTeam"], "h")] = r
+            dizin[(r["Date"], r["AwayTeam"], "a")] = r
+        n = 0
+        for t_, hn, an, hc, ac, hy, ay in ((kayit.get("mac") or {}).get(lig) or {}).values():
+            if None in (t_, hc, ac, hy, ay):
+                continue
+            r = None
+            for kay in (0, -86400, 86400):
+                gun = datetime.fromtimestamp(t_ + kay, TR).strftime("%d/%m/%Y")
+                r = dizin.get((gun, adlar.get(hn, hn), "h")) or dizin.get((gun, adlar.get(an, an), "a"))
+                if r:
+                    break
+            if not r or (sayi(r.get("HC")) is not None and not r.get("_kk")):
+                continue
+            r.update(HC=str(hc), AC=str(ac), HY=str(hy), AY=str(ay), _kk=1)
+            n += 1
+        islenen[lig] = n
+    return islenen
+
+
 def iddaa_esle(havuz, klasor):
     """Maçlarımızı İddaa bültenindeki maçlarla eşler ve her bahsin İddaa oranını bulur."""
     IDDAA.clear()
@@ -12737,25 +12890,9 @@ def iddaa_esle(havuz, klasor):
                             "Bilgisayardaki uygulamada İddaa oranları görünür.")
         return
     for m, sec in havuz:
-        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
-        en, puan = None, 0.0
-        for e in olaylar:
-            if abs(e.get("d", 0) - bas.timestamp()) > 3 * 3600:
-                continue
-            a, b = _benzerlik(e.get("hn", ""), m["HomeTeam"]), _benzerlik(e.get("an", ""), m["AwayTeam"])
-            p = (a + b) / 2
-            if (p >= 0.78 or (max(a, b) >= 0.95 and min(a, b) >= 0.3)) and p > puan:
-                en, puan = e, p
+        en = iddaa_olayi_bul(m, olaylar)
         if not en:
             continue
-        # doğrulama: İddaa'nın maç sonucu ihtimalleri bizim oranlarla uyuşmalı; uyuşmuyorsa yanlış maç eşleşmiştir
-        bizim = [m["oran"].get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
-        onun = next(([o.get("odd") for o in p_.get("o") or []] for p_ in en.get("m") or []
-                     if f"{p_.get('t')}_{p_.get('st')}" == "1_1"), None)
-        if all(bizim) and onun and len(onun) == 3 and all(x and x > 1.01 for x in onun):
-            if max(abs(a_ - b_) for a_, b_ in zip(arindir(bizim), arindir(onun))) > 0.15:
-                DENETIM["oranları tutmayan İddaa eşleşmesi"] += 1
-                continue
         IDDAA_MAC[mac_no(m)] = f"{en.get('hn')} - {en.get('an')}"
         IDDAA_OLAY[mac_no(m)] = (en.get("i"), en.get("hn", ""), en.get("an", ""))
         IDDAA_HAM[mac_no(m)] = {f"{p_.get('t')}_{p_.get('st')}|{_sov(p_.get('sov'))}|{o.get('n')}": o.get("odd")
@@ -15202,6 +15339,11 @@ def calistir(a):
         yari_golge_kaydet([], detay, ham, simdi, a.klasor)
     except Exception as h:
         print(f"İlk yarı gölge sınaması okunamadı: {h}")
+    if not a.klasor:
+        try:
+            iddaa_kart_korner(gelecek, ham, simdi)
+        except Exception as h:
+            print(f"İddaa istatistik servisi okunamadı: {type(h).__name__}: {h}")
     havuz = adaylar(gelecek, stats, detay, ham)
     iddaa_esle(havuz, a.klasor)
     try:
@@ -15580,7 +15722,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202107"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202115"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
