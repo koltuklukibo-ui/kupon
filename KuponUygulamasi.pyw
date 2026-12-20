@@ -12724,8 +12724,10 @@ def calistir(a):
                 f"{l} {b['eslesen']}/{b['mac']} maç eşlendi, {b['takim']} takım, {b['eksik']} eksik"
                 for l, b in KILIT_BILGI["lig"].items())
                   + (f"; istek {KILIT_BILGI['istek'][0]}, hatalı {KILIT_BILGI['istek'][1]}" if KILIT_BILGI.get("istek") else "")
-                  + (f"; örnek: " + " | ".join(f"{t}: " + ", ".join(f"{x[0]} ({x[2]})" for x in v['eksik'][:3])
-                                             for (l, t), v in list(KILIT.items()) if v["eksik"])[:600] if any(v["eksik"] for v in KILIT.values()) else "")
+                  + (f"; eksikler: " + " | ".join(
+                      f"{t}: " + ", ".join(f"{x[0]} ({x[1]}, {_kisa_neden(x[2])})" for x in v['eksik'][:4])
+                      + f" → gol x{v['etki'][0]:.3f}, yenen x{v['etki'][1]:.3f}"
+                      for (l, t), v in list(KILIT.items()) if v["eksik"])[:2500] if any(v["eksik"] for v in KILIT.values()) else "")
                   + (f"; sorun: {' | '.join(KILIT_BILGI['hata'][:4])}" if KILIT_BILGI["hata"] else ""))
     except Exception as h:
         print(f"Kilit oyuncu bilgisi alınamadı: {type(h).__name__}: {h}")
@@ -13124,7 +13126,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200030"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200035"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
