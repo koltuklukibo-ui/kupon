@@ -7113,7 +7113,8 @@ def alt_ust_tani(havuz, liste, bolum_adi, klasor):
             r_ = ALT_UST_RE.match(x[0])
             sec_[r_.group(3) if r_ else bahis_ailesi(x[0])] += 1
     print(f"Alt/Üst tanısı ({bolum_adi}): " + " | ".join(satir) + f" || çizgiye göre İddaa 100 TL'den: {cz} || "
-          f"kuponlara giren bahisler: " + ", ".join(f"{a} {n}" for a, n in sec_.most_common()))
+          f"kuponlara giren bahisler: " + ", ".join(f"{a} {n}" for a, n in sec_.most_common()) + " || "
+          + " | ".join(f"{b.split(':')[0][:22]}: " + ", ".join(x[0] for _, x in k[2]) for b, k in liste if k))
     # geçmiş: kaydedilmiş İddaa bahislerinin gerçek sonucu, tarafa göre
     try:
         kayit = json.loads(((Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "iddaa_kayit.json").read_text(encoding="utf-8"))
@@ -13860,7 +13861,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200837"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200848"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

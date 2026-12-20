@@ -195,12 +195,55 @@ def esle(iddaa, olaylar, simdi):
     return out, red
 
 
+def populer_kiyas(durum, pazar_no, satirlar, ts):
+    """Kullanıcının fikri: çok oynanan bahis daha kötü fiyatlanıyor mu (İddaa çok oynanan bahsin oranını kısıyor mu)?
+    İddaa'nın kendi "Popüler Bahisler" listesi (oynanma sayısıyla) alınır; aynı pazardaki öteki seçeneklerle Pinnacle'a
+    göre 100 TL'de dönen karşılaştırılır. Her bahis günde bir kez kayda geçer; oranın sonradan ne kadar kısıldığı da
+    gözlemden okunur."""
+    istek = urllib.request.Request("https://sportsbookv2.iddaa.com/sportsbook/get-populer-bet-list?sportId=1&limit=100",
+                                   headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+    with urllib.request.urlopen(istek, timeout=30) as r:
+        veri = json.loads(r.read()).get("data") or {}
+    pop = {}
+    for grup in (veri.values() if isinstance(veri, dict) else [veri]):
+        for x in grup or []:
+            try:
+                sayi = int(str(x.get("totalPlayedRoundStr", "0")).replace("+", "").replace(".", ""))
+            except ValueError:
+                sayi = 0
+            a_ = (x.get("eventId"), x.get("marketId"), str(x.get("outcomeName")))
+            if a_ in pazar_no:
+                pop[a_] = max(pop.get(a_, 0), sayi)
+    if not pop:
+        print("Popüler bahis kıyası: Pinnacle'la eşleşen popüler bahis yok")
+        return
+    kodlar = {pazar_no[a_][1] for a_ in pop}
+    pop_k = {pazar_no[a_][2] for a_ in pop}
+    diger = [g for g, p, odd, mbs, ie, kod, sov, n in satirlar
+             if kod in kodlar and f"{ie.get('i')}|{kod}|{sov}|{n}" not in pop_k]
+    pg = [pazar_no[a_][0] for a_ in pop]
+    gun = durum.setdefault("populer", {})
+    for a_, sayi in pop.items():
+        gun.setdefault(pazar_no[a_][2], [ts, round(pazar_no[a_][0], 4), sayi])
+    print(f"Popüler bahis kıyası: İddaa'nın en çok oynanan {len(pop)} bahsi Pinnacle'a göre 100 TL'den "
+          f"{100 * statistics.mean(pg):.1f}, aynı pazarlardaki öteki {len(diger)} seçenek {100 * statistics.mean(diger):.1f}; "
+          f"en çok oynananlar: " + " | ".join(f"{pazar_no[a_][2].split('|', 1)[1]} {sayi}+ kez → {100 * pazar_no[a_][0]:.0f}"
+                                              for a_, sayi in sorted(pop.items(), key=lambda z: -z[1])[:5]))
+    goz = durum.get("gozlem", {})
+    kayma = [(goz[k]["son"][1] / goz[k]["ilk"][1], goz[k]["son"][2] - goz[k]["ilk"][2]) for k in gun
+             if k in goz and goz[k]["son"][0] - goz[k]["ilk"][0] >= 3 * 3600]
+    if kayma:
+        print(f"Popüler bahislerde oran kayması ({len(kayma)} bahis, en az 3 saat izlenen): İddaa oranı ort. "
+              f"{100 * (statistics.mean(k for k, _ in kayma) - 1):+.1f}%, aynı sürede Pinnacle ihtimali {100 * statistics.mean(d for _, d in kayma):+.1f} puan")
+
+
 def kaydet(durum):
     durum["gozlem"] = {k: v for k, v in durum.get("gozlem", {}).items()
                        if v.get("bas", 0) > time.time() - 2 * 86400}
     durum["gecmis"] = {k: v[-30:] for k, v in durum.get("gecmis", {}).items() if v and v[-1][0] > time.time() - 6 * 3600}
     durum["uyarilar"] = [x for x in durum.get("uyarilar", []) if x.get("bas", 0) > time.time() - 90 * 86400]
     durum["ozet"] = durum.get("ozet", [])[-400:]
+    durum["populer"] = {k: v for k, v in durum.get("populer", {}).items() if v[0] > time.time() - 30 * 86400}
     (KLASOR / "nobet_durum.json").write_text(json.dumps(durum, ensure_ascii=False), encoding="utf-8")
 
 
@@ -236,6 +279,7 @@ def main():
     eslesme, red = esle(gelecek, olaylar, simdi)
     by_id = {e.get("i"): e for e in gelecek}
     satirlar = []  # (getiri, ihtimal, oran, mbs, iddaa maçı, kod, çizgi, seçenek)
+    pazar_no = {}  # (İddaa maç no, İddaa pazar no, seçenek) -> (getiri, kod, nöbet anahtarı): popüler bahis kıyası için
     for i_, (pe, ke) in eslesme.items():
         ie = by_id[i_]
         P = pinn_olasiliklari(pe, ke)
@@ -246,6 +290,7 @@ def main():
                 p = P.get((kod, sov, o.get("n")))
                 if odd > 1.01 and p:
                     satirlar.append((odd * p, p, odd, p_.get("mbc") or ie.get("mbc") or 1, ie, kod, sov, o.get("n")))
+                    pazar_no[(ie.get("i"), p_.get("i"), str(o.get("n")))] = (odd * p, kod, f"{ie.get('i')}|{kod}|{sov}|{o.get('n')}")
     ts = round(simdi.timestamp())
     goz = durum.setdefault("gozlem", {})
     gec = durum.setdefault("gecmis", {})
@@ -334,6 +379,10 @@ def main():
                 gonderilen[k] = [round(g, 4), ts]
                 durum["uyarilar"].append(kayit)
         print("Uyarı: " + " | ".join(t for _, _, t, _ in yeni[:5]))
+    try:
+        populer_kiyas(durum, pazar_no, satirlar, ts)
+    except Exception as h:
+        print(f"Popüler bahis kıyası yapılamadı: {type(h).__name__}")
     biten = [x for x in durum["uyarilar"] if "kapanis" in x]
     if biten:
         print(f"Nöbet karnesi: {len(biten)} uyarının maç başındaki değeri ort. "
