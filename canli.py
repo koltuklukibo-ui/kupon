@@ -141,11 +141,12 @@ def bahis_adi(st, sov, n, ev, dep, h, a):
 
 
 def on_mac_topla(durum, simdi):
-    """Maç öncesi bülten: başlamasına 6 saatten az kalan maçların son maç sonucu ve alt/üst oranları."""
+    """Maç öncesi bülten: başlamasına 30 saatten az kalan maçların son maç sonucu ve alt/üst oranları (maç başlayınca
+    bültenden düştüğü için başlamadan önce kaydedilir; 10 dakikada bir yenilenir, son görülen oran kalır)."""
     olaylar = al(f"{SITE}/events?st=1&type=0&version=0")["data"]["events"]
     on = durum.setdefault("on", {})
     for e in olaylar:
-        if not e.get("d") or not (simdi.timestamp() - 600 <= e["d"] <= simdi.timestamp() + 6 * 3600):
+        if not e.get("d") or not (simdi.timestamp() - 600 <= e["d"] <= simdi.timestamp() + 30 * 3600):
             continue
         x = {"ad": f"{e.get('hn')} - {e.get('an')}", "d": e["d"], "t": simdi.timestamp(), "au": {}}
         for m in e.get("m") or []:
