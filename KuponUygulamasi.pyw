@@ -7073,8 +7073,69 @@ def sistem_html(sonuc, detay, ana_ortak=False):
             f"</section>")
 
 
+ARG_KLASOR = []  # test klasörü (gerçek çalışmada boş)
+ALT_UST_RE = re.compile(r"^(?:(İlk yarı|Ev sahibi|Deplasman) )?(\d+\.5) (Alt|Üst)$")
+
+
+def alt_ust_tani(havuz, liste, bolum_adi, klasor):
+    """Kullanıcının sorusu: sistem neden çok Alt seçiyor, hata mı? Gol alt/üst bahislerinde iki taraf karşılaştırılır:
+    adaylardaki sayı, İddaa'nın 100 TL'de döndürdüğü (İddaa oranı × piyasa ihtimali), kontrollerden geçme oranı, model
+    ve sezon geçmişinin piyasadan sapması, kupona girenler ve kaydedilmiş geçmiş bahislerin gerçek sonuçları."""
+    taraf = {"Alt": [], "Üst": []}
+    for m, sec in havuz:
+        for x in sec:
+            r_ = ALT_UST_RE.match(x[0])
+            if not r_ or len(x) < 10:
+                continue
+            io = IDDAA.get((mac_no(m), x[0]))
+            taraf[r_.group(3)].append((x, io[0] if io else None, r_.group(1) or "maç", r_.group(2)))
+    satir = []
+    for t_, v in taraf.items():
+        if not v:
+            continue
+        ev = [x[2] * o for x, o, *_ in v if o]
+        gec = sum(onayli(x) for x, *_ in v)
+        satir.append(f"{t_}: {len(v)} aday, piyasa ihtimali ort. %{100 * statistics.mean(x[2] for x, *_ in v):.0f}, "
+                     f"İddaa 100 TL'den ort. {100 * statistics.mean(ev):.1f} ({len(ev)} oranlı), kontrolden geçen %{100 * gec / len(v):.0f}, "
+                     f"model − piyasa {100 * statistics.mean(x[8] - x[9] for x, *_ in v):+.1f} puan, sezon − piyasa "
+                     f"{100 * statistics.mean(x[6] - x[9] for x, *_ in v):+.1f} puan")
+    # çizgiye göre: hangi taraf daha az kaybettiriyor
+    cizgi = {}
+    for t_, v in taraf.items():
+        for x, o, tur, c in v:
+            if o:
+                cizgi.setdefault(f"{tur} {c}", {}).setdefault(t_, []).append(x[2] * o)
+    cz = "; ".join(f"{k}: Alt {100 * statistics.mean(d['Alt']):.0f} ({len(d['Alt'])}), Üst {100 * statistics.mean(d['Üst']):.0f} ({len(d['Üst'])})"
+                   for k, d in sorted(cizgi.items()) if d.get("Alt") and d.get("Üst"))
+    sec_ = Counter()
+    for b, k in liste:
+        for m, x in (k[2] if k else []):
+            r_ = ALT_UST_RE.match(x[0])
+            sec_[r_.group(3) if r_ else bahis_ailesi(x[0])] += 1
+    print(f"Alt/Üst tanısı ({bolum_adi}): " + " | ".join(satir) + f" || çizgiye göre İddaa 100 TL'den: {cz} || "
+          f"kuponlara giren bahisler: " + ", ".join(f"{a} {n}" for a, n in sec_.most_common()))
+    # geçmiş: kaydedilmiş İddaa bahislerinin gerçek sonucu, tarafa göre
+    try:
+        kayit = json.loads(((Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "iddaa_kayit.json").read_text(encoding="utf-8"))
+    except Exception:
+        return
+    sonuc = {"Alt": [0, 0, 0.0, 0.0], "Üst": [0, 0, 0.0, 0.0]}
+    for a, v in kayit.items():
+        r_ = ALT_UST_RE.match(a.split("|", 4)[-1])
+        if r_ and len(v) > 3 and v[3] is not None:
+            x = sonuc[r_.group(3)]
+            x[0] += 1; x[1] += v[3]; x[2] += v[1]; x[3] += v[0] * v[3]
+    print("Alt/Üst geçmişi (kaydedilmiş İddaa bahisleri): " + "; ".join(
+        f"{t_} {n} bahis, tuttu %{100 * w / n:.1f} (piyasa %{100 * e / n:.1f} demişti), 100 TL'den {100 * r / n:.0f}"
+        for t_, (n, w, e, r) in sonuc.items() if n))
+
+
 def kuponlar(havuz, detay, bolum_adi, kayit):
     liste = kupon_listesi(havuz, detay)
+    try:
+        alt_ust_tani(havuz, liste, bolum_adi, None if not ARG_KLASOR else ARG_KLASOR[0])
+    except Exception as h:
+        print(f"Alt/Üst tanısı yapılamadı: {type(h).__name__}: {h}")
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
     parcalar = [tablo(b, k, detay) for b, k in liste]
     # sistem kuponu kupon_listesi içinde, ana kupondan hemen sonra kuruldu (ana kuponun bacaklarını kullanabilir)
@@ -13256,6 +13317,7 @@ def calistir(a):
         except Exception as h:
             UYARILAR.append(f"Otomatik çalışma ayarlanamadı: {h}")
     simdi = datetime.now(TR)
+    ARG_KLASOR[:] = [a.klasor] if a.klasor else []
     bugun = date.fromisoformat(a.tarih) if a.tarih else simdi.date()
     esik = datetime(bugun.year, bugun.month, bugun.day, tzinfo=TR) if a.tarih else simdi
     y = bugun.year if bugun.month >= 7 else bugun.year - 1
@@ -13798,7 +13860,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200224"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200837"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

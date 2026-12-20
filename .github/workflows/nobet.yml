@@ -5,12 +5,13 @@ on:
   workflow_dispatch:            # elle çalıştırma düğmesi
 permissions:
   contents: read
+  actions: write   # yalnız kendini ve sayfa güncellemesini yeniden başlatmak için (GitHub'ın zamanlayıcısı saatlerce atlayabiliyor)
 concurrency:
   group: nobet
 jobs:
   nobet:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Önceki nöbet kaydını geri yükle
@@ -31,3 +32,20 @@ jobs:
         with:
           path: ~/KuponNobet
           key: nobet-veri-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Sonraki nöbeti ve gecikmiş sayfa güncellemesini başlat
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          saat=$((10#$(date -u +%H)))
+          # sayfa (Kupon) gündüz son 65 dakikada başlamadıysa başlat (Türkiye saatiyle 08:30-23:59)
+          son=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kupon.yml --limit 1 --json createdAt --jq '.[0].createdAt')
+          if [ "$saat" -ge 5 ] && [ "$saat" -le 20 ] && { [ -z "$son" ] || [ $(( $(date -u +%s) - $(date -u -d "$son" +%s) )) -gt 3900 ]; }; then
+            gh workflow run kupon.yml --repo "$GITHUB_REPOSITORY" && echo "Sayfa güncellemesi başlatıldı (son: $son)"
+          fi
+          # 15 dakikalık aralık (gece de zincir sürer; gece kontrol yapılmaz): başladıktan 14 dakika sonra sıradakini başlat
+          basla=$(gh run view ${{ github.run_id }} --repo "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt)
+          bekle=$(( 840 - ( $(date -u +%s) - $(date -u -d "$basla" +%s) ) ))
+          if [ "$bekle" -gt 0 ]; then sleep "$bekle"; fi
+          gh workflow run nobet.yml --repo "$GITHUB_REPOSITORY" && echo "Sonraki nöbet başlatıldı"

@@ -207,6 +207,9 @@ def kaydet(durum):
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
+    if not 6 <= simdi.hour <= 20 and not os.environ.get("NOBET_HER_SAAT"):
+        print("Oran nöbeti: gece (Türkiye saatiyle 00:00-09:00) kontrol yapılmaz; zincir sürüyor")
+        return
     try:
         durum = json.loads((KLASOR / "nobet_durum.json").read_text(encoding="utf-8"))
     except Exception:
