@@ -6528,6 +6528,39 @@ def _dis_mac_bul(havuz, ev, dep, zaman=None, gun=None):
     return en
 
 
+_OLBG_ONB = {}
+
+
+def olbg_mac_sayfasi(adres, simdi):
+    """OLBG maç sayfasındaki bütün pazarlar: [(pazar, seçim, seçen yorumcu, toplam yorumcu)]. 3 saat önbellekte."""
+    dosya = veri_klasoru() / "olbg_mac.json"
+    if not _OLBG_ONB:
+        try:
+            _OLBG_ONB.update(json.loads(dosya.read_text(encoding="utf-8")))
+        except Exception:
+            _OLBG_ONB["_"] = {}
+    k_ = re.search(r"event_id=(\d+)", adres).group(1)
+    x = _OLBG_ONB.get(k_)
+    if x and simdi.timestamp() - x["t"] < 3 * 3600:
+        return [tuple(y) for y in x["v"]]
+    h = _dis_sayfa(adres)
+    duz = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "|", re.sub(r"<!--.*?-->", "", h, flags=re.S)))
+    duz = re.sub(r"\|[\s|]*", "|", duz)
+    v, pazar = [], None
+    for y in re.finditer(r"\|([^|]{2,60})\|Hide Selections|\|([^|]{1,60})\|(?:••••••\|)?(\d+) / (\d+) Win Tips", duz):
+        if y.group(1):
+            pazar = html.unescape(y.group(1)).strip()
+        elif pazar:
+            v.append((pazar, html.unescape(y.group(2)).strip(), int(y.group(3)), int(y.group(4))))
+    _OLBG_ONB[k_] = {"t": simdi.timestamp(), "v": v}
+    sinir = simdi.timestamp() - 2 * 86400
+    try:
+        dosya.write_text(json.dumps({a: b for a, b in _OLBG_ONB.items() if a != "_" and b["t"] >= sinir}), encoding="utf-8")
+    except Exception:
+        pass
+    return v
+
+
 def dis_yorumcular(havuz, simdi):
     """Kullanıcı isteği (20.12): daha çok yorumcu kaynağı. İki herkese açık tahmin sayfası, yalnız okunur:
     OLBG (bir maçta onlarca yorumcunun hangi sonucu seçtiği: "35/40"; yalnız açık çoğunluk, en az 8 yorumcu ve
@@ -6548,6 +6581,7 @@ def dis_yorumcular(havuz, simdi):
     try:
         h = _dis_sayfa("https://www.olbg.com/betting-tips/Football/1")
         oku = esl = ekl = 0
+        sayfalar = []
         for blok in h.split('itemtype="http://schema.org/SportsEvent"')[1:]:
             ad = re.search(r'itemprop="name">([^<]+)</h5>', blok)
             zaman = re.search(r'datetime="([^"]+)"', blok)
@@ -6577,7 +6611,27 @@ def dis_yorumcular(havuz, simdi):
             if ekle(m, bahis, f"OLBG'de {N_} yorumcunun {n_}'i bu sonucu seçti (%{100 * n_ / N_:.0f}).", "kalabalık",
                     "OLBG yorumcu çoğunluğu"):
                 ekl += 1
+            adres = re.search(r'href="(https://www\.olbg\.com/betting-tips/Football/[^"]+event_id=\d+)"', blok)
+            if adres:
+                sayfalar.append((m, html.unescape(adres.group(1))))
+        # maç sayfaları: gol ve karşılıklı gol pazarlarında da yorumcu çoğunluğu (3 saat önbellek, en çok 12 maç)
+        sec_say = 0
+        for m, adres in sayfalar[:12]:
+            for pazar, secim, n_, N_ in olbg_mac_sayfasi(adres, simdi):
+                bahis = None
+                if pazar == "Total Goals" and (g_ := re.fullmatch(r"(Over|Under) (\d+)\.50?", secim)):
+                    bahis = f"{g_.group(2)}.5 {'Üst' if g_.group(1) == 'Over' else 'Alt'}"
+                    esik_n, esik_p = 5, 0.65
+                elif pazar == "Both Teams to Score" and secim in ("Yes", "No"):
+                    bahis = "Karşılıklı gol " + ("Var" if secim == "Yes" else "Yok")
+                    esik_n, esik_p = 5, 0.65
+                if bahis and N_ >= esik_n and n_ / N_ >= esik_p:
+                    if ekle(m, bahis, f"OLBG'de bu pazarda {N_} yorumcunun {n_}'i bunu seçti (%{100 * n_ / N_:.0f}).",
+                            "kalabalık", "OLBG yorumcu çoğunluğu"):
+                        ekl += 1
+                        sec_say += 1
         DIS_YORUMCU_DURUM["OLBG"] = (oku, esl, ekl)
+        DIS_YORUMCU_DURUM["OLBG maç sayfası"] = (len(sayfalar[:12]), sec_say)
     except Exception as h_:
         DIS_YORUMCU_DURUM["OLBG"] = f"{type(h_).__name__}: {str(h_)[:80]}"
     # WinDrawWin: uzman tahmini (bugün, yarın); yalnız orta ve büyük güvenli olanlar. 20.12: site GitHub'ın
@@ -6855,7 +6909,7 @@ def tablo(baslik, kupon, detay):
         f"<tr class='bacak' data-mac='{mac_no(m)}' data-oran='{s[1]}' data-p='{s[2]:.4f}' data-tah='{int(s[7])}'"
         f" data-iddaa='{IDDAA.get((mac_no(m), s[0]), ('',))[0]}' data-bas='{baslama_ms(m)}'>"
         f"<td>{e(m['Date'])} {e(m['Time'])}<span class='durum'></span><br><small>{e(LIGLER[m['Div']])}</small></td>"
-        f"<td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</span></td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}</td>"
+        f"<td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</span></td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}{guven_rozeti(detay, m, s)}</td>"
         f"<td class='oran'>{'≈' if s[7] and (mac_no(m), s[0]) not in IDDAA else ''}{s[1]:.2f}<br><small>{iddaa_notu(m, s)}değer sınırı {1 / s[2]:.2f}</small></td>"
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}"
@@ -7361,6 +7415,44 @@ def esik_rozeti(detay, m, s):
             f"{abs(c - mu):.1f} uzak ({durum})</small>")
 
 
+def guven_sinyalleri(detay, m, s):
+    """Bahsi destekleyen bağımsız sinyaller [(ad, destekliyor mu)]: model ve sezon geçmişi oranlarla aynı yönde mi,
+    yorumcuların çoğu aynı yönde mi, sayılan bahiste çizgiden yeterli pay var mı, kadro bu bahsi zayıflatıyor mu.
+    Bilgisi olmayan sinyal sayılmaz (kullanıcı isteği, 20.12: "seçimlerin geleceğine olan eminliği" görünür olsun)."""
+    v = []
+    if not s[7] and len(s) > 9 and s[9]:
+        v.append(("model", s[8] >= s[9] - 0.03))
+        v.append(("sezon", s[6] >= s[9] - 0.05))
+    else:
+        ip = IDDAA_P.get((mac_no(m), s[0]))
+        if ip is not None:
+            v.append(("İddaa oranı", ip >= s[2] - 0.05))
+    if detay is not None:
+        yd, yk = yorumcu_uyumu(detay, m, s)
+        if yd or yk:
+            v.append((f"yorumcular {len(yd)}'e {len(yk)}", len(yd) > len(yk)))
+        e_ = esik_payi(detay, m, s[0])
+        if e_:
+            v.append(("çizgi payı", e_[0] >= ESIK_RAHAT))
+        try:
+            k_ = kilit_karari(detay, m, s)
+        except Exception:
+            k_ = None
+        if k_ and "skora bağlı değil" not in k_[1]:
+            v.append(("kadro", k_[0] == "iyi"))
+    return v
+
+
+def guven_rozeti(detay, m, s):
+    v = guven_sinyalleri(detay, m, s)
+    if len(v) < 2:
+        return ""
+    n = sum(ok for _, ok in v)
+    sinif = "iyi" if n == len(v) else "orta" if n >= len(v) - 1 else "kotu"
+    return (f"<br><small class='guven {sinif}-yazi'>Güven {n}/{len(v)}: "
+            + ", ".join(f"{html.escape(a)} {'✔' if ok else '✘'}" for a, ok in v) + "</small>")
+
+
 def son_hali(sec):
     """Kuponun ilk 11'lere göre durumu: hepsi açıklandıysa "son hali", değilse ne zaman bakılacağı."""
     bekleyen, bilinmez = [], 0
@@ -7702,7 +7794,7 @@ def sistem_html(sonuc, detay, ana_ortak=False):
     _, grup, kar, bir, ev, tablo_, n, k, duz = sonuc
     satir = "".join(
         f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
-        f"<td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</span></td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}</td>"
+        f"<td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</span></td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}{guven_rozeti(detay, m, s)}</td>"
         f"<td class='oran'>{s[1]:.2f}<br><small>MBS {IDDAA.get((mac_no(m), s[0]), (0, 1))[1]}</small></td>"
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}</td></tr>" for m, s in grup)
@@ -14892,7 +14984,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201955"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202000"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
