@@ -7338,6 +7338,345 @@ def hakem_tablolari_html():
             "yöneten hakemde küçük tutulur, yakın sezonlar daha ağır sayılır.</small></p>" + "".join(parca) + "</section>")
 
 
+# ---- Eksik oyuncunun mevkiye göre etkisi (sınama): stoper → yenen gol, orta saha → isabetli şut, santrafor → atılan gol ----
+TM_VERI = "https://pub-e682421888d945d684bcae8890b0ec20.r2.dev/data/"
+EKSIK_LIG = {"E0": "GB1", "SP1": "ES1", "I1": "IT1", "D1": "L1", "F1": "FR1", "T1": "TR1", "N1": "NL1", "P1": "PO1",
+             "B1": "BE1", "SC0": "SC1", "G1": "GR1"}
+EKSIK_GRUP = {"Goalkeeper": "kaleci", "Centre-Back": "stoper", "Left-Back": "bek", "Right-Back": "bek",
+              "Defensive Midfield": "ön libero", "Central Midfield": "merkez orta saha", "Attacking Midfield": "10 numara",
+              "Left Midfield": "kanat", "Right Midfield": "kanat", "Left Winger": "kanat", "Right Winger": "kanat",
+              "Centre-Forward": "santrafor", "Second Striker": "santrafor"}
+EKSIK_SIRA = ("kaleci", "stoper", "bek", "ön libero", "merkez orta saha", "10 numara", "kanat", "santrafor")
+EKSIK_KABA = {"kaleci": "G", "stoper": "D", "bek": "D", "ön libero": "M", "merkez orta saha": "M", "10 numara": "M",
+              "kanat": "F", "santrafor": "F"}
+EKSIK_ETKI = {}  # sınama sonucu (eksik_sinama_v1.json)
+
+
+def _poisson_bag(X, y, ofset, ceza=1e-4):
+    """Ofsetli Poisson bağlanımı (Newton). Dönüş: (katsayılar, standart hatalar; aşırı yayılıma göre düzeltilmiş)."""
+    d = len(X[0])
+    w = [0.0] * d
+    H = None
+    for _ in range(30):
+        g = [0.0] * d
+        H = [[0.0] * d for _ in range(d)]
+        for x, t, o in zip(X, y, ofset):
+            mu = math.exp(max(-30, min(30, o + sum(a * b for a, b in zip(w, x)))))
+            e = mu - t
+            for i in range(d):
+                if x[i]:
+                    g[i] += e * x[i]
+                    xi = mu * x[i]
+                    Hi = H[i]
+                    for j in range(i, d):
+                        if x[j]:
+                            Hi[j] += xi * x[j]
+        for i in range(d):
+            g[i] += ceza * w[i]
+            for j in range(i, d):
+                H[j][i] = H[i][j]
+            H[i][i] += ceza
+        A = [H[i][:] + [g[i]] for i in range(d)]
+        for i in range(d):
+            piv = max(range(i, d), key=lambda r: abs(A[r][i]))
+            A[i], A[piv] = A[piv], A[i]
+            if abs(A[i][i]) < 1e-12:
+                return w, [float("nan")] * d
+            for r in range(d):
+                if r != i:
+                    f = A[r][i] / A[i][i]
+                    for c in range(i, d + 1):
+                        A[r][c] -= f * A[i][c]
+        adim = [A[i][d] / A[i][i] for i in range(d)]
+        w = [a - b for a, b in zip(w, adim)]
+        if sum(abs(a) for a in adim) < 1e-9:
+            break
+    # aşırı yayılım (Pearson) ve ters bilgi matrisi
+    pear, n = 0.0, len(y)
+    for x, t, o in zip(X, y, ofset):
+        mu = math.exp(max(-30, min(30, o + sum(a * b for a, b in zip(w, x)))))
+        pear += (t - mu) ** 2 / mu
+    phi = max(1.0, pear / max(1, n - d))
+    B = [H[i][:] + [1.0 if j == i else 0.0 for j in range(d)] for i in range(d)]
+    for i in range(d):
+        piv = max(range(i, d), key=lambda r: abs(B[r][i]))
+        B[i], B[piv] = B[piv], B[i]
+        p = B[i][i]
+        B[i] = [v / p for v in B[i]]
+        for r in range(d):
+            if r != i:
+                f = B[r][i]
+                B[r] = [a - f * b for a, b in zip(B[r], B[i])]
+    se = [math.sqrt(max(0.0, B[i][d + i]) * phi) for i in range(d)]
+    return w, se
+
+
+def _guc_uydur(maclar, on=2.0):
+    """Sezonun takım gücü: ev ve deplasman ortalaması x hücum x rakip savunma (Poisson, az maçta 1'e çekilir)."""
+    mh = statistics.mean(m[2] for m in maclar) or 1e-6
+    ma = statistics.mean(m[3] for m in maclar) or 1e-6
+    A, D = {}, {}
+    for _ in range(25):
+        pay, payda = {}, {}
+        for e, d, h, a in maclar:
+            pay[e] = pay.get(e, 0) + h
+            payda[e] = payda.get(e, 0) + mh * D.get(d, 1)
+            pay[d] = pay.get(d, 0) + a
+            payda[d] = payda.get(d, 0) + ma * D.get(e, 1)
+        o_ = (mh + ma) / 2
+        A = {t: (pay[t] + on * o_) / (payda[t] + on * o_) for t in pay}
+        ort = statistics.mean(A.values())
+        A = {t: v / ort for t, v in A.items()}
+        pay, payda = {}, {}
+        for e, d, h, a in maclar:
+            pay[d] = pay.get(d, 0) + h
+            payda[d] = payda.get(d, 0) + mh * A.get(e, 1)
+            pay[e] = pay.get(e, 0) + a
+            payda[e] = payda.get(e, 0) + ma * A.get(d, 1)
+        D = {t: (pay[t] + on * o_) / (payda[t] + on * o_) for t in pay}
+        ort = statistics.mean(D.values())
+        D = {t: v / ort for t, v in D.items()}
+    return A, D, mh, ma
+
+
+def _piyasa_lambda(ph, pa, pu):
+    """Kapanış oranlarından iki takımın gol beklentisi: toplam, 2.5 üst ihtimaline; pay, ev kazanır ihtimaline uydurulur."""
+    def p_ust(t):
+        q = math.exp(-t)
+        return 1 - q * (1 + t + t * t / 2)
+    a, b = 0.3, 7.0
+    for _ in range(40):
+        c = (a + b) / 2
+        if p_ust(c) < pu:
+            a = c
+        else:
+            b = c
+    tau = (a + b) / 2
+
+    def p_ev(s):
+        l1, l2 = s * tau, (1 - s) * tau
+        f1 = [math.exp(-l1)]
+        f2 = [math.exp(-l2)]
+        for i in range(1, 11):
+            f1.append(f1[-1] * l1 / i)
+            f2.append(f2[-1] * l2 / i)
+        return sum(f1[i] * f2[j] for i in range(11) for j in range(i))
+    a, b = 0.03, 0.97
+    for _ in range(30):
+        c = (a + b) / 2
+        if p_ev(c) < ph:
+            a = c
+        else:
+            b = c
+    s = (a + b) / 2
+    return s * tau, (1 - s) * tau
+
+
+def eksik_sinama(kod, klasor=None):
+    """Kullanıcının sorusu: stoper eksikse takım daha çok gol yer mi, orta saha eksikse isabetli şut azalır mı, santrafor
+    eksikse gol azalır mı? 11 lig, 5 sezon. Açık veri setindeki (CC0) ilk 11'ler ve maç kadrolarıyla her takımın düzenli
+    oyuncuları (o güne kadarki lig maçlarının %60'ında ilk 11, en az 6 maç sonra) ve mevkileri çıkarılır; maçta ilk 11'de
+    olmayan düzenli oyuncu mevkisine göre sayılır (ayrıca: maç kadrosunda hiç yok = sakat/cezalı benzeri). Sonuçlar bizim
+    maç verimizden (gol, isabetli şut, kapanış oranları). Taban: takımların sezon gücü (ev/deplasman, hücum/savunma) ve
+    ayrıca kapanış oranları (piyasa eksikleri zaten fiyatlıyor mu). Ofsetli Poisson bağlanımı: her mevkide bir eksik
+    oyuncunun çarpanı ve z değeri."""
+    if klasor:
+        return {}
+    yol = veri_klasoru() / "eksik_sinama_v1.json"
+    try:
+        return json.loads(yol.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    t0 = time.time()
+    yil = 2000 + int(kod[:2])
+    sezonlar = set(range(yil - 5, yil))
+    tm_lig = {v: l for l, v in EKSIK_LIG.items()}
+    oyun = {}
+    metin = gzip.decompress(_saklanan_indir(TM_OYUNLAR, "tm_games.csv.gz", 6 * 86400, 120)).decode("utf-8", "replace")
+    for x in csv.DictReader(io.StringIO(metin)):
+        l = tm_lig.get(x.get("competition_id"))
+        if not l:
+            continue
+        try:
+            s, g = int(x.get("season") or 0), date.fromisoformat((x.get("date") or "")[:10])
+        except ValueError:
+            continue
+        if s in sezonlar:
+            oyun[x["game_id"]] = (l, s, g, x.get("home_club_id"), x.get("away_club_id"), x.get("home_club_name") or "",
+                                  x.get("away_club_name") or "")
+    del metin
+
+    def akis(ad):
+        istek = urllib.request.Request(TM_VERI + ad, headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+        with urllib.request.urlopen(istek, timeout=300) as r:
+            veri = r.read()
+        return csv.DictReader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(veri)), encoding="utf-8", errors="replace"))
+    kadro = {}
+    for x in akis("game_lineups.csv.gz"):
+        gid = x.get("game_id")
+        if gid in oyun:
+            d_ = kadro.setdefault((gid, x.get("club_id")), {"ilk": [], "yedek": set()})
+            if (x.get("type") or "").startswith("starting"):
+                d_["ilk"].append((x.get("player_id"), EKSIK_GRUP.get((x.get("position") or "").strip(), "")))
+            else:
+                d_["yedek"].add(x.get("player_id"))
+    katki = {}
+    for x in akis("appearances.csv.gz"):
+        gid = x.get("game_id")
+        if gid in oyun:
+            try:
+                c = int(float(x.get("goals") or 0)) + int(float(x.get("assists") or 0))
+            except ValueError:
+                c = 0
+            if c:
+                katki[(gid, x.get("player_id"))] = c
+    t1 = time.time()
+    # sonuçlar: bizim maç verimiz (football-data.co.uk) ile tarih ve takım adlarından eşleme
+    sonuc = {}
+    lig_sezon = {}
+    for gid, (l, s, g, *_r) in oyun.items():
+        lig_sezon.setdefault((l, s), []).append(gid)
+    for (l, s), gl in lig_sezon.items():
+        s_kod = f"{s % 100:02d}{(s + 1) % 100:02d}"
+        try:
+            rs = _csv_coz(_saklanan_indir(f"{FDCO}/mmz4281/{s_kod}/{l}.csv", f"fdco_{l}_{s_kod}.csv", 300 * 86400))
+        except Exception:
+            continue
+        gun = {}
+        for r in rs:
+            if tarih(r.get("Date")):
+                gun.setdefault(tarih(r["Date"]), []).append(r)
+        al = lambda r: (tarih(r["Date"]), r["HomeTeam"], r["AwayTeam"])
+        for gid in gl:
+            _, _, g, _, _, ev_ad, dep_ad = oyun[gid]
+            r = _mac_bul([r for d in (-1, 0, 1) for r in gun.get(g + timedelta(days=d), [])], ev_ad, dep_ad, g, al)
+            if not r:
+                continue
+            v = [sayi(r.get(c)) for c in ("FTHG", "FTAG", "HST", "AST")]
+            if None in v[:2]:
+                continue
+            oran = [sayi(r.get(c)) for c in ("PSCH", "PSCD", "PSCA")]
+            if not all(oran):
+                oran = [sayi(r.get(c)) for c in ("AvgCH", "AvgCD", "AvgCA")]
+            ou = [sayi(r.get(c)) for c in ("PC>2.5", "PC<2.5")]
+            if not all(ou):
+                ou = [sayi(r.get(c)) for c in ("AvgC>2.5", "AvgC<2.5")]
+            pl = None
+            if all(oran) and all(ou) and min(oran + ou) > 1:
+                p_ = arindir(oran)
+                pu = arindir(ou)[0]
+                try:
+                    pl = _piyasa_lambda(p_[0], p_[2], pu)
+                except (ValueError, OverflowError):
+                    pl = None
+            sonuc[gid] = (v, pl)
+    # takım gücü tabanı (gol ve isabetli şut), lig-sezon başına
+    taban = {}
+    for (l, s), gl in lig_sezon.items():
+        mg = [(oyun[g][3], oyun[g][4], sonuc[g][0][0], sonuc[g][0][1]) for g in gl if g in sonuc]
+        ms = [(oyun[g][3], oyun[g][4], sonuc[g][0][2], sonuc[g][0][3]) for g in gl if g in sonuc and None not in sonuc[g][0][2:]]
+        if len(mg) >= 100:
+            taban[(l, s, "gol")] = _guc_uydur(mg)
+        if len(ms) >= 100:
+            taban[(l, s, "sut")] = _guc_uydur(ms)
+    # zaman sırasıyla düzenli oyuncular ve o maçtaki eksikleri
+    satir = []
+    for (l, s), gl in lig_sezon.items():
+        gl.sort(key=lambda g: (oyun[g][2], g))
+        durum = {}
+        for gid in gl:
+            _, _, g, ev, dep, _, _ = oyun[gid]
+            for kulup, rakip, ev_mi in ((ev, dep, True), (dep, ev, False)):
+                k_ = kadro.get((gid, kulup))
+                if not k_ or len(k_["ilk"]) < 10:
+                    continue
+                st = durum.setdefault(kulup, {"n": 0, "bas": Counter(), "poz": {}, "katki": Counter(), "ga": 0})
+                if st["n"] >= 6 and gid in sonuc and (l, s, "gol") in taban:
+                    ilk = {pid for pid, _ in k_["ilk"]}
+                    xi, yok, hp = Counter(), Counter(), 0.0
+                    for pid, b in st["bas"].items():
+                        if b / st["n"] < 0.6 or pid in ilk:
+                            continue
+                        grup = st["poz"][pid].most_common(1)[0][0]
+                        if not grup:
+                            continue
+                        xi[grup] += 1
+                        if pid not in k_["yedek"]:
+                            yok[grup] += 1
+                        if st["ga"] > 0:
+                            hp += st["katki"][pid] / st["ga"]
+                    (hg, ag, hs, as_), pl = sonuc[gid]
+                    A, D, mh, ma = taban[(l, s, "gol")]
+                    gf, ga = (hg, ag) if ev_mi else (ag, hg)
+                    b_gf = (mh if ev_mi else ma) * A.get(kulup, 1) * D.get(rakip, 1)
+                    b_ga = (ma if ev_mi else mh) * A.get(rakip, 1) * D.get(kulup, 1)
+                    sut = None
+                    if (l, s, "sut") in taban and hs is not None and as_ is not None:
+                        A2, D2, mh2, ma2 = taban[(l, s, "sut")]
+                        sut = ((hs, as_) if ev_mi else (as_, hs),
+                               (mh2 if ev_mi else ma2) * A2.get(kulup, 1) * D2.get(rakip, 1),
+                               (ma2 if ev_mi else mh2) * A2.get(rakip, 1) * D2.get(kulup, 1))
+                    p_gf = p_ga = None
+                    if pl:
+                        p_gf, p_ga = (pl[0], pl[1]) if ev_mi else (pl[1], pl[0])
+                    satir.append(([xi[a] for a in EKSIK_SIRA], [yok[a] for a in EKSIK_SIRA], hp, gf, ga, b_gf, b_ga,
+                                  sut, p_gf, p_ga, l))
+                st["n"] += 1
+                for pid, grup in k_["ilk"]:
+                    st["bas"][pid] += 1
+                    st["poz"].setdefault(pid, Counter())[grup] += 1
+                for pid in {p for p, _ in k_["ilk"]} | k_["yedek"]:
+                    c = katki.get((gid, pid))
+                    if c:
+                        st["katki"][pid] += c
+                        st["ga"] += c
+    sonuc_ = {"mac": len(sonuc), "oyun": len(oyun), "satir": len(satir), "sure": round(time.time() - t0),
+              "indirme": round(t1 - t0), "sik": {}}
+    for i, a in enumerate(EKSIK_SIRA):
+        sonuc_["sik"][a] = [sum(1 for z in satir if z[0][i]), sum(1 for z in satir if z[1][i])]
+
+    def bag(ad, secim, X_, y_, o_):
+        if len(X_) < 500:
+            return
+        w, se = _poisson_bag(X_, y_, o_)
+        sonuc_[ad] = {secim[i]: [round(math.exp(w[i + 1]), 3), round(w[i + 1] / se[i + 1], 1) if se[i + 1] else None]
+                      for i in range(len(secim))}
+        sonuc_[ad]["_n"] = len(X_)
+        sonuc_[ad]["_sabit"] = round(math.exp(w[0]), 3)
+    for tur, alan in (("ilk11", 0), ("kadroda_yok", 1)):
+        X_ = [[1.0] + [float(v) for v in z[alan]] for z in satir]
+        bag(f"{tur}|atılan gol|güç", EKSIK_SIRA, X_, [z[3] for z in satir], [math.log(max(1e-6, z[5])) for z in satir])
+        bag(f"{tur}|yenen gol|güç", EKSIK_SIRA, X_, [z[4] for z in satir], [math.log(max(1e-6, z[6])) for z in satir])
+        ss = [(x, z) for x, z in zip(X_, satir) if z[7]]
+        bag(f"{tur}|isabetli şut|güç", EKSIK_SIRA, [x for x, _ in ss], [z[7][0][0] for _, z in ss],
+            [math.log(max(1e-6, z[7][1])) for _, z in ss])
+        bag(f"{tur}|rakibin isabetli şutu|güç", EKSIK_SIRA, [x for x, _ in ss], [z[7][0][1] for _, z in ss],
+            [math.log(max(1e-6, z[7][2])) for _, z in ss])
+        pp = [(x, z) for x, z in zip(X_, satir) if z[8]]
+        bag(f"{tur}|atılan gol|piyasa", EKSIK_SIRA, [x for x, _ in pp], [z[3] for _, z in pp],
+            [math.log(max(1e-6, z[8])) for _, z in pp])
+        bag(f"{tur}|yenen gol|piyasa", EKSIK_SIRA, [x for x, _ in pp], [z[4] for _, z in pp],
+            [math.log(max(1e-6, z[9])) for _, z in pp])
+        # ESPN'in kaba mevkileriyle (canlıda kullanılacak): kaleci, defans, orta saha, forvet
+        kaba = ("G", "D", "M", "F")
+        Xk = [[1.0] + [float(sum(v for a, v in zip(EKSIK_SIRA, z[alan]) if EKSIK_KABA[a] == kb)) for kb in kaba] for z in satir]
+        bag(f"{tur}|kaba|atılan gol|güç", kaba, Xk, [z[3] for z in satir], [math.log(max(1e-6, z[5])) for z in satir])
+        bag(f"{tur}|kaba|yenen gol|güç", kaba, Xk, [z[4] for z in satir], [math.log(max(1e-6, z[6])) for z in satir])
+        bag(f"{tur}|kaba|isabetli şut|güç", kaba, [x for x, z in zip(Xk, satir) if z[7]], [z[7][0][0] for z in satir if z[7]],
+            [math.log(max(1e-6, z[7][1])) for z in satir if z[7]])
+    # gol katkısı payı: eksik oyuncuların takımın gol+asistindeki payı (100% pay başına çarpan)
+    X_ = [[1.0, z[2]] for z in satir]
+    bag("katki|atılan gol|güç", ("gol+asist payı",), X_, [z[3] for z in satir], [math.log(max(1e-6, z[5])) for z in satir])
+    pp = [z for z in satir if z[8]]
+    bag("katki|atılan gol|piyasa", ("gol+asist payı",), [[1.0, z[2]] for z in pp], [z[3] for z in pp],
+        [math.log(max(1e-6, z[8])) for z in pp])
+    try:
+        yol.write_text(json.dumps(sonuc_, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return sonuc_
+
+
 def hakem_yonu(c):
     """Hakemin genel kart eğilimi, düz dille."""
     if not c:
@@ -12405,6 +12744,18 @@ def calistir(a):
             print(f"Kart bahsi: {len(KART_FIRSAT)} kârlı İddaa kart bahsi seçeneklere eklendi")
     except Exception as h:
         print(f"Kart bahisleri eklenemedi: {type(h).__name__}: {h}")
+    try:  # eksik oyuncunun mevkiye göre etkisi (bir kez hesaplanır, saklanır)
+        es_ = eksik_sinama(kod, a.klasor)
+        if es_:
+            EKSIK_ETKI.clear()
+            EKSIK_ETKI.update(es_)
+            print(f"Eksik oyuncu sınaması ({es_.get('satir')} takım-maç, {es_.get('mac')}/{es_.get('oyun')} maç eşlendi, "
+                  f"{es_.get('sure')} sn; sıklık [ilk 11'de yok, kadroda yok]: {json.dumps(es_.get('sik'), ensure_ascii=False)}): "
+                  + " | ".join(f"{a_}: " + ", ".join(f"{g_} x{v_[0]} (z {v_[1]})" for g_, v_ in d_.items() if not g_.startswith("_"))
+                               + f" [n {d_.get('_n')}, sabit {d_.get('_sabit')}]"
+                               for a_, d_ in es_.items() if isinstance(d_, dict) and "_n" in d_))
+    except Exception as h:
+        print(f"Eksik oyuncu sınaması yapılamadı: {type(h).__name__}: {h}")
     try:
         ps_ = profesyonel_sinama(a.klasor)
         if ps_:
@@ -12645,7 +12996,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612191516"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200021"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
