@@ -7669,7 +7669,7 @@ _STAT_SAYIM = ((r"Korner (\d+\.5) (Alt|Üst)", "HC", "AC", "korner", 0.0),
                (r"Deplasman isabetli şut (\d+\.5) (Alt|Üst)", "AST", None, "isabetli şut", 0.0))
 ESIK_GENEL = 0.3   # bütün kuponlar: çizgi beklenenden en az 0.3 sapma uzak (3.9 kartta 4.5 Alt: 0.26, girmez)
 ESIK_RAHAT = 0.5   # rahat kupon: en az yarım sapma (3.9 kartta 5.5 Alt: 0.7, girer)
-P_GENEL = 0.55     # sayılmayan bahislerde (maç sonucu, karşılıklı gol...) yazı-tura sınırı
+P_GENEL = 0.50     # sayılmayan bahislerde (maç sonucu, karşılıklı gol...) en az yarı yarıya (5+ kuponlar kurulabilsin)
 
 
 def esik_payi(detay, m, ad):
@@ -7707,7 +7707,7 @@ def esikten_uzak(detay, m, s, en_az=ESIK_GENEL, p_min=P_GENEL):
     tutmalı. Kullanıcının itirazı (20.12): "iki takımın ortalaması 3.9 kart, 4.5 Alt diyor: yumurta ağza dayanmış"."""
     e_ = esik_payi(detay, m, s[0]) if detay is not None else None
     if e_:
-        return e_[0] >= en_az and s[2] >= min(p_min, 0.55)
+        return e_[0] >= en_az and s[2] >= min(p_min, 0.50)
     return s[2] >= p_min
 
 
@@ -8025,6 +8025,7 @@ def kupon_listesi(havuz, detay=None):
 
     # önce rahat kupon (kullanıcı isteği: "düşük oran olsun, gönül rahatlığıyla oynayayım"): en sağlam bahisler onun
     rahat = kaydet(rahat_kupon(havuz, detay))
+    deger_ = kaydet(degerli_kupon(uyumlu(bos(havuz)), detay))
     # 5+ oranlı kuponlarda her bahis tek başına tutmaya daha yakın (%55+) ve en fazla 5 maç: 5 orana az maçla ulaşmak
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
     # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
@@ -8048,7 +8049,7 @@ def kupon_listesi(havuz, detay=None):
     for _, k in az:
         kaydet(k)
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
-    return [(RAHAT_BASLIK, rahat)] + az + iddaa_ + [
+    return [(RAHAT_BASLIK, rahat), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -8056,6 +8057,59 @@ def kupon_listesi(havuz, detay=None):
 
 
 RAHAT_BASLIK = "Rahat kupon: her bahis en az %70 ve çizgiden uzak, 1.5-2.3 oran"
+DEGER_BASLIK = "Değer kuponu: oranından sık gelen bahislerle 3-8 oran"
+
+
+def gercekci_p(s):
+    """Bahsin gerçekçi ihtimali: piyasa + hesabımın farkının geçmişte gerçek çıkan kısmı (benim_gorusum ile aynı)."""
+    if not s[7] and len(s) > 9 and s[9]:
+        d_ = s[8] - s[9]
+        if abs(d_) < 0.03:
+            return s[9]
+        p0, pm, pg = GORUS_SINAMA["karamsar" if d_ < 0 else "cok_iyimser" if d_ >= 0.08 else "iyimser"]
+        return s[9] + max(0.0, (pg - p0) / (pm - p0)) * d_
+    return s[2]
+
+
+def degerli_kupon(havuz, detay, alt=3.0, ust=8.0):
+    """Kullanıcı isteği (20.12): "küçük oranlar beni ileri taşımaz; sistem mantıklı düşünüp en iyisini desin".
+    Az parayla oynayana orta-yüksek oran gerekir; en mantıklısı her bahsi oranından sık gelen (ya da fiyatı adil)
+    bahislerden kurmak: İddaa oranıyla gerçekçi ihtimal × oran en az 0.98, ihtimal en az %40, oran 1.40-3.20,
+    çizgiye yakın değil, yorumcular ters değil. 2-4 maç, toplam 3-8; 100 TL'den beklenen dönüşü en yüksek birleşim."""
+    aday = []
+    for m, sec in havuz:
+        v = []
+        for s in sec:
+            o = IDDAA.get((mac_no(m), s[0]), (None,))[0]
+            if not o or not 1.40 <= o <= 3.20 or (mac_no(m), s[0]) in UYARILI:
+                continue
+            p = gercekci_p(s)
+            if p < 0.40 or p * o < 0.98:
+                continue
+            if detay is not None:
+                if not esikten_uzak(detay, m, s, ESIK_GENEL, 0.40):
+                    continue
+                yd, yk = yorumcu_uyumu(detay, m, s)
+                if yk and len(yk) >= len(yd):
+                    continue
+            v.append((m, s, p, o))
+        if v:
+            aday.append(max(v, key=lambda x: (x[2] * x[3], x[2])))
+    aday = sorted(aday, key=lambda x: -(x[2] * x[3]))[:12]
+    en = None
+    for n in (2, 3, 4):
+        for c in itertools.combinations(aday, n):
+            oran = math.prod(x[3] for x in c)
+            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _, _ in c):
+                continue
+            pp = math.prod(x[2] for x in c)
+            k_ = (round(pp * oran, 3), pp)
+            if en is None or k_ > en[0]:
+                en = (k_, c)
+    if not en:
+        return None
+    sec = [(m, s) for m, s, _, _ in en[1]]
+    return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
 
 
 def sistem_hesabi(bacaklar, k):
@@ -9892,6 +9946,8 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+section.oneri{border:2px solid var(--vurgu);background:linear-gradient(180deg,var(--vurgu-z),var(--yuzey) 70%)}
+section.oneri h2{color:var(--vurgu)}
 .gorus-kutu{margin:8px 0;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--yuzey2);border-left:4px solid var(--soluk)}
 .gorus-kutu.iyi{background:var(--iyi-z);border-left-color:var(--iyi)}
 .gorus-kutu.orta{background:var(--orta-z);border-left-color:var(--orta)}
@@ -11842,6 +11898,35 @@ def bildirimler(kayit, havuz, simdi, klasor):
     except Exception:
         pass
     return gonderildi
+
+
+def gunun_onerisi(kayit):
+    """Kullanıcı isteği (20.12): "sistem mantıklı düşünüp en iyisini desin; az parayla oynuyorum, küçük oranlar
+    ileri taşımaz". Günün kuponları İddaa oranı ve gerçekçi ihtimalle karşılaştırılır: 3 ve üstü oranlı kuponlar
+    arasında 100 TL'den en çok geri dönmesi beklenen önerilir; yanında en sağlam düşük oranlı seçenek."""
+    v = []
+    for b_, k in kayit or []:
+        if not k or not k[2] or "100+" in b_:
+            continue
+        io = [IDDAA.get((mac_no(m), s[0]), (None,))[0] for m, s in k[2]]
+        if not all(io):
+            continue
+        O = math.prod(io)
+        P = math.prod(gercekci_p(s) for _, s in k[2])
+        deger_n = sum(1 for (m, s), o in zip(k[2], io) if gercekci_p(s) * o >= 1.02)
+        v.append((P * O, P, O, b_, len(k[2]), deger_n))
+    if not v:
+        return ""
+    yuksek = [x for x in v if x[2] >= 3.0]
+    en = max(yuksek or v, key=lambda x: (round(x[0], 3), x[1]))
+    rahat_ = max((x for x in v if x[2] < 3.0 and x is not en), key=lambda x: x[1], default=None)
+    e = html.escape
+    ad = lambda b_: b_.split(" · ")[-1].split(":")[0].split(" (")[0]
+    bolum = lambda b_: b_.split(" · ")[0]
+    return ("<section class='oneri'><h2>Bugün önerim</h2><p><b>" + e(ad(en[3])) + "</b> <small>(" + e(bolum(en[3])) + ")</small>: "
+            f"toplam oran <b>{en[2]:.2f}</b>, {en[4]} maç; hesabıma göre 100 TL'den ortalama {100 * en[0]:.0f} TL döner." + (f" Bacaklarının {en[5]} tanesi oranından sık gelir." if en[5] else "")
+            + "</p>" + (f"<p><small>Daha sağlam istersen: <b>{e(ad(rahat_[3]))}</b>, oran {rahat_[2]:.2f}, 10 denemede "
+                        f"{10 * rahat_[1]:.0f} tutar.</small></p>" if rahat_ else "") + "</section>")
 
 
 def gunun_yorumu(havuz, ozet, kayit, detay):
@@ -15287,7 +15372,7 @@ def calistir(a):
     gunluk_kaydet(havuz, kayit, simdi, a.klasor)
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
-    govde = (nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
+    govde = (gunun_onerisi(kayit) + nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
              + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde)
     # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
@@ -15416,7 +15501,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202053"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202058"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

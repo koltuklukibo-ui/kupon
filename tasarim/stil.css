@@ -219,6 +219,8 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+section.oneri{border:2px solid var(--vurgu);background:linear-gradient(180deg,var(--vurgu-z),var(--yuzey) 70%)}
+section.oneri h2{color:var(--vurgu)}
 .gorus-kutu{margin:8px 0;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--yuzey2);border-left:4px solid var(--soluk)}
 .gorus-kutu.iyi{background:var(--iyi-z);border-left-color:var(--iyi)}
 .gorus-kutu.orta{background:var(--orta-z);border-left-color:var(--orta)}
