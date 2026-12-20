@@ -6502,6 +6502,119 @@ def iddaa_yazarlari(havuz, simdi):
     return eklenen
 
 
+DIS_YORUMCU_DURUM = {}  # kaynak -> (okunan, eşleşen, eklenen) ya da hata
+
+
+def _dis_sayfa(url):
+    istek = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) kupon-uygulamasi",
+                                                 "Accept-Language": "en-GB,en;q=0.8"})
+    with urllib.request.urlopen(istek, timeout=20) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _dis_mac_bul(havuz, ev, dep, zaman=None, gun=None):
+    """Yabancı sitedeki "Ev v Dep" adını havuzdaki maça eşler (İddaa eşlemesindeki benzerlik ve saat kuralıyla)."""
+    en, puan = None, 0.0
+    for m, _ in havuz:
+        if zaman is not None and abs(baslama_ms(m) / 1000 - zaman) > 3 * 3600:
+            continue
+        if gun is not None and tarih(m["Date"]) != gun:
+            continue
+        a, b = _benzerlik(ev, m["HomeTeam"]), _benzerlik(dep, m["AwayTeam"])
+        p_ = (a + b) / 2
+        if (p_ >= 0.78 or (max(a, b) >= 0.95 and min(a, b) >= 0.4)) and p_ > puan:
+            en, puan = m, p_
+    return en
+
+
+def dis_yorumcular(havuz, simdi):
+    """Kullanıcı isteği (20.12): daha çok yorumcu kaynağı. İki herkese açık tahmin sayfası, yalnız okunur:
+    OLBG (bir maçta onlarca yorumcunun hangi sonucu seçtiği: "35/40"; yalnız açık çoğunluk, en az 8 yorumcu ve
+    %55+ alınır) ve WinDrawWin (maç başına uzman tahmini ve güveni). Maç sonucu tahminleri yorumcu tahminlerine
+    eklenir; karne hangi kaynağın oranların ötesinde tuttuğunu ölçer. Dönüş: eklenen tahmin sayısı."""
+    eklenen = 0
+
+    def ekle(m, bahis, neden, tur, site):
+        nonlocal eklenen
+        v = YORUMCU.setdefault(mac_no(m), [])
+        if any(x.get("site") == site and x["bahis"] == bahis for x in v):
+            return False
+        v.append({"bahis": bahis, "neden": neden, "tur": tur, "kaynak": [(site, "")], "site": site})
+        eklenen += 1
+        return True
+
+    # OLBG: yorumcu çoğunluğu
+    try:
+        h = _dis_sayfa("https://www.olbg.com/betting-tips/Football/1")
+        oku = esl = ekl = 0
+        for blok in h.split('itemtype="http://schema.org/SportsEvent"')[1:]:
+            ad = re.search(r'itemprop="name">([^<]+)</h5>', blok)
+            zaman = re.search(r'datetime="([^"]+)"', blok)
+            sec_ = re.search(r'<h4[^>]*>([^<]+)</h4>', blok)
+            pazar = re.search(r'<p class="truncate text-sm">([^<]+)</p>', blok)
+            tip = re.search(r'(\d+)/(\d+) Win Tips', blok)
+            if not (ad and zaman and sec_ and pazar and tip) or " v " not in ad.group(1):
+                continue
+            oku += 1
+            if pazar.group(1).strip() != "Full Time Result":
+                continue
+            n_, N_ = int(tip.group(1)), int(tip.group(2))
+            ev, dep = (html.unescape(x).strip() for x in ad.group(1).split(" v ", 1))
+            try:
+                z_ = datetime.fromisoformat(zaman.group(1).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            m = _dis_mac_bul(havuz, ev, dep, zaman=z_)
+            if not m:
+                continue
+            esl += 1
+            if N_ < 8 or n_ / N_ < 0.55:
+                continue
+            s_ = html.unescape(sec_.group(1)).strip()
+            bahis = ("Maç sonucu X" if s_.lower() == "draw" else "Maç sonucu 1" if _benzerlik(s_, m["HomeTeam"]) >=
+                     _benzerlik(s_, m["AwayTeam"]) else "Maç sonucu 2")
+            if ekle(m, bahis, f"OLBG'de {N_} yorumcunun {n_}'i bu sonucu seçti (%{100 * n_ / N_:.0f}).", "kalabalık",
+                    "OLBG yorumcu çoğunluğu"):
+                ekl += 1
+        DIS_YORUMCU_DURUM["OLBG"] = (oku, esl, ekl)
+    except Exception as h_:
+        DIS_YORUMCU_DURUM["OLBG"] = f"{type(h_).__name__}: {str(h_)[:80]}"
+    # WinDrawWin: uzman tahmini (bugün, yarın); yalnız orta ve büyük güvenli olanlar
+    oku = esl = ekl = 0
+    try:
+        for yol, gun in (("today", simdi.date()), ("tomorrow", simdi.date() + timedelta(days=1))):
+            h = _dis_sayfa(f"https://www.windrawwin.com/predictions/{yol}/")
+            for parca_ in h.split('class="wtdesklnk">')[1:]:
+                ad = re.match(r'([^<]+)</a>', parca_)
+                stk = re.search(r'class="wttd wtstk">([^<]+)<', parca_)
+                prd = re.search(r'class="wttd wtprd">([^<]+)<', parca_)
+                sk = re.search(r'class="wttd wtsc">(\d+)-(\d+)<', parca_)
+                if not (ad and stk and prd) or " v " not in ad.group(1):
+                    continue
+                oku += 1
+                ev, dep = (html.unescape(x).strip() for x in ad.group(1).split(" v ", 1))
+                m = _dis_mac_bul(havuz, ev, dep, gun=gun)
+                if not m:
+                    continue
+                esl += 1
+                guven = stk.group(1).strip()
+                if guven not in ("Medium", "Large"):
+                    continue
+                bahis = {"Home Win": "Maç sonucu 1", "Draw": "Maç sonucu X", "Away Win": "Maç sonucu 2"}.get(prd.group(1).strip())
+                if not bahis:
+                    continue
+                neden = (f"WinDrawWin uzman tahmini, güven: {'büyük' if guven == 'Large' else 'orta'}"
+                         + (f"; skor tahmini {sk.group(1)}-{sk.group(2)}." if sk else "."))
+                if ekle(m, bahis, neden, "tahmin sitesi", "WinDrawWin"):
+                    ekl += 1
+        DIS_YORUMCU_DURUM["WinDrawWin"] = (oku, esl, ekl)
+    except Exception as h_:
+        DIS_YORUMCU_DURUM["WinDrawWin"] = f"{type(h_).__name__}: {str(h_)[:80]}"
+    print("Dış yorumcular (okunan, bizim maçla eşleşen, eklenen): "
+          + "; ".join(f"{k}: {v}" for k, v in DIS_YORUMCU_DURUM.items()))
+    return eklenen
+
+
 def iddaa_yazar_karnesi_html():
     g = IDDAA_YAZAR_KARNE.get("genel")
     if not g:
@@ -6739,7 +6852,7 @@ def tablo(baslik, kupon, detay):
         f"<tr class='bacak' data-mac='{mac_no(m)}' data-oran='{s[1]}' data-p='{s[2]:.4f}' data-tah='{int(s[7])}'"
         f" data-iddaa='{IDDAA.get((mac_no(m), s[0]), ('',))[0]}' data-bas='{baslama_ms(m)}'>"
         f"<td>{e(m['Date'])} {e(m['Time'])}<span class='durum'></span><br><small>{e(LIGLER[m['Div']])}</small></td>"
-        f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}</td>"
+        f"<td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</span></td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}</td>"
         f"<td class='oran'>{'≈' if s[7] and (mac_no(m), s[0]) not in IDDAA else ''}{s[1]:.2f}<br><small>{iddaa_notu(m, s)}değer sınırı {1 / s[2]:.2f}</small></td>"
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}"
@@ -6776,7 +6889,8 @@ def tablo(baslik, kupon, detay):
             f"<tr class='baslik'><th>Tarih</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>{satir}</table>"
             f"<div class='fis-alt-kisim'><p><small>Değer kuralı: İddaa oranı <b>değer sınırının</b> üstünde değilse o bahis "
             f"uzun vadede kaybettirir. Bu kuponun toplam değer sınırı: <b class='sinir'>{1 / p:.2f}</b>.</small></p>"
-            f"<button class='ana' onclick='kuponAl(this)'>Bu kuponu kuponuma al</button>"
+            f"<div class='fis-dugmeler'><button class='ana' onclick='kuponAl(this)'>Bu kuponu kuponuma al</button>"
+            f"<button class='paylas' onclick='kuponPaylas(this)'>Kopyala / paylaş</button></div>"
             f"<details><summary>Maçların sonuç geçmişi (G: galibiyet, B: beraberlik, M: mağlubiyet)</summary>{ayrinti}"
             f"</details></div></section>")
 
@@ -7095,10 +7209,40 @@ function sekme(ad){
  document.querySelectorAll('.sekme').forEach(function(x){
   var acik=x.id==='s-'+ad; if(acik&&x.hidden){x.classList.remove('giris');void x.offsetWidth;x.classList.add('giris')}
   x.hidden=!acik});
- document.querySelectorAll('nav button').forEach(function(x){x.classList.toggle('secili',x.dataset.s===ad);
-  if(x.dataset.s===ad&&x.scrollIntoView)x.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'})});
+ document.querySelectorAll('nav button,.diger-ic button').forEach(function(x){x.classList.toggle('secili',x.dataset.s===ad);
+  if(x.dataset.s===ad&&x.closest('.nav-ic')&&x.scrollIntoView)x.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'})});
+ var dg=document.querySelector(".alt-menu [data-s='diger']");
+ if(dg) dg.classList.toggle('secili',['kupon','gun','kuponum'].indexOf(ad)<0);
+ digerAc(0);
  window.scrollTo(0,0);
 }
+function digerAc(ac){var d=document.getElementById('diger'); if(!d)return; d.hidden=ac===0?true:!d.hidden}
+// gece modu ve yazı boyutu: tarayıcıda saklanır
+function temaDegis(){var h=document.documentElement, y=h.dataset.tema==='koyu'?'':'koyu'; if(y)h.dataset.tema=y; else delete h.dataset.tema;
+ try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#EFE6D4'}
+function yaziBoyu(){var h=document.documentElement, y=String(((+(h.dataset.yazi||0))+1)%3); if(y!=='0')h.dataset.yazi=y; else delete h.dataset.yazi;
+ try{localStorage.setItem('yazi',y==='0'?'':y)}catch(e){}}
+// kuponu kopyala ya da telefonda paylaş (WhatsApp vb.)
+function kuponPaylas(b){
+ var s=b.closest('section'), bas=s.querySelector('h2').textContent.split(':')[0].split(' (')[0], top=s.querySelector('.toplam'), sat=[];
+ s.querySelectorAll('tr.bacak').forEach(function(t){
+  var tar=(t.cells[0].childNodes[0].textContent||'').trim(), g=tar.split(' ');
+  var o=+(t.dataset.iddaa||t.dataset.oran);
+  sat.push((g[0]||'').slice(0,5)+' '+(g[1]||'')+'  '+t.cells[1].textContent.trim()+': '+t.querySelector('.ad b').textContent+' ('+o.toFixed(2)+')')});
+ var metin=bas+' · toplam oran '+(top?top.textContent.trim():'')+'\\n'+sat.join('\\n');
+ if(navigator.share){navigator.share({text:metin}).catch(function(){});return}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(metin).then(function(){tamam(b)},function(){eskiKopya(metin,b)})} else eskiKopya(metin,b);
+}
+function eskiKopya(m,b){var x=document.createElement('textarea');x.value=m;document.body.appendChild(x);x.select();try{document.execCommand('copy');tamam(b)}catch(e){}document.body.removeChild(x)}
+function tamam(b){var y=b.textContent;b.textContent='Kopyalandı ✔';setTimeout(function(){b.textContent=y},1800)}
+// maç sayfası: maç adına basınca açılır
+function macAc(k){var i=(typeof MACSAYFA!=='undefined')?MACSAYFA[k]:undefined, t=document.getElementById('ms-'+i); if(!t)return;
+ var c=document.getElementById('mac-icerik'); c.innerHTML=''; c.appendChild(t.content.cloneNode(true));
+ var p=document.getElementById('mac-panel'); p.hidden=false; document.body.classList.add('panel-acik'); p.querySelector('.kapat').focus()}
+function macKapat(){var p=document.getElementById('mac-panel'); if(p)p.hidden=true; document.body.classList.remove('panel-acik')}
+document.addEventListener('click',function(ev){var x=ev.target.closest&&ev.target.closest('.mac-ac'); if(x){ev.preventDefault();macAc(x.dataset.mac)}});
+document.addEventListener('keydown',function(ev){if(ev.key==='Escape'){macKapat();digerAc(0)}
+ if((ev.key==='Enter'||ev.key===' ')&&ev.target.classList&&ev.target.classList.contains('mac-ac')){ev.preventDefault();macAc(ev.target.dataset.mac)}});
 """
 
 
@@ -7555,7 +7699,7 @@ def sistem_html(sonuc, detay, ana_ortak=False):
     _, grup, kar, bir, ev, tablo_, n, k, duz = sonuc
     satir = "".join(
         f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
-        f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}</td>"
+        f"<td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</span></td><td class='ad'><b>{s[0]}</b>{kilit_rozeti(detay, m, s)}{esik_rozeti(detay, m, s)}</td>"
         f"<td class='oran'>{s[1]:.2f}<br><small>MBS {IDDAA.get((mac_no(m), s[0]), (0, 1))[1]}</small></td>"
         f"<td class='risk'>{risk(s[2])}</td></tr>"
         f"<tr class='ayrinti'><td colspan='5'>{bacak_ayrinti(detay, m, s)}</td></tr>" for m, s in grup)
@@ -7717,7 +7861,7 @@ def tahmin_sekmesi(havuz, stats, detay):
                         for k, v in enumerate(yuzdeler))
         cubuk = "".join(f"<i style='width:{100 * v:.0f}%'></i>" for v in yuzdeler[:3])
         satirlar += (f"<tr data-gun='{e(m['Date'])}' data-lig='{e(LIGLER[m['Div']])}' data-bas='{baslama_ms(m)}'><td data-v='{tarih(m['Date']):%Y%m%d}{e(m['Time'])}'>"
-                     f"{e(m['Date'][:5])}<br>{e(m['Time'])}<span class='durum'></span></td><td>{e(ev)} - {e(dep)}<br><small>{e(LIGLER[m['Div']])}"
+                     f"{e(m['Date'][:5])}<br>{e(m['Time'])}<span class='durum'></span></td><td><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(ev)} - {e(dep)}</span><br><small>{e(LIGLER[m['Div']])}"
                      f"</small><br><small class='hakem-kisa'>{e(hakem_kisa(m, detay))}</small>"
                      f"<div class='olas' title='1 / X / 2 ihtimali'>{cubuk}</div></td>{hucre}<td>{i}-{j}</td>"
                      f"<td data-v='{sum(beklenti):.3f}'>{sum(beklenti):.1f}</td></tr>")
@@ -8871,6 +9015,73 @@ def hakem_kisa(m, detay=None):
     return yazi
 
 
+def mac_sayfasi(m, sec, detay):
+    """Kullanıcı isteği (20.12): maça basınca her şey tek yerde: yüzdeler, en güçlü bahisler (İddaa oranıyla),
+    hakem, eksikler, yorumcuların görüşü, form ve sezon sayıları. Kısa tutulur; uzun açıklama kuponların altında."""
+    e = html.escape
+    ev, dep = m["HomeTeam"], m["AwayTeam"]
+    mn = mac_no(m)
+    parca = [f"<h2>{e(ev)} - {e(dep)}</h2><p class='ms-ust'>{e(LIGLER.get(m['Div'], m['Div']))} · {e(m['Date'][:5])} "
+             f"{e(m['Time'])}<br><small>{e(hakem_kisa(m, detay))}</small></p>"]
+    taraf = [m.get("oran", {}).get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
+    d = mac_dagilimi(detay, m)
+    if all(taraf):
+        p1, px, p2 = arindir(taraf)
+        ek_ = ""
+        if d:
+            top = sum(d[1].values()) or 1.0
+            u25 = sum(w for (h, a, x, y), w in d[1].items() if h + a > 2) / top
+            kg = sum(w for (h, a, x, y), w in d[1].items() if h > 0 and a > 0) / top
+            ek_ = (f"<div><b>%{100 * u25:.0f}</b><small>2.5 Üst</small></div><div><b>%{100 * kg:.0f}</b>"
+                   f"<small>KG Var</small></div><div><b>{d[0][0]:.1f}-{d[0][1]:.1f}</b><small>beklenen skor</small></div>")
+        parca.append(f"<div class='ms-sayilar'><div><b>%{100 * p1:.0f}</b><small>1</small></div><div><b>%{100 * px:.0f}</b>"
+                     f"<small>X</small></div><div><b>%{100 * p2:.0f}</b><small>2</small></div>{ek_}</div>")
+    form_ = "".join(f"<p class='ms-form'><span>{e(tk)}</span> {form_rozeti(detay, m['Div'], tk)}</p>" for tk in (ev, dep))
+    parca.append(form_)
+    secili = set(SECILEN.get((mn, m.get("Date")), ()))
+    iyi = sorted((s for s in sec if (mn, s[0]) in IDDAA and s[2] >= 0.5), key=lambda s: -s[2])[:6]
+    if iyi:
+        satir = []
+        for s in iyi:
+            z = esik_payi(detay, m, s[0])
+            not_ = (f" · çizgiden {abs(z[3] - z[1]):.1f} uzak" if z and z[0] > 0 else " · çizgiye yakın" if z else "")
+            satir.append(f"<li><b>{e(s[0])}</b> <span class='ms-o'>{IDDAA[(mn, s[0])][0]:.2f}</span> <small>%{100 * s[2]:.0f}"
+                         f"{not_}{' · kuponda' if s[0] in secili else ''}</small></li>")
+        parca.append("<h3 class='ms-h'>En güçlü bahisler (İddaa oranıyla)</h3><ul class='ms-liste'>" + "".join(satir) + "</ul>")
+    yor = YORUMCU.get(mn) or []
+    if yor:
+        parca.append("<h3 class='ms-h'>Yorumcular ne diyor?</h3><ul class='ms-liste'>" + "".join(
+            f"<li><b>{e(y['bahis'])}</b> <small>{e(y.get('site') or (_site(y['kaynak'][0][1]) if y.get('kaynak') else 'yorumcu'))}"
+            f" · {e(y.get('tur', ''))}</small><br><small>{e((y.get('neden') or '')[:180])}</small></li>" for y in yor[:6]) + "</ul>")
+    eks = [(tk, x) for tk in (ev, dep) for x in (KILIT.get((m["Div"], tk)) or {}).get("eksik", [])]
+    if eks:
+        parca.append("<h3 class='ms-h'>Eksikler</h3><ul class='ms-liste'>" + "".join(
+            f"<li>{e(tk)}: <b>{e(x[0])}</b> <small>{e(x[1])}, {e(_kisa_neden(x[2]))}</small></li>" for tk, x in eks[:8]) + "</ul>")
+    maclar = detay.tum.get(m["Div"], [])
+    e_, d_ = takim_dosyasi(maclar, ev, True), takim_dosyasi(maclar, dep, False)
+    if e_ and d_:
+        alan = [a for a in ("Maçta gol", "2.5 üst biten", "Karşılıklı gol olan", "Korner", "Sarı kart") if a in e_]
+        parca.append("<h3 class='ms-h'>Bu sezon</h3><table class='ms-tablo'><tr><th></th>"
+                     f"<th>{e(ev)} evinde</th><th>{e(dep)} deplasmanda</th></tr>"
+                     + "".join(f"<tr><td>{e(a)}</td><td>{e(str(e_.get(a, '-')))}</td><td>{e(str(d_.get(a, '-')))}</td></tr>"
+                               for a in alan) + "</table>")
+    return "".join(parca)
+
+
+def mac_sayfalari(havuz, detay):
+    """Bütün maçların sayfası gizli şablon olarak; JS'deki MACSAYFA maç anahtarından şablon numarasını verir."""
+    sablon, harita = [], {}
+    for i, (m, sec) in enumerate(havuz):
+        try:
+            icerik = mac_sayfasi(m, sec, detay)
+        except Exception as h:
+            print(f"Maç sayfası kurulamadı ({m['HomeTeam']} - {m['AwayTeam']}): {type(h).__name__}: {h}")
+            continue
+        harita[mac_no(m)] = i
+        sablon.append(f"<template id='ms-{i}'>{icerik}</template>")
+    return "".join(sablon), harita
+
+
 def gunun_maclari(havuz, detay, simdi):
     """Kullanıcı isteği (20.12): "günün maçları" sayfası: bugün ve yarın, her ligde saat sırasıyla hangi maçlar
     oynanacak. Her maçta oranlardan 1/X/2 ihtimali ve hakem; başlayan "oynanıyor", biten "bitti" diye işaretlenir."""
@@ -8899,7 +9110,7 @@ def gunun_maclari(havuz, detay, simdi):
                     p1, px, p2 = arindir(taraf)
                     ih = f"<span class='ihtimal'>1 %{100 * p1:.0f} · X %{100 * px:.0f} · 2 %{100 * p2:.0f}</span>"
                 satir.append(f"<li class='gun-mac' data-bas='{baslama_ms(m)}'><span class='saat'>{e(m['Time'])}"
-                             f"<span class='durum'></span></span><span class='takimlar'>{e(m['HomeTeam'])} - "
+                             f"<span class='durum'></span></span><span class='takimlar mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - "
                              f"{e(m['AwayTeam'])}<small>{e(hakem_kisa(m, detay))}</small></span>{ih}</li>")
             ic.append(f"<div class='lig-blok'><h4>{e(LIGLER.get(l, l))} <small>{len(satir)} maç</small></h4>"
                       f"<ul class='gun-liste'>{''.join(satir)}</ul></div>")
@@ -9229,7 +9440,60 @@ h2 small{font-weight:500;font-size:13px;margin-left:6px}
 .hakem-kisa{color:var(--metin2)}
 .son-hali{background:var(--iyi-z);color:var(--iyi);padding:9px 14px!important;margin:0 16px 10px;border-radius:12px}
 @media(max-width:560px){.saat-kutu{margin-right:8px}#saat{font-size:19px}.imza{font-size:21px}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}.sekme.giris{animation:none}}
+/* gece modu ve yazı boyutu */
+html[data-tema='koyu']{color-scheme:dark;--zemin:#17130F;--yuzey:#221C16;--yuzey2:#2C251D;--cizgi:rgba(240,225,200,.10);
+ --cizgi-guclu:rgba(240,225,200,.18);--yazi:#F2E9DC;--metin2:#D8CBB8;--soluk:#A6988A;--vurgu:#62B5A5;--vurgu-z:#1E3833;
+ --iyi:#6CC592;--iyi-z:#1C3226;--orta:#E2AC5A;--orta-z:#3A2C17;--kotu:#E57D72;--kotu-z:#3E211D;--cX:#5A5046;
+ --golge:0 1px 2px rgba(0,0,0,.35),0 10px 30px rgba(0,0,0,.3);--ust:rgba(23,19,15,.88);--ana-yazi:#0F1F1B}
+html[data-tema='koyu'] #ttablo tr[data-gun]:nth-child(even) td,html[data-tema='koyu'] .hakem-tablo tr:nth-child(even) td{background:rgba(255,240,220,.03)}
+html[data-yazi='1'] main,html[data-yazi='1'] .panel-ic{zoom:1.12}
+html[data-yazi='2'] main,html[data-yazi='2'] .panel-ic{zoom:1.25}
+.ayar{display:flex;gap:4px;margin-right:12px}
+.ayar button{width:38px;height:38px;padding:0;border-radius:12px;font:700 15px var(--govde);color:var(--metin2);background:var(--yuzey2)}
+/* paylaş */
+.fis-dugmeler{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button.paylas{padding:10px 18px;font-weight:600}
+/* maç adı tıklanır */
+.mac-ac{cursor:pointer;text-decoration:underline;text-decoration-color:var(--cizgi-guclu);text-underline-offset:3px}
+.mac-ac:hover{color:var(--vurgu);text-decoration-color:var(--vurgu)}
+/* maç sayfası */
+.panel:not([hidden]){position:fixed;inset:0;z-index:30;background:rgba(20,14,8,.45);display:flex;justify-content:center;align-items:flex-end}
+@media(min-width:701px){.panel:not([hidden]){align-items:center}}
+.panel-ic{position:relative;background:var(--yuzey);color:var(--yazi);width:min(720px,100%);max-height:88vh;overflow:auto;border-radius:22px 22px 0 0;
+ padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:var(--golge);animation:panel-gir .24s cubic-bezier(.2,.7,.2,1)}
+@media(min-width:701px){.panel-ic{border-radius:22px}}
+@keyframes panel-gir{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+.panel-ic .kapat{position:sticky;float:right;top:0;width:40px;height:40px;padding:0;border-radius:50%;font-size:24px;line-height:1;margin:-6px -6px 0 8px}
+body.panel-acik{overflow:hidden}
+.ms-ust{margin:2px 0 10px;color:var(--metin2)}
+.ms-sayilar{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px;margin:10px 0}
+.ms-sayilar div{background:var(--yuzey2);border-radius:12px;padding:8px 6px;text-align:center}
+.ms-sayilar b{display:block;font-size:18px}.ms-sayilar small{font-size:11.5px}
+.ms-form{margin:4px 0;display:flex;align-items:center;gap:8px}.ms-form span:first-child{min-width:9em;font-weight:600}
+.ms-h{font-size:15px;margin:16px 0 4px;font-weight:650}
+.ms-liste{list-style:none;padding:0;margin:0}
+.ms-liste li{padding:8px 0;border-top:1px solid var(--cizgi-guclu);line-height:1.4}
+.ms-o{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--vurgu-z);color:var(--vurgu);font-weight:700;font-size:13px}
+.ms-tablo td,.ms-tablo th{padding:7px 4px;font-size:13.5px}
+/* telefonda alt menü */
+.alt-menu,.diger-menu{display:none}
+@media(max-width:700px){
+ nav[aria-label='Sekmeler']{display:none}
+ .alt-menu{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;gap:4px;background:var(--ust);
+  backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-top:1px solid var(--cizgi-guclu);
+  padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+ .alt-menu button{flex:1;border-radius:12px;padding:10px 2px;font:600 12.5px var(--govde);color:var(--soluk);background:none;line-height:1.2}
+ .alt-menu button.secili{color:var(--vurgu);background:var(--vurgu-z)}
+ body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+ .diger-menu:not([hidden]){display:block;position:fixed;inset:0;z-index:19;background:rgba(20,14,8,.3)}
+ .diger-ic{position:absolute;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--yuzey);border-radius:18px;
+  padding:8px;box-shadow:var(--golge);display:grid;gap:2px;animation:panel-gir .2s cubic-bezier(.2,.7,.2,1)}
+ .diger-ic button{text-align:left;padding:13px 14px;border-radius:12px;font:600 15px var(--govde);background:none;color:var(--yazi)}
+ .diger-ic button.secili{background:var(--vurgu-z);color:var(--vurgu)}
+ .ayar button{width:34px;height:34px;font-size:14px}.ayar{margin-right:6px}
+ .gnc{display:none} .imza{font-size:19px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}.sekme.giris,.panel-ic,.diger-ic{animation:none}}
 """
 
 
@@ -10999,7 +11263,7 @@ def bildirimler(kayit, havuz, simdi, klasor):
     if "kuponlar" not in gonderilen and kayit:
         satir = []
         for baslik, k in kayit:
-            if "Ana kupon" in baslik or "Az kayıplı: tek maç" in baslik:
+            if "Rahat kupon" in baslik or "Ana kupon" in baslik or "Az kayıplı: tek maç" in baslik:
                 p_ = math.prod(x[2] for _, x in k[2])
                 satir.append(f"{baslik.split(' · ')[-1].split(' (')[0]} ({baslik.split(' · ')[0]}): oran {k[1]:.2f}, "
                              f"tutma ihtimali %{100 * p_:.0f}")
@@ -11040,6 +11304,25 @@ def bildirimler(kayit, havuz, simdi, klasor):
     if gk:
         mesajlar.append(([i for i, _ in gk], "İddaa'da geride kalan oran",
                          "\n".join(t for _, t in gk) + "\nOynamadan önce İddaa'daki oranın değişmediğine bak.", 4))
+    # kullanıcı isteği (20.12): Rahat kuponun bütün ilk 11'leri açıklanınca "son hali" bildirimi (aynı kupon bir kez)
+    for baslik, k in kayit or []:
+        if "Rahat kupon" not in baslik or not k:
+            continue
+        sec_ = k[2]
+        if not all((KILIT.get((m["Div"], m["HomeTeam"])) or {}).get("ilk11") and
+                   (KILIT.get((m["Div"], m["AwayTeam"])) or {}).get("ilk11") for m, _ in sec_):
+            continue
+        if any(baslama_ms(m) <= simdi.timestamp() * 1000 for m, _ in sec_):
+            continue  # maçı başlamış bacak varsa artık oynanamaz
+        kim_ = "son§" + "§".join(f"{mac_no(m)}§{s[0]}" for m, s in sec_)
+        if kim_ in gonderilen:
+            continue
+        p_ = math.prod(s[2] for _, s in sec_)
+        metin_ = "\n".join(f"{m['Time']} {m['HomeTeam']} - {m['AwayTeam']}: {s[0]} "
+                            f"({IDDAA.get((mac_no(m), s[0]), (s[1],))[0]:.2f})" for m, s in sec_)
+        mesajlar.append(([kim_], "Rahat kupon: son hali",
+                         metin_ + f"\nToplam oran {k[1]:.2f}, 10 denemede yaklaşık {10 * p_:.0f} tutar. İlk 11'ler "
+                         "açıklandı ve kupon onlara göre kontrol edildi.", 4))
     kf = [(f"kart§{mac_no(m)}§{taraf}", f"{m['HomeTeam']} - {m['AwayTeam']} ({m['Time']}): Toplam kart 4.5 {taraf}, "
                                          f"İddaa {o_:.2f}, tahminlerle 100 TL'den ortalama {100 * ev:.0f} TL")
           for ev, m, taraf, o_, ps, _ in KART_FIRSAT if ev >= 1.10]
@@ -14408,12 +14691,21 @@ def calistir(a):
         if not a.klasor:
             bbs_ = sakat_anahtari(False)
             print(f"Sakat listesi anahtarı (BBS): {'yok' if not bbs_ else 'var, ' + str(len(bbs_)) + ' karakter, ' + ('bbs_live_ ile başlıyor' if bbs_.startswith('bbs_live_') else 'bbs_live_ ile BAŞLAMIYOR (yanlış kopyalanmış olabilir)')}")
-    if not a.klasor:  # İddaa'nın kendi yazarlarının tahminleri (yorumcu çoğunluğu için)
+    if not a.klasor:  # İddaa'nın kendi yazarlarının ve dış sitelerdeki yorumcuların tahminleri (çoğunluk için)
+        n_y = 0
         try:
-            if iddaa_yazarlari(havuz, simdi):
-                yorumcu_kaydet(havuz, detay, ham, a.klasor, simdi)
+            n_y += iddaa_yazarlari(havuz, simdi)
         except Exception as h:
             print(f"İddaa yazar yorumları alınamadı: {type(h).__name__}: {h}")
+        try:
+            n_y += dis_yorumcular(havuz, simdi)
+        except Exception as h:
+            print(f"Dış yorumcular alınamadı: {type(h).__name__}: {h}")
+        if n_y:
+            try:
+                yorumcu_kaydet(havuz, detay, ham, a.klasor, simdi)
+            except Exception as h:
+                print(f"Yorumcu kaydı yapılamadı: {type(h).__name__}: {h}")
     CEZA.clear()
     UYARILI.clear()
     GORUSLER.clear()
@@ -14540,12 +14832,28 @@ def calistir(a):
                    for k, ad in SEKMELER)
     sekmeler = "".join(f"<div class='sekme' id='s-{k}'{'' if k == 'kupon' else ' hidden'}>{icerik[k]}</div>"
                        for k, _ in SEKMELER)
+    # telefonda alt menü: üç ana sekme + "Diğer" (kullanıcı isteği, 20.12)
+    ana_s = ("kupon", "gun", "kuponum")
+    alt_menu = ("<nav class='alt-menu' aria-label='Ana menü'>" + "".join(
+        f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
+        for k, ad in SEKMELER if k in ana_s) + "<button data-s='diger' onclick='digerAc()'>Diğer</button></nav>"
+        "<div class='diger-menu' id='diger' hidden onclick='if(event.target===this)digerAc(0)'><div class='diger-ic'>"
+        + "".join(f"<button data-s='{k}' onclick=\"sekme('{k}')\">{ad}</button>" for k, ad in SEKMELER if k not in ana_s)
+        + "</div></div>")
+    try:
+        ms_sablon, ms_harita = mac_sayfalari(havuz, detay)
+    except Exception as h:
+        print(f"Maç sayfaları kurulamadı: {type(h).__name__}: {h}")
+        ms_sablon, ms_harita = "", {}
+    panel = ("<div id='mac-panel' class='panel' hidden onclick='if(event.target===this)macKapat()'><div class='panel-ic' "
+             "role='dialog' aria-modal='true' aria-label='Maç'><button class='kapat' onclick='macKapat()' "
+             "aria-label='Kapat'>×</button><div id='mac-icerik'></div></div></div>" + ms_sablon)
     hakemler_ = {}
     for m, _ in havuz:
         h_ = hakem_karti(m, detay)
         if h_:
             hakemler_[mac_no(m)] = f"Hakem {h_[0]}" + (f", maç başı {h_[1]:.1f} kart" if h_[1] is not None else "")
-    betik_ek = js("HAKEMLER", hakemler_) + js("KIMLIK", kimlik) + js("MACGRUP", {mac_no(m): int(m["Div"] in BUYUK) for m, _ in havuz}) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
+    betik_ek = js("MACSAYFA", ms_harita) + js("HAKEMLER", hakemler_) + js("KIMLIK", kimlik) + js("MACGRUP", {mac_no(m): int(m["Div"] in BUYUK) for m, _ in havuz}) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
     betik = betik_ek + f"var IDDAA_VAR={'true' if IDDAA_MAC else 'false'};" + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK
     uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
@@ -14554,11 +14862,12 @@ def calistir(a):
 <meta name="theme-color" content="#EFE6D4"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<style>{STIL}</style>{TASARIM_YUKLEYICI}
-<header class='ust'><div class='ust-ic'><h1>Kupon<small>{bugun:%d.%m.%Y} · güncelleme {simdi:%H:%M}</small></h1>
+<style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_)document.documentElement.dataset.tema=T_;if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
+<header class='ust'><div class='ust-ic'><h1>Kupon<small>{bugun:%d.%m.%Y} · <span class='gnc'>güncelleme </span>{simdi:%H:%M}</small></h1>
 <div class='saat-kutu' aria-label='Şu anki saat'><span id='saat'>{simdi:%H:%M}</span><small>şimdi</small></div>
+<div class='ayar'><button type='button' onclick='yaziBoyu()' aria-label='Yazı boyutu' title='Yazı boyutu'>Aa</button><button type='button' onclick='temaDegis()' aria-label='Gece modu' title='Gece modu'><svg viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' fill='currentColor'/></svg></button></div>
 <div class='imza'>M.TahaUludag</div></div><nav aria-label='Sekmeler'><div class='nav-dis'><div class='nav-ic'>{menu}</div></div></nav></header>
-<main>{kur_notu}{uyari}{sekmeler}</main>
+<main>{kur_notu}{uyari}{sekmeler}</main>{alt_menu}{panel}
 <footer>Veri: github.com/oladeeayo/open-matchday, yalnızca {kod[:2]}/{kod[2:]} sezonu. Oranlar yabancı bahis şirketlerinin orta değeridir;
 İddaa oranları farklı olur. Risk, tahminin tutmama ihtimalidir; model tahminidir, gerçekte daha yüksek olabilir.
 Kazanç garantisi yoktur ve uzun vadede bahis kaybettirir. Kaybetmeyi göze alamayacağınız parayla oynamayın.</footer>
@@ -14580,7 +14889,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201943"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201950"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
