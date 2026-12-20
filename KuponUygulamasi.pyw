@@ -2177,6 +2177,7 @@ def clv(b):
 _IDDAA_SONUC = {}
 DERS_KURAL = set()   # derslerden çıkan kurallar: "rotasyon", "motivasyon", "sakatlık" (kupon_listesi uygular)
 DERS_SAYAC = Counter()
+LIG_KOTU = {}  # lig -> ders: bahislerimiz bu ligde beklenenden anlamlı az tutuyor (kupon_listesi bu ligi almaz)
 TANI_DERS = Counter()
 
 
@@ -2305,7 +2306,7 @@ def ders_defteri_html(gecmis, simdi):
     e = html.escape
     v = sorted({(b["tarih"], b["ev"], b["dep"], b["ad"]): b for k in gecmis.values() for b in k["maclar"]
                 if b.get("ders") and b["ders"][0] != "diğer"}.values(), key=lambda b: tarih(b["tarih"]), reverse=True)
-    if not v and not DERS_KURAL:
+    if not v and not DERS_KURAL and not LIG_KOTU:
         return ""
     kural_ = {"rotasyon": "rotasyon riski olan maçlar hiçbir kupona girmiyor",
               "motivasyon": "motivasyon sorunu işaretli maçlar hiçbir kupona girmiyor",
@@ -2317,7 +2318,9 @@ def ders_defteri_html(gecmis, simdi):
                       + "</li>" for b in v[:8]) + "</ul>"
             + ("<p><b>Uygulanan kurallar:</b> " + "; ".join(kural_[k] for k in sorted(DERS_KURAL)) + ".</p>"
                if DERS_KURAL else "<p><small>Aynı kaçınılabilir neden (rotasyon, motivasyon, sakatlık) son 30 günde 4 kez "
-               "çıkarsa kurala dönüşür ve o tür maçlar kupona girmez.</small></p>") + "</div>")
+               "çıkarsa kurala dönüşür ve o tür maçlar kupona girmez.</small></p>")
+            + ("<p><b>Lig dersleri:</b></p><ul>" + "".join(f"<li>{e(x)}</li>" for x in LIG_KOTU.values()) + "</ul>"
+               if LIG_KOTU else "") + "</div>")
 
 
 def tekil_bacaklar(gecmis, simdi, gun_=60):
@@ -2341,6 +2344,18 @@ def ogren(gecmis, simdi):
         x[1] += bool(b["sonuc"])
         x[2] += b.get("p") or 0
         x[3] += (b.get("neden") or [""])[0] == "yanlış okuma"
+    # lig karnesi (21.12): bir ligde son 60 günde bahislerimiz beklenenden anlamlı az tuttuysa o lig kupona girmez
+    lig_ = {}
+    for b in tekil_bacaklar(gecmis, simdi):
+        x = lig_.setdefault(b.get("lig", "?"), [0, 0, 0.0])
+        x[0] += 1
+        x[1] += bool(b["sonuc"])
+        x[2] += b.get("p") or 0
+    LIG_KOTU.clear()
+    for l, (n, k, bek) in lig_.items():
+        if n >= 15 and k < bek - 1.5 * math.sqrt(max(1.0, bek * (1 - bek / n))):
+            LIG_KOTU[l] = (f"{LIGLER.get(l, l)}: son 60 günde {n} bahsimizden {k} tanesi tuttu, ihtimallere göre {bek:.0f} "
+                           "tutmalıydı. Bu lig kuponlara alınmıyor; verisi ya da oranları bizim hesabımıza uymuyor.")
     v = {}
     for ad, (n, k, bek, w) in aile.items():
         if n >= 25 and bek - k >= 0.10 * n and w >= 0.5 * (n - k):
@@ -7766,14 +7781,58 @@ def guven_rozeti(detay, m, s):
                       for a, ok in v) + "</div>")
 
 
+IDDAA_ILK11 = {}  # maç no -> {"ilk11": [[ev], [dep]], "eksik": [(takım, oyuncu, neden)]}: İddaa'nın resmi kadro servisi
+
+
+def iddaa_kadrolar(havuz, simdi):
+    """Kullanıcı isteği (21.12): "başka maçlarda da daha isabetli". İddaa'nın kadro servisi bütün liglerde (2. ligler,
+    küçük ligler dahil) maçtan yaklaşık 1 saat önce ilk 11'i ve sakat/cezalı/eksik oyuncuları verir; ESPN'in
+    kapsamadığı liglerde de "son hali" ve eksikler buradan gelir. Maça 110 dakikadan az kalanlar sorulur."""
+    sayac = Counter()
+    for m, _ in havuz:
+        kalan = baslama_ms(m) / 1000 - simdi.timestamp()
+        ol = IDDAA_OLAY.get(mac_no(m))
+        if not ol or not -600 < kalan < 110 * 60:
+            continue
+        sayac["sorulan"] += 1
+        try:
+            istek = urllib.request.Request(f"https://statisticsv2.iddaa.com/statistics/soccer/lineup/{ol[0]}",
+                                           headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+            with urllib.request.urlopen(istek, timeout=15) as r_:
+                d = json.loads(r_.read()).get("data") or {}
+        except Exception:
+            continue
+        ilk, eksik = [], []
+        for yan, takim in (("h", m["HomeTeam"]), ("a", m["AwayTeam"])):
+            ps = (d.get(yan) or {}).get("p") or []
+            ilk.append([x.get("n") for x in ps if x.get("r") is False and not (x.get("i") or x.get("m") or x.get("s"))])
+            eksik += [(takim, x.get("n"), "sakat" if x.get("i") else "cezalı" if x.get("s") else "kadroda yok")
+                      for x in ps if x.get("i") or x.get("s") or x.get("m")]
+        if all(len(v) >= 11 for v in ilk):
+            IDDAA_ILK11[mac_no(m)] = {"ilk11": ilk, "eksik": eksik}
+            sayac["ilk 11 açıklandı"] += 1
+    if sayac:
+        print(f"İddaa kadro servisi: {dict(sayac)}")
+
+
+def ilk11_durumu(m):
+    """True: iki takımın ilk 11'i açıklandı; False: henüz değil; None: bu maç için kadro bilgisi alınamıyor."""
+    if mac_no(m) in IDDAA_ILK11:
+        return True
+    k1, k2 = KILIT.get((m["Div"], m["HomeTeam"])), KILIT.get((m["Div"], m["AwayTeam"]))
+    if k1 and k2:
+        return bool(k1.get("ilk11") and k2.get("ilk11"))
+    return False if IDDAA_OLAY.get(mac_no(m)) else None
+
+
 def son_hali(sec):
     """Kuponun ilk 11'lere göre durumu: hepsi açıklandıysa "son hali", değilse ne zaman bakılacağı."""
     bekleyen, bilinmez = [], 0
     for m, _ in sec:
-        k1, k2 = KILIT.get((m["Div"], m["HomeTeam"])), KILIT.get((m["Div"], m["AwayTeam"]))
-        if not k1 or not k2:
+        d_ = ilk11_durumu(m)
+        if d_ is None:
             bilinmez += 1
-        elif not (k1.get("ilk11") and k2.get("ilk11")):
+        elif not d_:
             bekleyen.append(m)
     if not bekleyen and not bilinmez:
         return ("<p class='fis-not son-hali'><b>Son hali:</b> bütün maçların ilk 11'i açıklandı; bahisler bu "
@@ -8014,6 +8073,8 @@ def kupon_listesi(havuz, detay=None):
             yari_ = sum(1 for m, sec in tam for s in sec if not esik_payi(detay, m, s[0]) and s[2] < P_GENEL)
             print(f"Eşik süzgeci: {sum(len(s) for _, s in tam)} bahisten {cizgi_} çizgiye yakın, {yari_} yarıdan az tutan "
                   f"çıktı; {len(tam)} maçtan {len(havuz)} tanesi kaldı")
+        if LIG_KOTU:  # lig karnesi: bahislerimizin beklenenden anlamlı az tuttuğu ligler
+            havuz = [(m, sec) for m, sec in havuz if m["Div"] not in LIG_KOTU]
         if DERS_KURAL:  # ders defterinden çıkan kurallar (aynı hataya düşmemek için)
             def _b(m):
                 return detay.baglam.get(mac_no(m), ([], {}))[1] or {}
@@ -9545,6 +9606,12 @@ def mac_sayfasi(m, sec, detay):
     if eks:
         parca.append("<h3 class='ms-h'>Eksikler</h3><ul class='ms-liste'>" + "".join(
             f"<li>{e(tk)}: <b>{e(x[0])}</b> <small>{e(x[1])}, {e(_kisa_neden(x[2]))}</small></li>" for tk, x in eks[:8]) + "</ul>")
+    elif (ik_ := IDDAA_ILK11.get(mn)) and ik_["eksik"]:
+        parca.append("<h3 class='ms-h'>Eksikler (İddaa kadro servisi)</h3><ul class='ms-liste'>" + "".join(
+            f"<li>{e(tk)}: <b>{e(str(ad_))}</b> <small>{e(nd_)}</small></li>" for tk, ad_, nd_ in ik_["eksik"][:10]) + "</ul>")
+    if (ik_ := IDDAA_ILK11.get(mn)):
+        parca.append("<h3 class='ms-h'>İlk 11 (açıklandı)</h3><p><small><b>" + e(ev) + ":</b> " + e(", ".join(map(str, ik_["ilk11"][0])))
+                     + "<br><b>" + e(dep) + ":</b> " + e(", ".join(map(str, ik_["ilk11"][1]))) + "</small></p>")
     maclar = detay.tum.get(m["Div"], [])
     e_, d_ = takim_dosyasi(maclar, ev, True), takim_dosyasi(maclar, dep, False)
     if e_ and d_:
@@ -11868,8 +11935,7 @@ def bildirimler(kayit, havuz, simdi, klasor):
         if "Rahat kupon" not in baslik or not k:
             continue
         sec_ = k[2]
-        if not all((KILIT.get((m["Div"], m["HomeTeam"])) or {}).get("ilk11") and
-                   (KILIT.get((m["Div"], m["AwayTeam"])) or {}).get("ilk11") for m, _ in sec_):
+        if not all(ilk11_durumu(m) for m, _ in sec_):
             continue
         if any(baslama_ms(m) <= simdi.timestamp() * 1000 for m, _ in sec_):
             continue  # maçı başlamış bacak varsa artık oynanamaz
@@ -15152,6 +15218,11 @@ def calistir(a):
         oyuncu_iddaa(havuz, detay, simdi, a.klasor)
     except Exception as h:
         print(f"İddaa oyuncu pazarı karşılaştırılamadı: {type(h).__name__}: {h}")
+    if not a.klasor:
+        try:
+            iddaa_kadrolar(havuz, simdi)
+        except Exception as h:
+            print(f"İddaa kadro servisi okunamadı: {type(h).__name__}: {h}")
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
     if keskin_ and not a.klasor:
         ok, bilgi = keskin_dogrula(keskin_)
@@ -15509,7 +15580,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202102"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202107"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
