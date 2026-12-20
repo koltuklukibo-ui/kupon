@@ -7240,8 +7240,7 @@ def tablo(baslik, kupon, detay):
     if baslik.startswith("Rahat kupon"):
         siklik = (f"<p class='fis-not'><small>Her bahis tek başına en az %70 tutuyor; sayılan bahislerde çizgi "
                   "beklenenden belirgin uzak; derbi ve rotasyon riski olan maç yok; yorumcular ters demiyor. Bu kupon "
-                  f"yaklaşık <b>10 denemede {10 * p:.0f}</b> tutar. Garanti değildir: düşük oran düşük risk demek, "
-                  "risksiz değil.</small></p>") + siklik
+                  f"yaklaşık <b>10 denemede {10 * p:.0f}</b> tutar.</small></p>") + siklik
     siklik += son_hali(sec)
     return (f"<section class='fis'{tur}><div class='fis-ust'><div><h2>{baslik}</h2>"
             f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
@@ -8050,7 +8049,7 @@ def kupon_listesi(havuz, detay=None):
         kaydet(k)
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
     return [(RAHAT_BASLIK, rahat)] + az + iddaa_ + [
-            ("Ana kupon (5-10 oran, en sık tutan yapı; 10 denemede 1-2 tutar)", ana),
+            ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
