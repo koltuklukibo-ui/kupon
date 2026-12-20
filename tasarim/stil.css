@@ -219,6 +219,8 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+.neden.sade .tercih{font-weight:600;color:var(--vurgu)}
+.neden.sade ul{margin:6px 0 0;padding-left:18px}.neden.sade li{margin:3px 0;line-height:1.45}
 .hakem-kisa{color:var(--metin2)}
 .son-hali{background:var(--iyi-z);color:var(--iyi);padding:9px 14px!important;margin:0 16px 10px;border-radius:12px}
 @media(max-width:560px){.saat-kutu{margin-right:8px}#saat{font-size:19px}.imza{font-size:21px}}

@@ -1132,8 +1132,12 @@ def _kisa_neden(n):
 
 
 def kilit_rozeti(detay, m, s):
+    """Kilit eksik yalnız bu bahsi gerçekten etkiliyorsa gösterilir (kullanıcı isteği, 20.12: bahisle ilgisi olmayan
+    eksik "sistem saçmalıyor" hissi veriyor): zayıflatıyor, dikkat gerektiriyor ya da bahsin lehine. Etkisi ölçülmeyen
+    (kart, korner) ve "pek etkilemiyor" durumları açılır kısımda kalır."""
     k_ = kilit_karari(detay, m, s)
-    return (f"<small class='kilit {k_[0]}-yazi'>{html.escape(k_[1])}</small>" if k_ else "") + nobet_rozeti(m, s)
+    goster = k_ and ("skora bağlı değil" not in k_[1] and "pek etkilemiyor" not in k_[1])
+    return (f"<small class='kilit {k_[0]}-yazi'>{html.escape(k_[1])}</small>" if goster else "") + nobet_rozeti(m, s)
 
 
 NOBET_ACIK = {}  # nöbet anahtarı -> (uyarı, son gözlem): maçı başlamamış uyarılar (bir kez okunur)
@@ -6506,6 +6510,54 @@ def yorumcu_karnesi_html():
             "tür ya da gerekçe artık hesaba katılmaz.</p></div>") + iddaa_yazar_karnesi_html()
 
 
+def sade_gerekce(detay, m, s):
+    """Kullanıcı isteği (20.12): "uzun yazınca mantıklı olmuyor, anlatabilince oluyor". En çok 3 kısa madde:
+    1) bahsin dayandığı tek şey (sayılan bahiste beklenen sayı ve çizgiye uzaklık; taraf bahsinde güç farkı; gol
+    bahsinde takımların gol atma ihtimali), 2) bu sezon bu sahalarda ne sıklıkla oldu, 3) ne sıklıkla tutar."""
+    ev, dep, ad = m["HomeTeam"], m["AwayTeam"], s[0]
+    madde = []
+    e_ = esik_payi(detay, m, ad)
+    d = mac_dagilimi(detay, m)
+    if e_:
+        z, mu, sd, c, birim = e_
+        gerek = (f"en az {int(c) + 1} {birim} yeterli" if ad.endswith("Üst") else f"en fazla {int(c)} {birim} olmalı")
+        madde.append(f"Bu maçta yaklaşık {mu:.1f} {birim} bekleniyor; bu bahis için {gerek}"
+                     + (f", yani {abs(c - mu):.1f} {birim} pay var." if z > 0 else
+                        f". Beklenen çizginin öbür tarafında: riskli."))
+    elif d and re.fullmatch(r"(İlk yarı )?Karşılıklı gol (Var|Yok)", ad):
+        ilk = ad.startswith("İlk yarı")
+        top = sum(d[1].values()) or 1.0
+        pe = sum(w for (h, a, x, y), w in d[1].items() if (x if ilk else h) > 0) / top
+        pd = sum(w for (h, a, x, y), w in d[1].items() if (y if ilk else a) > 0) / top
+        madde.append(f"{'İlk yarıda gol' if ilk else 'Gol'} atma ihtimali: {ev} %{100 * pe:.0f}, {dep} %{100 * pd:.0f}"
+                     + (" (ikisi de yüksek)." if ad.endswith("Var") and min(pe, pd) >= 0.65 else
+                        " (biri düşük)." if ad.endswith("Yok") and min(pe, pd) <= 0.55 else "."))
+    elif d and (s[5] == 0 or ad.startswith(("Maç sonucu", "Çifte şans", "Handikap"))):
+        l1, l2 = d[0]
+        guclu = ev if l1 - l2 >= 0.35 else dep if l2 - l1 >= 0.35 else None
+        satir = (f"Oranlara göre beklenen skor {l1:.1f}-{l2:.1f}: "
+                 + (f"{guclu} açık ara daha güçlü." if guclu and abs(l1 - l2) >= 0.9 else
+                    f"{guclu} daha güçlü." if guclu else "iki takım denk."))
+        _, sira = puan_tablosu(detay.tum.get(m["Div"], []))
+        if m["Div"] not in AVRUPA and ev in sira and dep in sira:
+            satir += f" Ligde {ev} {sira.index(ev) + 1}., {dep} {sira.index(dep) + 1}. sırada."
+        madde.append(satir)
+    elif d:
+        l1, l2 = d[0]
+        madde.append(f"Oranlara göre beklenen skor {l1:.1f}-{l2:.1f} (toplam {l1 + l2:.1f} gol).")
+    try:
+        _, _, k1, n1, k2, n2 = gecmis_tutma(detay, m, ad)
+    except Exception:
+        n1 = n2 = 0
+    if n1 >= 3 and n2 >= 3:
+        madde.append(f"Bu sezon bu sonuç {ev} evindeki {n1} maçın {k1}'{_bulunma(k1)}, {dep} deplasmandaki "
+                     f"{n2} maçın {k2}'{_bulunma(k2)} oldu.")
+    o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
+    k = round(10 * s[2])
+    madde.append(f"Tutma ihtimali %{100 * s[2]:.0f}: 10 maçın yaklaşık {k}'{_bulunma(k)} tutar (oran {o:.2f}).")
+    return madde[:3]
+
+
 def bacak_ayrinti(detay, m, s):
     """Bir bahsin altındaki her şey: kısa gerekçe görünür, uzun kısımlar açılır kapanır."""
     e = html.escape
@@ -6524,18 +6576,24 @@ def bacak_ayrinti(detay, m, s):
                    f"{f', {yeni} yeni' if yeni else ''}</span>")
     rozet = "".join(f"<span>{e(t)} {form_rozeti(detay, m['Div'], t)}</span>" for t in (m["HomeTeam"], m["AwayTeam"]))
     sen = senaryo_yazisi(detay, m)
+    # kullanıcı isteği (20.12): görünen kısım kısa ve düz Türkçe: ne oynuyoruz, neden, ne sıklıkla tutar (en çok 3
+    # madde); senaryo, uzun yorum ve kontroller açılır kısımda
+    dil = bahis_dili(s[0], m["HomeTeam"], m["AwayTeam"])
+    sade = sade_gerekce(detay, m, s)
     metin = (f"<div class='rozetler'>{rozet}{''.join(cip)}</div>"
-             + (f"<p class='senaryo'><b>Senaryo:</b> {e(sen[9:] if sen.startswith('Senaryo: ') else sen)}</p>" if sen else "")
-             + (f"<p class='uzman'><b>Yorum:</b> {e(uy)}</p>" if (uy := uzman_yorumu(detay, m, s)) else "")
-             + f"<div class='neden'><b>Neden bu bahis?</b><ul>{''.join(f'<li>{e(x)}</li>' for x in kisa)}</ul></div>")
+             + f"<div class='neden sade'><b>Neden bu bahis?</b>"
+             + (f" <span class='tercih'>{e(dil[0].upper() + dil[1:])}.</span>" if dil else "")
+             + f"<ul>{''.join(f'<li>{e(x)}</li>' for x in sade)}</ul></div>")
     if uyari:
         metin += f"<p class='uyari-satir bahse'>⚠ {e(uyari[0])}</p>"
-    if g and g[0]:
-        kisa_gorus = g[1] if "önermiyorum" in g[1] else g[1].split(" Sebep:")[0].split(" Dürüst not:")[0]
-        metin += f"<div class='gorus bahse g{g[0]}'><b>Sistemin görüşü:</b> {e(kisa_gorus)}</div>"
+    if g and g[0] and "önermiyorum" in g[1]:
+        metin += f"<div class='gorus bahse g{g[0]}'><b>Sistemin görüşü:</b> {e(g[1])}</div>"
     mantik = ("<br>".join("⚠ " + e(u) for u in uyari) if uyari else
               "✔ Takvim, puan durumu, form ve piyasa hareketinde bu bahse ters düşen bir durum yok.")
     metin += (f"<details class='bahse'><summary>Ayrıntılı gerekçe ve kontroller</summary>"
+              + (f"<p class='neden'><b>Senaryo:</b> {e(sen[9:] if sen.startswith('Senaryo: ') else sen)}</p>" if sen else "")
+              + (f"<p class='neden'><b>Maç yorumu:</b> {e(uy)}</p>" if (uy := uzman_yorumu(detay, m, s)) else "")
+              + f"<p class='neden'><b>Sayılarla:</b><br>{'<br>'.join(map(e, kisa))}</p>"
               + (f"<p class='neden'>{e(uzun)}</p>" if uzun else "")
               + (f"<p class='neden'><b>Sistemin görüşü:</b> {e(g[1])}</p>" if g else "")
               + f"<p class='neden'><b>Veriler birbirini destekliyor mu?</b><br>"
@@ -9070,6 +9128,8 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+.neden.sade .tercih{font-weight:600;color:var(--vurgu)}
+.neden.sade ul{margin:6px 0 0;padding-left:18px}.neden.sade li{margin:3px 0;line-height:1.45}
 .hakem-kisa{color:var(--metin2)}
 .son-hali{background:var(--iyi-z);color:var(--iyi);padding:9px 14px!important;margin:0 16px 10px;border-radius:12px}
 @media(max-width:560px){.saat-kutu{margin-right:8px}#saat{font-size:19px}.imza{font-size:21px}}
@@ -14424,7 +14484,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201922"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201930"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
