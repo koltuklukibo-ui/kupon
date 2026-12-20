@@ -8009,6 +8009,11 @@ def kupon_listesi(havuz, detay=None):
     tam = havuz
     if detay is not None:
         havuz = [(m, v) for m, sec in tam if (v := [s for s in sec if esikten_uzak(detay, m, s)])]
+        if not ARG_KLASOR_TEST():
+            cizgi_ = sum(1 for m, sec in tam for s in sec if esik_payi(detay, m, s[0]) and not esikten_uzak(detay, m, s))
+            yari_ = sum(1 for m, sec in tam for s in sec if not esik_payi(detay, m, s[0]) and s[2] < P_GENEL)
+            print(f"Eşik süzgeci: {sum(len(s) for _, s in tam)} bahisten {cizgi_} çizgiye yakın, {yari_} yarıdan az tutan "
+                  f"çıktı; {len(tam)} maçtan {len(havuz)} tanesi kaldı")
         if DERS_KURAL:  # ders defterinden çıkan kurallar (aynı hataya düşmemek için)
             def _b(m):
                 return detay.baglam.get(mac_no(m), ([], {}))[1] or {}
@@ -8030,6 +8035,9 @@ def kupon_listesi(havuz, detay=None):
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
     # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
     ana = kaydet(en_iyi_yapi(bos(havuz)))
+    if not ana and detay is not None and not ARG_KLASOR_TEST():
+        print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
+              f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
     # sistem kuponu ana kuponun hemen ardından: ana kuponun bacaklarını kullanabilir (sayfada "ikisinden birini oyna"),
     # eklediği öteki maçlar sonraki kuponlara girmez
     try:
@@ -15501,7 +15509,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202058"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202102"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
