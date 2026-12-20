@@ -6363,6 +6363,28 @@ IDDAA_YAZAR_KARNE = {}  # yazar adı / "genel" -> (sonuçlanan, tutan, oranları
 IDDAA_YAZAR_KOTU = set()  # karnesi oranların beklediğinden anlamlı kötü yazarlar: tahminleri hesaba katılmaz
 
 
+_GEREKCE_DESEN = (  # yazarın gerekçesinin türü: hangi düşünce tarzı oranların ötesinde isabetli, karne ölçer
+    ("eksik", r"sakat|cezal|eksik|forma giyemey|oynayamay|şüpheli|kadroda yok|yok\b"),
+    ("motivasyon", r"motivasyon|şampiyonluk|küme|düşme|zorunlu|kazanma zorunlu|hedef|avrupa kupas|puan farkı|yarış"),
+    ("tepki", r"yenilgi(si)? sonra|kayıp sonra|tepki|toparlan|kötü gidiş|seriyi"),
+    ("ev avantajı", r"iç saha|evinde|kendi sahas|deplasmanda|dış saha|seyirci"),
+    ("form", r"\bform|son \d+ maç|galibiyet serisi|yenilmezlik|kötü seri|üst üste"),
+    ("taktik", r"taktik|oyun planı|kontra|press|savunma blo|topa sahip|kanat|duran top"),
+    ("kadro gücü", r"kadro (gücü|kalitesi|derinliği)|as kadro|yedek|rotasyon|bireysel kalite|yıldız"),
+    ("istatistik", r"\d+ (maç|gol)|ortalama|gol (attı|yedi)|kalesinde|isabetli şut|korner|xg|beklenen gol"),
+)
+
+
+def gerekce_turu(metin):
+    """İddaa yazarının yorumundaki ilk belirgin düşünce: eksik, motivasyon, tepki, ev avantajı, form, taktik, kadro
+    gücü, istatistik; hiçbiri yoksa “diğer”. Sıra önemli: eksik ve motivasyon gibi oranlara geç yansıyan bilgiler önce."""
+    s_ = metin.lower()
+    for tur, desen in _GEREKCE_DESEN:
+        if re.search(desen, s_):
+            return tur
+    return "diğer"
+
+
 def _iddaa_bahis_adi(muk, sov, secenek):
     """İddaa yazar tahmininin (pazar kodu, çizgi, seçenek adı) bizim bahis adımız; eşlenemeyen pazarda None."""
     c = _sov(sov) if sov not in (None, "") else ""
@@ -6468,7 +6490,8 @@ def iddaa_yazarlari(havuz, simdi):
         site = f"İddaa yazarı {ad}"
         if any(x.get("site") == site and x["bahis"] == bahis for x in v):
             continue
-        v.append({"bahis": bahis, "neden": (c.get("commentText") or "").strip()[:400], "tur": "diğer",
+        v.append({"bahis": bahis, "neden": (c.get("commentText") or "").strip()[:400],
+                  "tur": gerekce_turu(c.get("commentText") or ""),
                   "kaynak": [(f"İddaa yazarı {ad}", "https://www.iddaa.com/yazar-yorumlari")], "site": site})
         eklenen += 1
     g = IDDAA_YAZAR_KARNE.get("genel")
@@ -14557,7 +14580,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612201935"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612201943"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
