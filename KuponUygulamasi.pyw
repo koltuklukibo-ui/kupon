@@ -1132,7 +1132,29 @@ def _kisa_neden(n):
 
 def kilit_rozeti(detay, m, s):
     k_ = kilit_karari(detay, m, s)
-    return f"<small class='kilit {k_[0]}-yazi'>{html.escape(k_[1])}</small>" if k_ else ""
+    return (f"<small class='kilit {k_[0]}-yazi'>{html.escape(k_[1])}</small>" if k_ else "") + nobet_rozeti(m, s)
+
+
+NOBET_ACIK = {}  # nöbet anahtarı -> (uyarı, son gözlem): maçı başlamamış uyarılar (bir kez okunur)
+
+
+def nobet_rozeti(m, s):
+    """Kupondaki bahis için oran nöbetinin açık uyarısı varsa: İddaa oranı Pinnacle'ın adil oranının üstünde."""
+    if not NOBET_ACIK:
+        d_ = nobet_durumu() or {}
+        goz_ = d_.get("gozlem", {})
+        NOBET_ACIK.update({x["k"]: (x, goz_.get(x["k"], {}).get("son")) for x in d_.get("uyarilar", [])
+                           if x.get("bas", 0) > time.time()} or {"": None})
+    olay, k = IDDAA_OLAY.get(mac_no(m)), _iddaa_secenek(s[0])
+    if not olay or not k:
+        return ""
+    v = NOBET_ACIK.get(f"{olay[0]}|{k[0]}|{_sov(k[1]) if k[1] else ''}|{k[2]}")
+    if not v:
+        return ""
+    x, son = v
+    g_ = son[1] * son[2] if son and son[2] else x["getiri"]
+    return (f"<small class='kilit iyi-yazi'>Oran nöbeti: İddaa {x['oran']:.2f} verdiğinde adil oran {1 / x['p']:.2f} idi; "
+            f"son kontrolde 100 TL'den {100 * g_:.0f}. Oran hâlâ aynıysa değerli.</small>")
 
 
 EKSIK_BULGU_HTML = (
@@ -2514,6 +2536,28 @@ def nobet_html(simdi):
                 "oranıyla doğrulayıp yakalar; karne, uyarıların maç başında gerçekten değerli olup olmadığını "
                 "ölçer.</li></ul></details></section>")
     return "".join(yazi)
+
+
+def nobet_kutusu(simdi):
+    """Kuponlar sekmesinin başında: oran nöbetinin hâlâ değerli görünen açık uyarıları (kısa)."""
+    d = nobet_durumu() or {}
+    goz = d.get("gozlem", {})
+    acik = []
+    for x in d.get("uyarilar", []):
+        son = goz.get(x["k"], {}).get("son")
+        g_ = son[1] * son[2] if son and son[2] else x["getiri"]
+        if x.get("bas", 0) > simdi.timestamp() and g_ >= 1.0:
+            acik.append((g_, x, son))
+    if not acik:
+        return ""
+    e = html.escape
+    acik.sort(key=lambda z: -z[0])
+    return ("<section class='uyari-kutu'><h2>Oran nöbeti: değerli oran</h2><ul>"
+            + "".join(f"<li><b>{e(x['mac'])}</b> ({datetime.fromtimestamp(x['bas'], TR):%d.%m %H:%M}): {e(x['ad'])}, "
+                      f"İddaa {(son or [0, x['oran']])[1]:.2f}, adil oran {1 / ((son or [0, 0, x['p']])[2] or x['p']):.2f}, "
+                      f"100 TL'den {100 * g_:.0f}. MBS {x.get('mbs', 1)}.</li>" for g_, x, son in acik[:5])
+            + "</ul><p><small>İddaa'nın oranı Pinnacle'ın adil oranından yüksek. Oynamadan önce İddaa'daki oranın aynı "
+              "olduğuna bak. Ayrıntı ve karne: Oran hareketleri sekmesi.</small></p></section>")
 
 
 def hareket_sekmesi(havuz, simdi):
@@ -13503,7 +13547,7 @@ def calistir(a):
     gunluk_kaydet(havuz, kayit, simdi, a.klasor)
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
-    govde = (gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
+    govde = (nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
              + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde)
     # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
@@ -13609,7 +13653,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200159"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200201"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
