@@ -1,0 +1,35 @@
+name: Canlı nöbet
+on:
+  schedule:
+    - cron: "55 9 * * *"    # Türkiye saatiyle 12:55'ten ~17:35'e
+    - cron: "40 14 * * *"   # 17:40'tan ~22:20'ye
+    - cron: "25 19 * * *"   # 22:25'ten ~02:25'e
+  workflow_dispatch:         # elle çalıştırma düğmesi
+permissions:
+  contents: read
+concurrency:
+  group: canli
+jobs:
+  canli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Önceki canlı kaydını geri yükle
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponCanli
+          key: canli-veri-${{ github.run_id }}
+          restore-keys: canli-veri-
+      - name: Canlı maçları izle
+        env:
+          NTFY_KONU: ${{ secrets.NTFY_KONU }}
+          CANLI_SURE: "280"
+        run: python3 canli.py
+      - name: Canlı kaydını sakla
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponCanli
+          key: canli-veri-${{ github.run_id }}-${{ github.run_attempt }}

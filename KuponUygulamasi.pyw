@@ -7222,7 +7222,7 @@ KENDI_BETIK = """
 """
 
 
-SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
+SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("canli", "Canlı"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
             ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
             ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
@@ -7451,11 +7451,15 @@ def guven_sinyalleri(detay, m, s):
 
 def guven_rozeti(detay, m, s):
     v = guven_sinyalleri(detay, m, s)
+    # kullanıcının asıl amacı (20.12): "1.60 oranlı bahsin gelme ihtimalini oranın gösterdiğinden yüksek görmek"
+    o_ = IDDAA.get((mac_no(m), s[0]), (None,))[0]
+    deger_ = (f"<span class='cip iyi'><b>Oranından sık gelir:</b> %{100 * s[2]:.0f}, oran %{100 / o_:.0f} diyor</span>"
+              if o_ and s[2] * o_ >= 1.02 else "")
     if len(v) < 2:
-        return ""
+        return f"<div class='cipler-s'>{deger_}</div>" if deger_ else ""
     n = sum(ok for _, ok in v)
     sinif = "iyi" if n == len(v) else "orta" if n >= len(v) - 1 else "kotu"
-    return (f"<div class='cipler-s'><span class='cip {sinif}'><b>Güven {n}/{len(v)}</b></span>"
+    return (f"<div class='cipler-s'>{deger_}<span class='cip {sinif}'><b>Güven {n}/{len(v)}</b></span>"
             + "".join(f"<span class='cip {'iyi' if ok else 'kotu'}'>{html.escape(a)} {'✔' if ok else '✘'}</span>"
                       for a, ok in v) + "</div>")
 
@@ -9191,6 +9195,36 @@ def mac_sayfalari(havuz, detay):
         harita[mac_no(m)] = i
         sablon.append(f"<template id='ms-{i}'>{icerik}</template>")
     return "".join(sablon), harita
+
+
+def canli_html(simdi):
+    """Canlı nöbetin (canli.py, GitHub'da maç saatlerinde dakikada bir) bugünkü önerileri ve canlı karne."""
+    e = html.escape
+    try:
+        d = json.loads((Path.home() / "KuponCanli" / "canli.json").read_text(encoding="utf-8"))
+    except Exception:
+        d = {}
+    gun = f"{simdi:%Y-%m-%d}"
+    bugun = sorted((o for o in d.get("oneriler", []) if o.get("gun") == gun), key=lambda o: -o["t"])
+    isaret = {True: "✅", False: "❌", None: "⏳"}
+    satir = "".join(
+        f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
+        f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):%H:%M} · dk {o['dk']}, "
+        f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(o['ad'][0].upper() + o['ad'][1:])} · İddaa <b>{o['oran']:.2f}</b> "
+        f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small></li>" for o in bugun[:40])
+    k_ = d.get("karne") or {}
+    karne_ = "".join(f"<li>{e(a)}: {n} öneri, <b>{t_}</b> tuttu (hesap {x:.1f} bekliyordu), 100 TL'den {100 * dn / n:.0f} TL</li>"
+                     for a, (n, t_, x, dn) in k_.items() if n)
+    son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
+            "Canlı nöbet henüz çalışmadı.")
+    return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
+            "bakar. Her maç için maç öncesi güç, skor, dakika ve kırmızı kartlarla kalan sürenin skor ihtimallerini hesaplar. "
+            "İddaa'nın oranı bu hesaptan belirgin yüksekse telefona gerekçeli bildirim gönderir. 3.00 ve üstü oranlar "
+            "“yüksek oran” sayılır, daha sıkı eşikle önerilir. Deneme aşamasında: karne doldukça işe yarayıp yaramadığı "
+            f"görülecek. {son_}</small></p>"
+            + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz canlı öneri yok.</p>")
+            + (f"<div class='karne'><p><b>Canlı karne</b> (son 3 gün)</p><ul>{karne_}</ul></div>" if karne_ else "")
+            + "</section>")
 
 
 def gunun_maclari(havuz, detay, simdi):
@@ -14985,7 +15019,7 @@ def calistir(a):
     js = lambda ad, v: f"var {ad}=" + json.dumps(v, ensure_ascii=False).replace("<", "\\u003c") + ";"
     gecmis_html += ("<details><summary><b>Görüşlerimin karnesi</b></summary>"
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
-    icerik = {"kupon": govde, "gun": gunun_maclari(havuz, detay, simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
+    icerik = {"kupon": govde, "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
               "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
               "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
@@ -15050,7 +15084,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202006"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202018"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

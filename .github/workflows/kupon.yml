@@ -36,6 +36,13 @@ jobs:
           path: ~/KuponNobet
           key: nobet-veri-yok
           restore-keys: nobet-veri-
+      - name: Canlı nöbet kaydını al   # yalnız okunur: sayfada canlı öneriler ve canlı karne
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponCanli
+          key: canli-veri-yok
+          restore-keys: canli-veri-
       - name: Kuponu hazırla
         env:
           SIFRE: ${{ secrets.SIFRE }}
