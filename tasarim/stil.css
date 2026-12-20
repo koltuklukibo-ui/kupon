@@ -1,9 +1,9 @@
 /* Anlık tasarım: uygulamadaki STIL ile aynı; sayfa açılışta bunu yükler */
 
 :root{color-scheme:light;
- --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
+ --zemin:#F6F1E8;--yuzey:#FFFDF9;--yuzey2:#F5EFE5;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
  --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
- --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(239,230,212,.86);
+ --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(246,241,232,.9);
  --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
@@ -219,6 +219,23 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+/* kutucuklar (kullanıcı isteği, 20.12: puan durumundaki G/B/M kutuları gibi) */
+.cipler-s{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.cip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;font:600 12px/1.5 var(--govde);
+ background:var(--yuzey2);color:var(--metin2);border:1px solid var(--cizgi)}
+.cip.iyi{background:var(--iyi-z);color:var(--iyi);border-color:transparent}
+.cip.kotu{background:var(--kotu-z);color:var(--kotu);border-color:transparent}
+.cip.orta{background:var(--orta-z);color:var(--orta);border-color:transparent}
+.cip.soluk{font-weight:500;color:var(--soluk)}
+ul.haber-kisa{list-style:none;padding:0;margin:6px 0 0}
+ul.haber-kisa li{font-size:13px;font-weight:400;line-height:1.45;margin:3px 0;color:var(--metin2)}
+div.haber-kisa{margin:8px 0}
+.ihtimal{display:inline-flex;gap:4px}
+.ihtimal .kutu{display:inline-flex;flex-direction:column;align-items:center;min-width:46px;padding:3px 6px;border-radius:8px;
+ background:var(--yuzey2);font-size:13.5px;line-height:1.2;color:var(--metin2)}
+.ihtimal .kutu small{font-size:10.5px;font-weight:600}
+.ihtimal .kutu.en{background:var(--vurgu);color:var(--ana-yazi)}
+.ihtimal .kutu.en small{color:var(--ana-yazi);opacity:.85}
 .gun-not{margin:14px 2px 0}
 .lig-blok h4{margin:18px 0 4px;font-size:15.5px;font-weight:650}.lig-blok:first-of-type h4{margin-top:6px}
 .lig-blok h4 small{font-weight:500;margin-left:4px}

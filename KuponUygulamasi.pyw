@@ -6798,6 +6798,11 @@ def bacak_ayrinti(detay, m, s):
              + f"<div class='neden sade'><b>Neden bu bahis?</b>"
              + (f" <span class='tercih'>{e(dil[0].upper() + dil[1:])}.</span>" if dil else "")
              + f"<ul>{''.join(f'<li>{e(x)}</li>' for x in sade)}</ul></div>")
+    haber_ = onemli_istihbarat(m, 2)
+    if haber_:
+        metin += ("<div class='haber-kisa'><b>Maçtan haber:</b><ul class='haber-kisa'>" + "".join(
+            f"<li><span class='cip orta'>{e(tr_)}</span> {e(oz_)}" + (f" <small>({e(et_)})</small>" if et_ else "") + "</li>"
+            for tr_, oz_, et_ in haber_) + "</ul></div>")
     if uyari:
         metin += f"<p class='uyari-satir bahse'>⚠ {e(uyari[0])}</p>"
     if g and g[0] and "önermiyorum" in g[1]:
@@ -7276,7 +7281,7 @@ function sekme(ad){
 function digerAc(ac){var d=document.getElementById('diger'); if(!d)return; d.hidden=ac===0?true:!d.hidden}
 // gece modu ve yazı boyutu: tarayıcıda saklanır
 function temaDegis(){var h=document.documentElement, y=h.dataset.tema==='koyu'?'':'koyu'; if(y)h.dataset.tema=y; else delete h.dataset.tema;
- try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#EFE6D4'}
+ try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#F6F1E8'}
 function yaziBoyu(){var h=document.documentElement, y=String(((+(h.dataset.yazi||0))+1)%3); if(y!=='0')h.dataset.yazi=y; else delete h.dataset.yazi;
  try{localStorage.setItem('yazi',y==='0'?'':y)}catch(e){}}
 // kuponu kopyala ya da telefonda paylaş (WhatsApp vb.)
@@ -7411,8 +7416,9 @@ def esik_rozeti(detay, m, s):
         return ""
     z, mu, sd, c, birim = e_
     durum = "rahat" if z >= ESIK_RAHAT else "yeterli" if z >= ESIK_GENEL else "çizgiye yakın"
-    return (f"<br><small class='esik'>Beklenen {mu:.1f} {html.escape(birim)}, çizgi {c:g}: "
-            f"{abs(c - mu):.1f} uzak ({durum})</small>")
+    sinif = "iyi" if z >= ESIK_RAHAT else "orta" if z >= ESIK_GENEL else "kotu"
+    return (f"<div class='cipler-s'><span class='cip'>beklenen {mu:.1f} {html.escape(birim)}</span>"
+            f"<span class='cip'>çizgi {c:g}</span><span class='cip {sinif}'>{abs(c - mu):.1f} uzak · {durum}</span></div>")
 
 
 def guven_sinyalleri(detay, m, s):
@@ -7449,8 +7455,9 @@ def guven_rozeti(detay, m, s):
         return ""
     n = sum(ok for _, ok in v)
     sinif = "iyi" if n == len(v) else "orta" if n >= len(v) - 1 else "kotu"
-    return (f"<br><small class='guven {sinif}-yazi'>Güven {n}/{len(v)}: "
-            + ", ".join(f"{html.escape(a)} {'✔' if ok else '✘'}" for a, ok in v) + "</small>")
+    return (f"<div class='cipler-s'><span class='cip {sinif}'><b>Güven {n}/{len(v)}</b></span>"
+            + "".join(f"<span class='cip {'iyi' if ok else 'kotu'}'>{html.escape(a)} {'✔' if ok else '✘'}</span>"
+                      for a, ok in v) + "</div>")
 
 
 def son_hali(sec):
@@ -9148,6 +9155,15 @@ def mac_sayfasi(m, sec, detay):
         parca.append("<h3 class='ms-h'>Yorumcular ne diyor?</h3><ul class='ms-liste'>" + "".join(
             f"<li><b>{e(y['bahis'])}</b> <small>{e(y.get('site') or (_site(y['kaynak'][0][1]) if y.get('kaynak') else 'yorumcu'))}"
             f" · {e(y.get('tur', ''))}</small><br><small>{e((y.get('neden') or '')[:180])}</small></li>" for y in yor[:6]) + "</ul>")
+    haber_ = onemli_istihbarat(m, 6)
+    basliklar_ = [x for x in ISTIHBARAT.get(mn, []) if x.get("yon")][:4]
+    if haber_ or basliklar_:
+        parca.append("<h3 class='ms-h'>Maç istihbaratı</h3><ul class='ms-liste'>"
+                     + "".join(f"<li><span class='cip orta'>{e(tr_)}</span> {e(oz_)}"
+                               + (f" <small>({e(et_)})</small>" if et_ else "") + "</li>" for tr_, oz_, et_ in haber_)
+                     + "".join(f"<li><span class='cip'>{e(x['tur'])}</span> <a target='_blank' rel='noopener' "
+                               f"href='{e(x['adres'])}'>{e(x['baslik'])}</a> <small>{x['gun']:%d.%m %H:%M}</small></li>"
+                               for x in basliklar_) + "</ul>")
     eks = [(tk, x) for tk in (ev, dep) for x in (KILIT.get((m["Div"], tk)) or {}).get("eksik", [])]
     if eks:
         parca.append("<h3 class='ms-h'>Eksikler</h3><ul class='ms-liste'>" + "".join(
@@ -9202,11 +9218,26 @@ def gunun_maclari(havuz, detay, simdi):
                 taraf = [m.get("oran", {}).get(("home_draw_away", "full_time", None, x)) for x in ("home", "draw", "away")]
                 ih = ""
                 if all(taraf):
-                    p1, px, p2 = arindir(taraf)
-                    ih = f"<span class='ihtimal'>1 %{100 * p1:.0f} · X %{100 * px:.0f} · 2 %{100 * p2:.0f}</span>"
+                    pp = arindir(taraf)
+                    en_ = max(range(3), key=lambda i_: pp[i_])
+                    ih = ("<span class='ihtimal'>" + "".join(
+                        f"<b class='kutu{' en' if i_ == en_ else ''}'><small>{ad_}</small>%{100 * pp[i_]:.0f}</b>"
+                        for i_, ad_ in enumerate(("1", "X", "2"))) + "</span>")
+                hk_ = hakem_karti(m, detay)
+                if hk_ and hk_[1] is not None and hk_[2]:
+                    sn_ = "kotu" if hk_[1] >= 1.1 * hk_[2] else "iyi" if hk_[1] <= 0.9 * hk_[2] else ""
+                    hcip = (f"<span class='cip {sn_}'>Hakem {e(hk_[0])} · {hk_[1]:.1f} kart</span>")
+                elif hk_:
+                    hcip = f"<span class='cip'>Hakem {e(hk_[0])}</span>"
+                else:
+                    hcip = "<span class='cip soluk'>Hakem açıklanmadı</span>"
+                haber_ = onemli_istihbarat(m, 2)
+                hb = ("<ul class='haber-kisa'>" + "".join(
+                    f"<li><span class='cip orta'>{e(tr_)}</span> {e(oz_)}" + (f" <small>({e(et_)})</small>" if et_ else "")
+                    + "</li>" for tr_, oz_, et_ in haber_) + "</ul>") if haber_ else ""
                 satir.append(f"<li class='gun-mac' data-bas='{baslama_ms(m)}'><span class='saat'>{e(m['Time'])}"
-                             f"<span class='durum'></span></span><span class='takimlar mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - "
-                             f"{e(m['AwayTeam'])}<small>{e(hakem_kisa(m, detay))}</small></span>{ih}</li>")
+                             f"<span class='durum'></span></span><span class='takimlar'><span class='mac-ac' data-mac='{mac_no(m)}' role='button' tabindex='0'>{e(m['HomeTeam'])} - "
+                             f"{e(m['AwayTeam'])}</span><span class='cipler-s'>{hcip}</span>{hb}</span>{ih}</li>")
             ic.append(f"<div class='lig-blok'><h4>{e(LIGLER.get(l, l))} <small>{len(satir)} maç</small></h4>"
                       f"<ul class='gun-liste'>{''.join(satir)}</ul></div>")
         parca.append(f"<section><h2>{ad_} <small>{g:%d.%m.%Y}, {toplam} maç</small></h2>{''.join(ic)}</section>")
@@ -9298,9 +9329,9 @@ def sonuc_verisi(ham, bugun):
 
 STIL = """
 :root{color-scheme:light;
- --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
+ --zemin:#F6F1E8;--yuzey:#FFFDF9;--yuzey2:#F5EFE5;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
  --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
- --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(239,230,212,.86);
+ --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(246,241,232,.9);
  --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
@@ -9516,6 +9547,23 @@ nav button{transition:background .2s,color .2s,box-shadow .2s}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
+/* kutucuklar (kullanıcı isteği, 20.12: puan durumundaki G/B/M kutuları gibi) */
+.cipler-s{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.cip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;font:600 12px/1.5 var(--govde);
+ background:var(--yuzey2);color:var(--metin2);border:1px solid var(--cizgi)}
+.cip.iyi{background:var(--iyi-z);color:var(--iyi);border-color:transparent}
+.cip.kotu{background:var(--kotu-z);color:var(--kotu);border-color:transparent}
+.cip.orta{background:var(--orta-z);color:var(--orta);border-color:transparent}
+.cip.soluk{font-weight:500;color:var(--soluk)}
+ul.haber-kisa{list-style:none;padding:0;margin:6px 0 0}
+ul.haber-kisa li{font-size:13px;font-weight:400;line-height:1.45;margin:3px 0;color:var(--metin2)}
+div.haber-kisa{margin:8px 0}
+.ihtimal{display:inline-flex;gap:4px}
+.ihtimal .kutu{display:inline-flex;flex-direction:column;align-items:center;min-width:46px;padding:3px 6px;border-radius:8px;
+ background:var(--yuzey2);font-size:13.5px;line-height:1.2;color:var(--metin2)}
+.ihtimal .kutu small{font-size:10.5px;font-weight:600}
+.ihtimal .kutu.en{background:var(--vurgu);color:var(--ana-yazi)}
+.ihtimal .kutu.en small{color:var(--ana-yazi);opacity:.85}
 .gun-not{margin:14px 2px 0}
 .lig-blok h4{margin:18px 0 4px;font-size:15.5px;font-weight:650}.lig-blok:first-of-type h4{margin-top:6px}
 .lig-blok h4 small{font-weight:500;margin-left:4px}
@@ -13931,7 +13979,9 @@ def istihbarat_cikar(m, haberler):
 
 def haberleri_topla(havuz, klasor):
     """Her maç için Türkçe, büyük lig ve Avrupa maçlarında ayrıca İngilizce haber tarar."""
-    maclar = list(dict.fromkeys((m["HomeTeam"], m["AwayTeam"]) for m, _ in havuz))[:40]
+    # önce Süper Lig, 5 büyük lig ve Avrupa kupaları, sonra başlama saati (her maçın istihbaratı için öncelik)
+    maclar = list(dict.fromkeys((m["HomeTeam"], m["AwayTeam"]) for m, _ in
+                                sorted(havuz, key=lambda x: (x[0]["Div"] not in BUYUK + AVRUPA, baslama_ms(x[0])))))[:40]
     onemli = {(m["HomeTeam"], m["AwayTeam"]) for m, _ in havuz if m["Div"] in BUYUK + AVRUPA}
     isler_ = [(mac, "tr") for mac in maclar] + [(mac, "en") for mac in maclar if mac in onemli]
     with ThreadPoolExecutor(6) as is_havuzu:
@@ -13962,6 +14012,22 @@ def istihbarat_uyarilari(m, s):
         elif x["yon"] < 0 and x["takim"] is not None and x["takim"] in (taraf, gol_takimi):
             uyari.append(f"Haber ({x['tur']}): {takim[x['takim']]} aleyhine: “{x['baslik']}”.{yeni}")
     return uyari[:2]
+
+
+_ETKI_TR = {"ev_zayif": "ev sahibini zayıflatır", "dep_zayif": "deplasmanı zayıflatır", "ev_guclu": "ev sahibini güçlendirir",
+            "dep_guclu": "deplasmanı güçlendirir", "gol_artar": "gol artabilir", "gol_azalir": "gol azalabilir"}
+
+
+def onemli_istihbarat(m, en_fazla=3):
+    """Kullanıcı isteği (20.12): her maç için haberlerdeki önemli bilgi, kısa: yapay zekanın haberlerden çıkardığı
+    yüksek ve orta güvenli bulgular (eksik, ceza, rotasyon, hoca, kriz, motivasyon...). [(tür, cümle, etki)]"""
+    yz = YZ_BULGU.get(mac_no(m))
+    v = []
+    for b in (yz[0] if yz else []):
+        if str(b.get("guven", "")).startswith(("yüksek", "orta")) and b.get("ozet") and b.get("tur") != "diğer":
+            v.append((str(b.get("tur", "")), str(b["ozet"]).strip(), _ETKI_TR.get(str(b.get("etki", "")), "")))
+    v.sort(key=lambda x: 0 if x[0] in ("sakatlık", "ceza", "rotasyon", "kriz", "hoca") else 1)
+    return v[:en_fazla]
 
 
 def istihbarat_html(m):
@@ -14954,7 +15020,7 @@ def calistir(a):
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
-<meta name="theme-color" content="#EFE6D4"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#F6F1E8"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'"><link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_)document.documentElement.dataset.tema=T_;if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
@@ -14984,7 +15050,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202000"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202006"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
