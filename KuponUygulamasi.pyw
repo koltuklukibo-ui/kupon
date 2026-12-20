@@ -232,7 +232,8 @@ def oyuncu_ozeti(oyuncular):
         n = dk / 90
         xg90 = (float(p.get("expected_goals") or 0) + 5 * ON_XG.get(p["element_type"], 0.1)) / (n + 5)
         sure = min(90, dk / ilk)
-        sonuc.append({"ad": p["web_name"], "mevki": MEVKI.get(p["element_type"], "oyuncu"), "sure": sure,
+        sonuc.append({"ad": p["web_name"], "tam": f"{p.get('first_name') or ''} {p.get('second_name') or ''}".strip(),
+                      "id": p.get("id"), "mevki": MEVKI.get(p["element_type"], "oyuncu"), "sure": sure,
                       "pay": xg90 / (takim_xg / mac), "gol": p.get("goals_scored") or 0,
                       "xg": float(p.get("expected_goals") or 0),
                       "ilk": ilk, "mac": round(mac), "penalti": p.get("penalties_order") == 1,
@@ -7247,6 +7248,139 @@ def puan_sekmesi(ham):
             + (govde or "<p>Gösterilecek lig yok.</p>") + "</section>")
 
 
+# ---- İddaa oyuncu pazarları (maç ayrıntısı): "gol atar" (2_12) ve "ilk golü atar" (2_3) ile oyuncu modelimiz ----
+OYUNCU_IDDAA = {}   # (maç no, FPL oyuncu kimliği) -> {"o12": İddaa gol atar oranı, "p": model ihtimali, "o3", "p3"}
+OYUNCU_KARNE = {}   # "n", "isabet", "p", "don", "deg_n", "deg_don"
+FPL_FIKSTUR = "https://fantasy.premierleague.com/api/fixtures/"
+
+
+def _kisi_ad(s):
+    s = unicodedata.normalize("NFKD", str(s).lower().translate(str.maketrans({"ı": "i", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "æ": "ae"})))
+    return [w for w in re.sub(r"[^a-z ]", " ", "".join(c for c in s if not unicodedata.combining(c))).split() if len(w) > 1]
+
+
+def _oyuncu_bul(ad_i, adaylar):
+    """İddaa'daki oyuncu adı -> modeldeki aday (iki takımın oyuncuları arasından tek ve kesin eşleşme)."""
+    t = set(_kisi_ad(ad_i))
+    if not t:
+        return None
+    puan = []
+    for x in adaylar:
+        o = x[0]
+        web, tam = _kisi_ad(o["ad"]), _kisi_ad(o.get("tam", ""))
+        soy = web[-1] if web else None
+        if not soy or soy not in t:
+            continue
+        ortak = len(t & set(tam + web))
+        puan.append((ortak + (2 if tam and tam[0] in t else 0), x))
+    puan.sort(key=lambda z: -z[0])
+    if not puan or (len(puan) > 1 and puan[1][0] == puan[0][0]):
+        return None
+    return puan[0][1]
+
+
+def oyuncu_iddaa(havuz, detay, simdi, klasor):
+    """Premier Lig maçlarında İddaa'nın oyuncu gol oranlarını modelimizle karşılaştırır, kaydeder, sonuçlananları
+    karneye işler. Model: oyuncunun bu sezonki xG payı × takımın bu maçtaki piyasa gol beklentisi × süresi
+    (2026/27 sınaması: ilk 11'de başlayan 648 tahminde %11 dedi, %10'u gol attı)."""
+    OYUNCU_IDDAA.clear()
+    satir, ilk_satir, eslesmeyen = [], [], 0
+    for m, _ in havuz:
+        if m["Div"] != "E0":
+            continue
+        ayr = IDDAA_AYR.get(mac_no(m)) or {}
+        g12 = {k.split("|", 2)[2]: v for k, v in ayr.items() if k.startswith("2_12|") and v and v > 1.01}
+        g3 = {k.split("|", 2)[2]: v for k, v in ayr.items() if k.startswith("2_3|") and v and v > 1.01}
+        bek = piyasa_beklentisi(m)
+        if not g12 or not bek:
+            continue
+        adaylar = [(o, lam, takim) for takim, lam in zip((m["HomeTeam"], m["AwayTeam"]), bek)
+                   for o in detay.oyuncu_aday.get(takim, [])]
+        for ad_i, oran in g12.items():
+            x = _oyuncu_bul(ad_i, adaylar)
+            if not x:
+                eslesmeyen += 1
+                continue
+            o, lam, takim = x
+            hiz = lam * o["pay"] * o["sure"] / 90
+            p = min(0.8, 1 - math.exp(-hiz))
+            p3 = hiz / sum(bek) * (1 - math.exp(-sum(bek)))
+            o3 = g3.get(ad_i)
+            OYUNCU_IDDAA[(mac_no(m), o.get("id"))] = {"o12": oran, "p": p, "o3": o3, "p3": p3}
+            satir.append((p * oran, m, o, oran, p))
+            if o3:
+                ilk_satir.append((p3 * o3, m, o, o3, p3))
+    # kayıt ve karne (FPL'in maç istatistiğindeki gol atan oyuncu listesiyle sonuçlanır)
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "oyuncu_kayit.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for (no_, oid), v in OYUNCU_IDDAA.items():
+        m = next((mm for mm, _ in havuz if mac_no(mm) == no_), None)
+        if m is None or oid is None:
+            continue
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        if simdi < bas:  # maç başladıktan sonraki oran sayılmaz
+            kayit[f"{m['Date']}|{m['HomeTeam']}|{m['AwayTeam']}|{oid}"] = [round(v["o12"], 2), round(v["p"], 4), None]
+    if not klasor and any(v[2] is None for v in kayit.values()):
+        try:
+            fik = json.loads(indir(FPL_FIKSTUR, klasor, 2))
+            fpl = json.loads(indir(FPL, klasor, 2))
+            tad = {t["id"]: FPL_AD.get(t["name"], t["name"]) for t in fpl["teams"]}
+            biten = {}
+            for f in fik:
+                if not f.get("finished") or not f.get("kickoff_time"):
+                    continue
+                gun = datetime.fromisoformat(f["kickoff_time"].replace("Z", "+00:00")).astimezone(TR).strftime("%d/%m/%Y")
+                golcu = {e_["element"] for st in f.get("stats") or [] if st.get("identifier") == "goals_scored"
+                         for yan in ("h", "a") for e_ in st.get(yan) or []}
+                biten[(gun, tad.get(f["team_h"]), tad.get(f["team_a"]))] = golcu
+            for a_, v in kayit.items():
+                if v[2] is None:
+                    gun, ev, dep, oid = a_.split("|")
+                    if (gun, ev, dep) in biten:
+                        v[2] = int(int(oid) in biten[(gun, ev, dep)])
+        except Exception as h:
+            print(f"Oyuncu karnesi sonuçları alınamadı: {type(h).__name__}")
+    sinir = (simdi - timedelta(days=200)).date()
+    kayit = {a_: v for a_, v in kayit.items() if (tarih(a_.split("|")[0]) or simdi.date()) >= sinir}
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    sonuc_ = [v for v in kayit.values() if v[2] is not None]
+    OYUNCU_KARNE.clear()
+    if sonuc_:
+        deg = [v for v in sonuc_ if v[0] * v[1] >= 1.05]
+        OYUNCU_KARNE.update(n=len(sonuc_), isabet=sum(v[2] for v in sonuc_) / len(sonuc_),
+                            p=statistics.mean(v[1] for v in sonuc_), don=sum(v[0] * v[2] for v in sonuc_) / len(sonuc_),
+                            deg_n=len(deg), deg_don=sum(v[0] * v[2] for v in deg) / len(deg) if deg else 0)
+    if not klasor:
+        ad12 = IDDAA_PAZAR_ADLARI.get("2_12", "?").split(" | ")[0]
+        ad3 = IDDAA_PAZAR_ADLARI.get("2_3", "?").split(" | ")[0]
+        kodlar = Counter(k.split("|")[0] for v in IDDAA_AYR.values() for k in v)
+        print("İddaa ayrıntı pazar adları (kod, maç-seçenek sayısı): " + "; ".join(
+            f"{k} {IDDAA_PAZAR_ADLARI.get(k, '?').split(' | ')[0]} ({n})" for k, n in kodlar.most_common(80)))
+        for ad_, liste in ((f"2_12 '{ad12}'", satir), (f"2_3 '{ad3}'", ilk_satir)):
+            if not liste:
+                print(f"Oyuncu pazarı {ad_}: Premier Lig maçında oran yok")
+                continue
+            ip_ = [1 / x[3] for x in liste]
+            mp_ = [x[4] for x in liste]
+            iliski = statistics.correlation(ip_, mp_) if len(liste) > 2 and len(set(mp_)) > 1 else float("nan")
+            print(f"Oyuncu pazarı {ad_} (Premier Lig): {len(liste)} oyuncu eşleşti, {eslesmeyen} eşleşmedi; İddaa ham "
+                  f"ihtimali ort. %{100 * statistics.mean(ip_):.1f}, model %{100 * statistics.mean(mp_):.1f}, ilişki {iliski:.2f}; "
+                  f"model × İddaa oranı ort. {statistics.mean(x[0] for x in liste):.3f}, 1.05 üstü "
+                  f"{sum(x[0] >= 1.05 for x in liste)}; en iyiler: " + " | ".join(
+                      f"{m_['HomeTeam']}-{m_['AwayTeam']} {o_['ad']} ({o_['mevki']}): İddaa {od:.2f}, model %{100 * p_:.0f} → {g:.2f}"
+                      for g, m_, o_, od, p_ in sorted(liste, key=lambda z: -z[0])[:6]))
+        if OYUNCU_KARNE:
+            k_ = OYUNCU_KARNE
+            print(f"Oyuncu gol karnesi: {k_['n']} sonuçlanan, model %{100 * k_['p']:.1f} dedi, %{100 * k_['isabet']:.1f} attı; "
+                  f"İddaa oranıyla 100 TL'den {100 * k_['don']:.0f}; modelin değerli dediği {k_['deg_n']} bahiste {100 * k_['deg_don']:.0f}")
+
+
 def oyuncu_sekmesi(havuz, stats, detay):
     e, govde = html.escape, ""
     for m, _ in havuz:
@@ -7263,9 +7397,12 @@ def oyuncu_sekmesi(havuz, stats, detay):
                 temel = f"{takim}, {o['mevki']}; {o['mac']} maçın {o['ilk']} tanesinde ilk 11."
                 if o["supheli"]:
                     temel += " Oynaması şüpheli."
+                io_ = OYUNCU_IDDAA.get((mac_no(m), o.get("id")), {}).get("o12")
                 adaylar_.append(("gol", gol, f"{o['ad']} gol atar", temel
                                  + f" Bu sezon {o['gol']} gol, {o['xg']:.1f} xG. Takımın bu maçta beklenen golü "
-                                 f"{lam:.1f}." + (" Takımın ilk penaltıcısı." if o["penalti"] else "")))
+                                 f"{lam:.1f}." + (" Takımın ilk penaltıcısı." if o["penalti"] else "")
+                                 + (f" İddaa {io_:.2f} veriyor: 100 TL'den {100 * gol * io_:.0f}"
+                                    + (" (değerli)." if gol * io_ >= 1.05 else ".") if io_ else "")))
         if not adaylar_:
             continue
         no = mac_no(m)
@@ -7283,6 +7420,10 @@ def oyuncu_sekmesi(havuz, stats, detay):
             "sıradakilerde %23 dedi, %24'ü attı. Sarı kart tahmini sınamayı geçemediği için kaldırıldı. Bu "
             "bahisler sistemin kuponlarına girmez. Oyuncunun sahaya çıkacağı varsayılır. İddaa oranı değer "
             "sınırının altındaysa oynama.</small></p>"
+            + (f"<p><small><b>İddaa oranıyla karne:</b> {OYUNCU_KARNE['n']} sonuçlanan oyuncu; model %"
+               f"{100 * OYUNCU_KARNE['p']:.0f} dedi, %{100 * OYUNCU_KARNE['isabet']:.0f}'i gol attı; İddaa oranıyla 100 TL'den "
+               f"{100 * OYUNCU_KARNE['don']:.0f}. Modelin değerli dediği {OYUNCU_KARNE['deg_n']} bahiste "
+               f"{100 * OYUNCU_KARNE['deg_don']:.0f}.</small></p>" if OYUNCU_KARNE else "")
             + (govde or "<p>Şu an oyuncu verisi olan Premier Lig maçı yok.</p>") + "</section>")
 
 
@@ -13335,6 +13476,10 @@ def calistir(a):
         iddaa_ayrinti_esle(havuz)
     except Exception as h:
         print(f"İddaa ayrıntısı alınamadı: {type(h).__name__}: {h}")
+    try:
+        oyuncu_iddaa(havuz, detay, simdi, a.klasor)
+    except Exception as h:
+        print(f"İddaa oyuncu pazarı karşılaştırılamadı: {type(h).__name__}: {h}")
     keskin_ = keskin_anahtari() if not a.klasor else ("test" if (Path(a.klasor) / "keskin_UECL.json").exists() else "")
     if keskin_ and not a.klasor:
         ok, bilgi = keskin_dogrula(keskin_)
@@ -13653,7 +13798,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612200201"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612200224"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
