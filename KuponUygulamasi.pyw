@@ -2177,6 +2177,7 @@ def clv(b):
 _IDDAA_SONUC = {}
 DERS_KURAL = set()   # derslerden çıkan kurallar: "rotasyon", "motivasyon", "sakatlık" (kupon_listesi uygular)
 DERS_SAYAC = Counter()
+TANI_DERS = Counter()
 
 
 def iddaa_mac_ozeti(gun, ev, dep):
@@ -2238,6 +2239,10 @@ def ders_cikar(gecmis, simdi):
             oz = iddaa_mac_ozeti(tarih(b["tarih"]), b["ev"], b["dep"])
             t_ = bahis_tarafi(b["ad"]) if kategori(b["ad"]) == 0 else (
                 0 if b["ad"].startswith("Ev sahibi") else 1 if b["ad"].startswith("Deplasman") else None)
+            TANI_DERS["bakılan"] += 1
+            TANI_DERS["maç bulundu"] += bool(oz)
+            TANI_DERS["baskı verisi var"] += bool(oz and oz[0] is not None)
+            TANI_DERS["taraf bahsi"] += t_ is not None
             if oz and t_ is not None:
                 pay, kh, ka = oz
                 takim = (b["ev"], b["dep"])[t_]
@@ -2293,7 +2298,7 @@ def ders_cikar(gecmis, simdi):
     DERS_KURAL.update(k_ for k_ in ("rotasyon", "motivasyon", "sakatlık") if DERS_SAYAC[k_] >= 4)
     if okunan or iddaa_:
         print(f"Ders defteri: {iddaa_} yatan bahsin nedenine İddaa baskı verisiyle bakıldı, {okunan} maçın maç sonu "
-              f"haberi okundu; son 30 gün: {dict(DERS_SAYAC)}; kural: {sorted(DERS_KURAL) or 'yok'}")
+              f"haberi okundu; son 30 gün: {dict(DERS_SAYAC)}; kural: {sorted(DERS_KURAL) or 'yok'}; tanı: {dict(TANI_DERS)}")
 
 
 def ders_defteri_html(gecmis, simdi):
@@ -15410,7 +15415,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202041"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612202046"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
