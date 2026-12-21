@@ -2530,6 +2530,47 @@ def yorumcu_ustunlugu():
     return max(0.0, (t_ - e_) / n) * n / (n + 300), n, t_, e_
 
 
+IDDAA_AD_DUZ = {}  # bahis adı -> çarpan: piyasa ihtimaliyle bu bahis gerçekte ne kadar sık geldi (sınamada işe yararsa)
+
+
+def iddaa_ad_kalibrasyonu(kayit, K=30.0):
+    """Kullanıcı isteği (21.12): "tutma oranı artsın". Kaydedilen İddaa bahislerinde (piyasa ihtimali + sonuç) her bahis
+    adının gerçekte oranından ne kadar sık/seyrek geldiği. Dilim düzeltmesinden sonra kalan fark ölçülür; her ad 30
+    bahislik ön bilgiyle 1'e çekilir, çarpan 0.85-1.15. Önce eski %60'ta öğrenilip sonraki %40'ta sınanır; ancak
+    sınamada log-kayıp azalırsa uygulanır. Döner: (bütün veriden çarpanlar, (eğitim, sınama, binde kazanç, kapsanan))."""
+    tablo = piyasa_kalibrasyonu()
+    sat = []
+    for a, v in kayit.items():
+        if v[3] is None or not v[1]:
+            continue
+        g_ = tarih(a.split("|")[0])
+        if g_:
+            sat.append((g_, a.split("|", 4)[4], min(0.97, max(0.03, kalibre_p(v[1], tablo))), v[3]))
+    if len(sat) < 400:
+        return {}, None
+    sat.sort(key=lambda z: z[0])
+
+    def ogren(v):
+        d = {}
+        for _, ad, p, y in v:
+            x = d.setdefault(ad, [0, 0, 0.0])
+            x[0] += 1; x[1] += y; x[2] += p
+        return {ad: max(0.85, min(1.15, (t_ + K) / (e_ + K))) for ad, (n, t_, e_) in d.items() if n >= 15}
+
+    kes = sat[int(len(sat) * 0.6)][0]
+    eg, te = [z for z in sat if z[0] < kes], [z for z in sat if z[0] >= kes]
+    if len(eg) < 200 or len(te) < 100:
+        return ogren(sat), None
+    c = ogren(eg)
+
+    def ll(p, y):
+        p = min(0.97, max(0.03, p))
+        return -math.log(p if y else 1 - p)
+    l0 = sum(ll(p, y) for _, _, p, y in te)
+    l1 = sum(ll(p * c.get(ad, 1.0), y) for _, ad, p, y in te)
+    return ogren(sat), (len(eg), len(te), 1000 * (l0 - l1) / len(te), sum(ad in c for _, ad, _, _ in te))
+
+
 def piyasa_kalibrasyonu():
     """Kaydedilen binlerce İddaa bahsinden (21.12: 3.633 sonuçlanan) piyasa ihtimalinin dilim dilim gerçekte ne kadar
     tuttuğu. Bulgu: piyasanın %70-80 dediği bahisler %71.9, %60-70 dediği %63.0 tuttu (piyasa %74.6 ve %64.6 demişti);
@@ -8354,6 +8395,7 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
 
 
 DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3 denemede 1)"
+DENGELI2_BASLIK = "Dengeli kupon 2: başka maçlarla 2.5-3.5 oran (hedef: 3 denemede 1)"
 YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
@@ -8524,6 +8566,14 @@ def kupon_listesi(havuz, detay=None):
             p2 = kalibre_p(s[2], tablo_)
             return s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:]
         havuz = [(m, [_k(s) for s in sec]) for m, sec in havuz]
+        if IDDAA_AD_DUZ:  # bahis adına göre (sınamada işe yaradıysa dolu): İddaa'nın sistemli az/çok fiyatladığı bahis
+            def _a(s):
+                c_ = IDDAA_AD_DUZ.get(s[0])
+                if not c_ or s[7] or s[3] in ("korner", "oyuncu", "kart", "takım"):
+                    return s
+                p2 = min(0.97, s[2] * c_)
+                return s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:]
+            havuz = [(m, [_a(s) for s in sec]) for m, sec in havuz]
         if detay is not None and not ARG_KLASOR_TEST():
             print("Piyasa dilim düzeltmesi: " + ", ".join(f"%{100 * a:.0f} civarı x{c:.3f}" for a, c in tablo_))
     if AILE_DUZELTME:  # kendi geçmiş isabetinden öğrenilen tür düzeltmesi (21.12)
@@ -8658,6 +8708,10 @@ def kupon_listesi(havuz, detay=None):
             print(f"Yorumcu kuponu: {sum(len(v) for _, v in yh)} yorumcu destekli bahis ({len(yh)} maç); "
                   + (f"{len(yorumcu_k[2])} bacak, oran {yorumcu_k[1]:.2f}, tutma %{100 * math.exp(yorumcu_k[0]):.0f}"
                      if yorumcu_k else "kurulamadı"))
+    # Kupon karnesi (21.12): 5+ oranlı ek kuponlar 14'te 0 tuttu. Kalan maçlardan ikinci bir 2.5-3.5 oranlı kupon
+    # (en az %25 tutma) daha çok tutan kupon demek; 5+ ek kuponlar ondan sonra kalan maçlarla kurulur
+    dengeli2 = bos(ana_havuz) and en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5)
+    dengeli2 = kaydet(dengeli2 if dengeli2 and math.exp(dengeli2[0]) >= 0.25 else None)
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
               f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
@@ -8692,11 +8746,11 @@ def kupon_listesi(havuz, detay=None):
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
     if detay is not None and not ARG_KLASOR_TEST():
         try:
-            yon_tanisi(tam, havuz, [("rahat", rahat), ("dengeli", dengeli), ("yorumcu", yorumcu_k), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
+            yon_tanisi(tam, havuz, [("rahat", rahat), ("dengeli", dengeli), ("dengeli2", dengeli2), ("yorumcu", yorumcu_k), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
                                     ("sağlam", saglam)] + [("az", k) for _, k in az] + [(b_, k) for b_, k in iddaa_])
         except Exception as h:
             print(f"Yön tanısı yapılamadı: {type(h).__name__}: {h}")
-    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
+    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DENGELI2_BASLIK, dengeli2), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -15602,6 +15656,22 @@ def iddaa_deger(havuz, ham, klasor, simdi):
     except Exception:
         pass
     try:
+        IDDAA_AD_DUZ.clear()
+        c_, sin_ = iddaa_ad_kalibrasyonu(kayit)
+        if sin_:
+            n_e, n_t, kaz_, kap_ = sin_
+            if kaz_ > 0:
+                IDDAA_AD_DUZ.update(c_)
+            dus_ = sorted(c_.items(), key=lambda z: z[1])
+            print(f"İddaa bahis adı kalibrasyonu: eski {n_e} bahiste öğrenildi, sonraki {n_t} bahiste ({kap_} tanesi öğrenilen "
+                  f"adlardan) sınandı: log-kayıp kazancı binde {kaz_:+.2f} → "
+                  + ("uygulanıyor" if kaz_ > 0 else "uygulanmıyor (sınamada işe yaramadı)")
+                  + f"; {len(c_)} bahis adı; gerçekte oranından sık gelenler: "
+                  + ", ".join(f"{a_} x{v_:.2f}" for a_, v_ in dus_[::-1][:8]) + "; seyrek gelenler: "
+                  + ", ".join(f"{a_} x{v_:.2f}" for a_, v_ in dus_[:8]))
+    except Exception as h:
+        print(f"İddaa bahis adı kalibrasyonu yapılamadı: {type(h).__name__}: {h}")
+    try:
         # İddaa'nın gol pazarı fiyatı da skor modelimizin eski kör noktalarını taşıyor mu: modelin fazla gördüğü (R < 1)
         # ve az gördüğü (R > 1) seçeneklerde İddaa'nın payı ayıklanmış ihtimali gerçeğe göre nasıl?
         kn_ = {"fazla": [0, 0, 0.0, 0.0], "az": [0, 0, 0.0, 0.0]}
@@ -17259,7 +17329,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211513"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211521"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
