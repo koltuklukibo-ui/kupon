@@ -7075,6 +7075,28 @@ def yorumcu_karnesi_html():
             "tür ya da gerekçe artık hesaba katılmaz.</p></div>") + iddaa_yazar_karnesi_html()
 
 
+def gol_disi(ad):
+    """Gol sayısına bağlı olmayan bahis (korner, kart, şut, oyuncu): açıklamada gol beklentisi yazılmaz, gol haberi
+    bu bahsi etkilemez. Kullanıcı itirazı (21.12): "İlk yarı korner 4.5 Alt'ın altında neden gol beklentisi yazıyor"."""
+    return ad.startswith("Oyuncu ") or kategori(ad) in (KART, 4)
+
+
+def ozel_ozet(s):
+    """Korner/kart/oyuncu bahsinin kendi gerekçesinden tek kısa cümle."""
+    t_ = s[4] or ""
+    x = re.search(r"\):\s*(.+?);\s*modelin", t_)
+    if x:
+        c = x.group(1)
+        return ("İ" if c[:1] == "i" else c[:1].upper()) + c[1:] + "."
+    x = re.match(r"(.+?) \((.+?)\) bu sezon ilk 11'de (\d+) maçta.*?toplam \d+ (.+?); ilk 11'e göre maç başına ([\d.]+)"
+                 r"(?:, bu maçta rakip gücüne göre ([\d.]+))?", t_)
+    if x:
+        return (f"{x[1]} ilk 11'de; bu sezon ilk 11'e çıktığı maçlarda maç başına {x[5]} {x[4]}"
+                + (f", bu rakibe karşı beklenen {x[6]}" if x[6] else "") + ".")
+    ilk = re.split(r"(?<=[.!?])\s", t_, 1)[0]
+    return ilk[:160]
+
+
 def sade_gerekce(detay, m, s):
     """Kullanıcı isteği (20.12): "uzun yazınca mantıklı olmuyor, anlatabilince oluyor". En çok 3 kısa madde:
     1) bahsin dayandığı tek şey (sayılan bahiste beklenen sayı ve çizgiye uzaklık; taraf bahsinde güç farkı; gol
@@ -7089,6 +7111,8 @@ def sade_gerekce(detay, m, s):
         madde.append(f"Bu maçta yaklaşık {mu:.1f} {birim} bekleniyor; bu bahis için {gerek}"
                      + (f", yani {abs(c - mu):.1f} {birim} pay var." if z > 0 else
                         f". Beklenen çizginin öbür tarafında: riskli."))
+    elif gol_disi(ad):
+        madde.append(ozel_ozet(s))
     elif d and re.fullmatch(r"(İlk yarı )?Karşılıklı gol (Var|Yok)", ad):
         ilk = ad.startswith("İlk yarı")
         top = sum(d[1].values()) or 1.0
@@ -7149,7 +7173,7 @@ def _haber_yonu(ad, etki, taraf):
     if taraf is not None and etki in ("ev_zayif", "dep_zayif", "ev_guclu", "dep_guclu"):
         lehine = {("ev_guclu", 0), ("dep_zayif", 0), ("dep_guclu", 1), ("ev_zayif", 1)}
         return 1 if (etki, taraf) in lehine else -1
-    if etki in ("gol_artar", "gol_azalir"):
+    if etki in ("gol_artar", "gol_azalir") and not gol_disi(ad):
         cok_gol = ad.endswith("Üst") or ad.startswith("Karşılıklı gol Var")
         az_gol = ad.endswith("Alt") or ad.startswith("Karşılıklı gol Yok")
         if cok_gol or az_gol:
@@ -7225,7 +7249,9 @@ def benim_gorusum(detay, m, s):
         aleyhte.insert(0, "kilit eksik bu bahsi zayıflatıyor")
     if not lehte:
         d = mac_dagilimi(detay, m)
-        if d:
+        if gol_disi(ad):
+            lehte.append(ozel_ozet(s).rstrip("."))
+        elif d:
             lehte.append(f"oranlara göre beklenen skor {d[0][0]:.1f}-{d[0][1]:.1f}")
     if aleyhte and sinif == "iyi" and len(aleyhte) >= len(lehte):
         sinif = "orta"
@@ -7834,6 +7860,7 @@ _GOL_SAYIM = ((r"(\d+\.5) (Alt|Üst)", "gol", lambda h, a, x, y: h + a),
 _STAT_SAYIM = ((r"Korner (\d+\.5) (Alt|Üst)", "HC", "AC", "korner", 0.0),
                (r"Sarı kart (\d+\.5) (Alt|Üst)", "HY", "AY", "sarı kart", 0.0),
                (r"Toplam kart (\d+\.5) (Alt|Üst)", "HY", "AY", "kart", 0.3),
+               (r"İlk yarı korner (\d+\.5) (Alt|Üst)", "HC1", "AC1", "ilk yarı korneri", 0.0),
                (r"İsabetli şut (\d+\.5) (Alt|Üst)", "HST", "AST", "isabetli şut", 0.0),
                (r"Ev sahibi korner (\d+\.5) (Alt|Üst)", "HC", None, "korner", 0.0),
                (r"Deplasman korner (\d+\.5) (Alt|Üst)", "AC", None, "korner", 0.0),
@@ -13913,6 +13940,7 @@ def korner_pazarlari_ekle(havuz, ham):
             yeni.append((m, v))
             continue
         pay = _ilk_yari_korner_payi(ham.get(m["Div"], []))
+        STAT_MU[(m["HomeTeam"], m["AwayTeam"], "HC1", "AC1")] = ((e_[0] + d_[0]) * pay, (e_[1] + d_[1]) / 2)
         tam = (_nb_pmf(e_[0], e_[1]), _nb_pmf(d_[0], d_[1]))
         ilk = (_nb_pmf(e_[0] * pay, e_[1]), _nb_pmf(d_[0] * pay, d_[1]))
 
@@ -16243,7 +16271,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210322"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210328"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
