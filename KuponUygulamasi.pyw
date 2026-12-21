@@ -13932,6 +13932,100 @@ def _ilk_yari_korner_payi(maclar):
 
 
 KORNER_EK = Counter()
+MODEL_AGIRLIK = {}  # bahis türü (korner, kart, oyuncu, takım) -> modelimizin ağırlığı (geri kalanı İddaa'nın fiyatı)
+MODEL_KARNE = {}
+
+
+def harman(tur, pm, pi):
+    """Modelimiz ile İddaa'nın fiyatının ağırlıklı ortalaması. Ağırlık, bu türdeki geçmiş bahislerin gerçek sonuçlarından
+    öğrenilir (model_pazar_karnesi): model İddaa'dan isabetliyse artar, değilse azalır; veri azken yarı yarıya."""
+    w = MODEL_AGIRLIK.get(tur, 0.5)
+    return w * pm + (1 - w) * pi
+
+
+def _model_kayit_dosyasi():
+    return veri_klasoru() / "model_pazar.json"
+
+
+def model_pazar_karnesi(ham, simdi):
+    """Korner, kart, oyuncu ve takım istatistik bahislerinin (modelimiz + İddaa) karnesi: kaydedilen her seçeneğin
+    sonucu işlenir; türe göre modelin ve İddaa'nın isabeti (Brier) karşılaştırılır ve modelin ağırlığı buna göre
+    ayarlanır. Kullanıcı isteği (21.12): "mantıklı olanı seç", "ders alsın"."""
+    MODEL_AGIRLIK.clear()
+    MODEL_KARNE.clear()
+    try:
+        kayit = json.loads(_model_kayit_dosyasi().read_text(encoding="utf-8"))
+    except Exception:
+        return
+    gunluk, espn_say = {}, 0
+    for a_, v in kayit.items():
+        if v[4] is not None:
+            continue
+        gun, lig, ev_, dep_, ad = a_.split("|", 4)
+        g_ = tarih(gun)
+        if not g_ or g_ >= simdi.date():
+            continue
+        if v[5] == "oyuncu":
+            if v[6] and espn_say < 40:
+                espn_say += 1
+                x = oyuncu_sonucu({"espn": v[6]})
+                v[4] = None if x is None else int(x)
+            continue
+        if lig not in gunluk:
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+                           if sayi(r.get("FTHG")) is not None}
+        r = gunluk[lig].get((ev_, dep_, g_))
+        if r:
+            x = bahis_sonucu(ad, r)
+            v[4] = None if x is None else int(x)
+    try:
+        _model_kayit_dosyasi().write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+    farklar = {}
+    for v in kayit.values():
+        if v[4] is None:
+            continue
+        farklar.setdefault(v[5], []).append((v[3] - v[4]) ** 2 - (v[2] - v[4]) ** 2)
+        n, t_, bm, bi, don, pm_, pi_ = MODEL_KARNE.get(v[5], (0, 0, 0.0, 0.0, 0.0, 0.0, 0.0))
+        MODEL_KARNE[v[5]] = (n + 1, t_ + v[4], bm + (v[2] - v[4]) ** 2, bi + (v[3] - v[4]) ** 2, don + v[0] * v[4],
+                             pm_ + v[2], pi_ + v[3])
+    for tur, f_ in farklar.items():
+        if len(f_) >= 100:
+            # Brier farkı anlamlıysa: model İddaa'dan isabetliyse ağırlık 0.5'in üstüne, değilse altına (0.2-0.8);
+            # z = ortalama fark / standart hata (tesadüfi farkla ağırlık oynamasın)
+            ort = statistics.mean(f_)
+            se = statistics.pstdev(f_) / math.sqrt(len(f_)) or 1e-9
+            MODEL_AGIRLIK[tur] = 0.5 + 0.1 * max(-3.0, min(3.0, ort / se))
+    if MODEL_KARNE:
+        print("Model pazarları karnesi (sonuçlanan; tuttu, model ort., İddaa ort., 100 TL'den, model ağırlığı): " + "; ".join(
+            f"{tur} {n}: %{100 * t_ / n:.0f}, model %{100 * pm_ / n:.0f}, İddaa %{100 * pi_ / n:.0f}, {100 * don / n:.0f} TL, "
+            f"ağırlık {MODEL_AGIRLIK.get(tur, 0.5):.2f}" for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items()))
+
+
+def model_pazar_kaydet(havuz, simdi):
+    """Model + İddaa bahislerini (ilk görüldükleri oranla) kaydeder; sonuçları model_pazar_karnesi işler."""
+    dosya = _model_kayit_dosyasi()
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    for m, sec in havuz:
+        if baslama_ms(m) / 1000 <= simdi.timestamp():
+            continue
+        for s in sec:
+            if s[3] not in ("korner", "kart", "oyuncu", "takım") or len(s) <= 9 or not s[9] or not 1.2 <= s[1] <= 4.0:
+                continue
+            a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"
+            if a_ not in kayit:
+                kayit[a_] = [round(s[1], 2), round(s[2], 4), round(s[8], 4), round(s[9], 4), None, s[3],
+                             OYUNCU_REF.get((mac_no(m), s[0]))]
+    sinir = simdi.date() - timedelta(days=45)
+    kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def korner_pazarlari_ekle(havuz, ham):
@@ -14000,7 +14094,7 @@ def korner_pazarlari_ekle(havuz, ham):
                 if any(x[0] == ad for x in v) or o < 1.05:
                     continue
                 pi = adil[s_]
-                p = (pm + pi) / 2
+                p = harman("korner", pm, pi)
                 neden = (f"Korner modeli (iki takımın rakip gücüne göre korner eğilimi): {acik}; modelin ihtimali "
                          f"%{100 * pm:.0f}, İddaa'nın oranının gösterdiği %{100 * pi:.0f}.")
                 v.append((ad, o, p, "korner", neden, 4, p, False, pm, pi))
@@ -14115,7 +14209,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             if not kesin:
                 pm *= min(0.95, p_.get("ilk_pay", 0.8))  # ilk 11'e çıkmayabilir
             pi = min(0.97, 0.88 / o)
-            pr = (pm + pi) / 2
+            pr = harman("oyuncu", pm, pi)
             ad = (f"Oyuncu sarı kart: {x.group(1)} görür" if alan == "sari"
                   else f"Oyuncu {ad_tr}: {x.group(1)} {n}+")
             if any(s[0] == ad for s in v):
@@ -14154,7 +14248,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
                 k_ = olusan.get((mac_no(m), s[0]))
                 if k_ and carpan[k_] != 1.0:
                     pi2 = min(0.97, s[9] * carpan[k_])
-                    pr2 = (s[8] + pi2) / 2
+                    pr2 = harman("oyuncu", s[8], pi2)
                     neden2 = re.sub(r"İddaa oranının gösterdiği yaklaşık %\d+", f"İddaa oranının gösterdiği yaklaşık "
                                     f"%{100 * pi2:.0f} (oyuncu pazarının bugünkü payı ölçülerek)", s[4])
                     s = (s[0], s[1], pr2, s[3], neden2, s[5], pr2, s[7], s[8], pi2)
@@ -14219,7 +14313,7 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
             neden = (f"İstatistik modeli (iki takımın rakip gücüne göre {birim} eğilimi): {kimin} için beklenen "
                      f"{mu:.1f} {birim}, gereken en az {n}; modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği "
                      f"yaklaşık %{100 * pi:.0f}.")
-            v.append((ad, o, (pm + pi) / 2, "takım", neden, 4, (pm + pi) / 2, False, pm, pi))
+            v.append((ad, o, harman("takım", pm, pi), "takım", neden, 4, harman("takım", pm, pi), False, pm, pi))
             IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}||MBS", 1) or 1)
             IDDAA_P[(mn, ad)] = pi
             olusan[(mn, ad)] = kod
@@ -14241,7 +14335,7 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
             if k_ and carpan[k_] != 1.0:
                 pi2 = min(0.97, s[9] * carpan[k_])
                 neden2 = re.sub(r"yaklaşık %\d+\.", f"yaklaşık %{100 * pi2:.0f} (pazarın bugünkü payı ölçülerek).", s[4])
-                s = (s[0], s[1], (s[8] + pi2) / 2, s[3], neden2, s[5], (s[8] + pi2) / 2, s[7], s[8], pi2)
+                s = (s[0], s[1], harman("takım", s[8], pi2), s[3], neden2, s[5], harman("takım", s[8], pi2), s[7], s[8], pi2)
                 IDDAA_P[(mac_no(m), s[0])] = pi2
             v2.append(s)
         son.append((m, v2))
@@ -14331,7 +14425,7 @@ def kart_cizgileri_ekle(havuz):
                     ad = f"Toplam kart {c_} {taraf}"
                     if any(s[0] == ad for s in v) or o_ < 1.05:
                         continue
-                    p = (pm + pi) / 2
+                    p = harman("kart", pm, pi)
                     neden = (f"Kart modeli (takımların kart ve faul eğilimi, hakem, maçın dengesi): bu maçta beklenen "
                              f"{mu:.1f} kart (kırmızı 2 sayılır), çizgi {c_}; modelin ihtimali %{100 * pm:.0f}, İddaa'nın "
                              f"oranının gösterdiği %{100 * pi:.0f}.")
@@ -16106,6 +16200,11 @@ def calistir(a):
         print(f"Oran hareketi kaydı yapılamadı: {type(h).__name__}: {h}")
     try:  # kârlı İddaa kart bahisleri kuponlara girer (kullanıcı kararı)
         havuz = kart_secenekleri_ekle(havuz)
+        if not a.klasor:
+            try:
+                model_pazar_karnesi(ham, simdi)
+            except Exception as h_:
+                print(f"Model pazarları karnesi yapılamadı: {type(h_).__name__}: {h_}")
         havuz = kart_cizgileri_ekle(havuz)
         try:
             havuz = korner_pazarlari_ekle(havuz, ham)
@@ -16125,6 +16224,11 @@ def calistir(a):
                       f"oyuncu alanları {adlar_}; {dict(OYUNCU_EK)}")
         except Exception as h_:
             print(f"Oyuncu pazarları eklenemedi: {type(h_).__name__}: {h_}")
+        if not a.klasor:
+            try:
+                model_pazar_kaydet(havuz, simdi)
+            except Exception as h_:
+                print(f"Model pazarları kaydedilemedi: {type(h_).__name__}: {h_}")
         if KART_FIRSAT:
             print(f"Kart bahsi: {len(KART_FIRSAT)} kârlı İddaa kart bahsi seçeneklere eklendi")
     except Exception as h:
@@ -16459,7 +16563,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210407"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210413"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
