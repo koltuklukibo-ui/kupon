@@ -2420,6 +2420,70 @@ def aile_duzeltmesi_ogren(gecmis, simdi):
             for k, (c, n, t_, bek) in sorted(AILE_DUZELTME.items())))
 
 
+GECMIS_SINAMA = {}  # (strateji, oran bandı) -> (kupon, tutan, beklenen): geriye dönük kupon sınaması
+
+
+def kupon_geriye_sinama(kayit):
+    """Kullanıcı isteği (21.12): "ne yapıp edip tutturma oranını artır, elle tutulur bir şey ver". Kaydedilmiş binlerce
+    sonuçlanmış İddaa bahsiyle (maç öncesi piyasa ihtimali ve İddaa oranı) her gün için kuponlar yeniden kurulur:
+    hangi oran bandı ve hangi seçim kuralı gerçekte en sık tutturuyor? Her gün maçları çakışmayan 2 kupon; bacak
+    başına bir maç. Kurallar: (A) en yüksek ihtimal çarpımı (ana kupondaki yöntem); (B) A + yalnız fiyatı iyi bacaklar
+    (ihtimal × İddaa oranı ≥ 0.88); (C) A + yalnız %55+ bacaklar; (D) B + C. Sonuç günlüğe ve sayfaya yazılır;
+    canlıda kullanılacak kural buradan seçilir."""
+    GECMIS_SINAMA.clear()
+    gun_ = {}
+    for a, v in kayit.items():
+        if v[3] is None or not v[0] or v[0] < 1.12 or not v[1]:
+            continue
+        gun, lig, ev_, dep_, bahis = a.split("|", 4)
+        if bahis.startswith(("Oyuncu", "Ev sahibi şut", "Deplasman şut", "Maçta toplam")):
+            continue
+        gun_.setdefault(gun, {}).setdefault((lig, ev_, dep_), []).append((bahis, v[0], v[1], v[3], v[2] or 1))
+    kurallar = {"A": lambda b: True, "B": lambda b: b[2] * b[1] >= 0.88, "C": lambda b: b[2] >= 0.55,
+                "D": lambda b: b[2] * b[1] >= 0.88 and b[2] >= 0.55}
+    bantlar = {"1.5-2.3": (1.5, 2.3), "2.5-3.5": (2.5, 3.5), "5-10": (5.0, 10.0)}
+    for gun, maclar in gun_.items():
+        if len(maclar) < 6:
+            continue
+        for kr, kosul in kurallar.items():
+            for bn, (lo, hi) in bantlar.items():
+                kullanilan = set()
+                for _ in range(2):
+                    aday = []
+                    for mk, bahisler in maclar.items():
+                        if mk in kullanilan:
+                            continue
+                        v = sorted((b for b in bahisler if kosul(b) and b[1] <= hi), key=lambda b: -b[2] * b[1])[:3]
+                        aday += [(mk, b) for b in v]
+                    # adaylar fiyat kalitesine göre (ihtimal × oran): yüksek bantta orta oranlı bacaklar da aday olsun
+                    aday = sorted(aday, key=lambda x: -x[1][2] * x[1][1])[:20 if hi > 4 else 26]
+                    en = None
+                    for n in ((2, 3, 4) if hi > 4 else (2, 3)):
+                        for c in itertools.combinations(aday, n):
+                            if len({mk for mk, _ in c}) < n:
+                                continue
+                            o_ = math.prod(b[1] for _, b in c)
+                            if not lo <= o_ <= hi or any(b[4] > n for _, b in c):
+                                continue
+                            p_ = math.prod(b[2] for _, b in c)
+                            if en is None or p_ > en[0]:
+                                en = (p_, c)
+                    if not en:
+                        break
+                    kullanilan |= {mk for mk, _ in en[1]}
+                    x = GECMIS_SINAMA.setdefault((kr, bn), [0, 0, 0.0, 0, 0.0])
+                    x[0] += 1
+                    x[1] += all(b[3] for _, b in en[1])
+                    x[2] += en[0]
+                    x[3] += len(en[1])
+                    x[4] += math.prod(b[1] for _, b in en[1])
+    if GECMIS_SINAMA:
+        gunler = len([g for g, m in gun_.items() if len(m) >= 6])
+        print(f"Geriye dönük kupon sınaması ({gunler} gün, günde 2 kupon; tuttu/kupon, beklenen, ort. maç, ort. oran): "
+              + " | ".join(f"{kr}{bn}: {t_}/{n} (%{100 * t_ / n:.0f}; beklenen %{100 * e_ / n:.0f}; {mm / n:.1f} maç; "
+                           f"oran {oo / n:.1f})" for (kr, bn), (n, t_, e_, mm, oo) in sorted(GECMIS_SINAMA.items())))
+
+
 def piyasa_kalibrasyonu():
     """Kaydedilen binlerce İddaa bahsinden (21.12: 3.633 sonuçlanan) piyasa ihtimalinin dilim dilim gerçekte ne kadar
     tuttuğu. Bulgu: piyasanın %70-80 dediği bahisler %71.9, %60-70 dediği %63.0 tuttu (piyasa %74.6 ve %64.6 demişti);
@@ -15395,6 +15459,10 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
+    try:
+        kupon_geriye_sinama(kayit)
+    except Exception as h:
+        print(f"Geriye dönük kupon sınaması yapılamadı: {type(h).__name__}: {h}")
     n_ = IDDAA_KARNE.get("genel", (0,))[0]
     if n_:
         n, t, e, don, edon = IDDAA_KARNE["genel"]
@@ -17030,7 +17098,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211410"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211420"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
