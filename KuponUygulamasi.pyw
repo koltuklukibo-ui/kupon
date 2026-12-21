@@ -5262,6 +5262,71 @@ def kategori(ad):
     return 0
 
 
+def alt_benzeri(ad):
+    """Az olsun diyen bahis (… Alt, karşılıklı gol Yok): kuponda bunların hepsi aynı yöne oynamasın diye sayılır."""
+    return ad.endswith(" Alt") or ad.endswith("gol Yok")
+
+
+def ust_benzeri(ad):
+    return ad.endswith(" Üst") or ad.endswith("gol Var")
+
+
+def alt_siniri(n):
+    """Kullanıcı itirazı (21.12): "neredeyse ful Alt oynuyor". Çok bacaklı kuponda Alt yönlü bahis en fazla yarısı
+    (yukarı yuvarlanır): aynı yöndeki bacaklar aynı hatayı paylaşır (ör. gün boyu golü az gören bir sapma)."""
+    return n if n <= 1 else (n + 1) // 2
+
+
+MODEL_SAPMA = {}  # (kategori, yön) -> bugünkü adaylarda modelin (ve sezonun) piyasadan ortalama farkı: ayıklanır
+GOL_SAPMA = [0.0]  # bugünkü maçlarda rakip gücü modelinin toplam gol beklentisi − oranların gol beklentisi (ortalama)
+
+
+def model_sapmasi_ayikla(havuz, detay):
+    """Kullanıcı itirazı (21.12): "neredeyse ful Alt oynuyor; onlarca bahis var, bir tanesine takılmış". Nedeni:
+    kontrollerin çoğu (onay, kaynak uyumu, "kendi hesabımız zor buluyor") modelin ve sezon sıklığının oranlardan
+    düşük olmamasını istiyor. Model gün boyu bütün maçlarda golü oranlardan az görünce her Üst bahsi elenir, Alt kalır.
+    Gerçek sonuçlar oranları haklı çıkarıyor (kaydedilen 900 İddaa Alt/Üst bahsinde Alt %46.6 tuttu, oranlar %46.7
+    demişti). Bu yüzden her bahis ailesinde (tür × yön) modelin ve sezonun bugünkü ortalama farkı ayıklanır: maçlar
+    arasındaki göreli fark (bu maçta golü daha az görüyor) kalır, herkese aynı yönde kayan genel eğilim gider."""
+    MODEL_SAPMA.clear()
+    fark = {}
+    for m, sec in havuz:
+        for s in sec:
+            if s[7] or len(s) <= 9 or not s[9]:
+                continue
+            yon = "Alt" if alt_benzeri(s[0]) else "Üst" if ust_benzeri(s[0]) else None
+            if yon:
+                fark.setdefault((s[5], yon), []).append((s[8] - s[9], s[6] - s[9]))
+    for k, v in fark.items():
+        if len(v) >= 8:
+            MODEL_SAPMA[k] = (max(-0.10, min(0.10, sum(x for x, _ in v) / len(v))),
+                              max(-0.10, min(0.10, sum(y for _, y in v) / len(v))), len(v))
+    gl = []
+    for m, _ in havuz:
+        l_ = (detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"])) or (None, None))[1]
+        pl = piyasa_beklentisi(m) if m.get("oran") else None
+        if l_ and pl:
+            gl.append(sum(l_) - sum(pl))
+    GOL_SAPMA[0] = max(-0.5, min(0.5, sum(gl) / len(gl))) if len(gl) >= 5 else 0.0
+    yeni = []
+    for m, sec in havuz:
+        v = []
+        for s in sec:
+            yon = "Alt" if alt_benzeri(s[0]) else "Üst" if ust_benzeri(s[0]) else None
+            d = MODEL_SAPMA.get((s[5], yon)) if yon else None
+            if d and not s[7] and len(s) > 9:
+                s = s[:6] + (min(0.99, max(0.01, s[6] - d[1])), s[7], min(0.99, max(0.01, s[8] - d[0]))) + s[9:]
+            v.append(s)
+        yeni.append((m, v))
+        detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
+    ad_ = {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}
+    print("Modelin bugünkü genel eğilimi (ayıklandı; model − oran, sezon − oran, puan): "
+          + (", ".join(f"{ad_.get(k[0], k[0])} {k[1]} {100 * a:+.1f}/{100 * b:+.1f} ({n})"
+                       for k, (a, b, n) in sorted(MODEL_SAPMA.items())) or "yeterli aday yok")
+          + f"; toplam gol beklentisi farkı {GOL_SAPMA[0]:+.2f}")
+    return yeni
+
+
 def onayli(s):
     """Üç kontrol: oran, model ve sezon geçmişi aynı yönde mi?"""
     if s[7]:  # kart, korner, şut: yalnızca geçmiş var
@@ -5334,7 +5399,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
     min_mac = max(2, min(min_mac, len(havuz)))  # maçın az olduğu günlerde kupon boş kalmasın
     # hız için en umutlu 16 maç
     havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:16]
-    durum = {(0, 0, (0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
+    durum = {(0, 0, (0, 0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
     for m, secenekler in havuz:
         uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max and s[2] >= p_min
                             and iddaa_mbs(m, s) <= max_mac])
@@ -5353,7 +5418,8 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 tahmini = secenek[7] and (mac_no(m), secenek[0]) not in IDDAA
                 if t > ust or sayac[c] >= lim_ or (tahmini and sayac[5] >= tah_sinir):
                     continue
-                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(tahmini),)
+                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(tahmini),
+                                                                             sayac[6] + alt_benzeri(secenek[0]))
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
                 # değer: tutma ihtimali yerine beklenen dönüş (ihtimal × oran): oranı gerçek ihtimalinden cömert
                 # bahisler ve az maç seçilir (her maç payı yeniden keser)
@@ -5362,7 +5428,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
     sonuc = [(c, v) for (k, _, c), v in durum.items() if k >= min_mac and alt <= v[1] <= ust
-             and all(iddaa_mbs(m, s) <= k for m, s in v[2])]  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
+             and all(iddaa_mbs(m, s) <= k for m, s in v[2]) and c[6] <= alt_siniri(k)]  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
     if max_mac >= 3:
         sonuc = [x for x in sonuc if x[0][KART]] or sonuc
     if not sonuc:
@@ -7659,10 +7725,12 @@ def saglam_kupon(havuz, adet=5):
             adaylar_.append((m, sorted(uygun, key=lambda s: -s[2])))
     sec, sayac = [], {}
     for m, uygun in sorted(adaylar_, key=lambda x: -x[1][0][2]):
-        s = next((s for s in uygun if sayac.get(s[5], 0) < 2 and not (s[7] and sayac.get("tah", 0) >= 1)), None)
+        s = next((s for s in uygun if sayac.get(s[5], 0) < 2 and not (s[7] and sayac.get("tah", 0) >= 1)
+                  and not (alt_benzeri(s[0]) and sayac.get("alt", 0) >= alt_siniri(adet))), None)
         if s:
             sec.append((m, s))
             sayac[s[5]] = sayac.get(s[5], 0) + 1
+            sayac["alt"] = sayac.get("alt", 0) + alt_benzeri(s[0])
             sayac["tah"] = sayac.get("tah", 0) + bool(s[7])
         if len(sec) == adet:
             break
@@ -7893,14 +7961,19 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
                 elenen["yorumcular ters"] += 1
                 continue
             v.append((m, s, len({x[2] for x in yd})))
-        if v:
-            aday.append(max(v, key=lambda x: (min(x[2], 2), round(x[1][2] * x[1][1], 2), x[1][2])))
-    aday = sorted(aday, key=lambda x: (-min(x[2], 2), -x[1][2]))[:14]
+        for grup in (True, False):  # maç başına en iyi Alt yönlü ve en iyi öbür bahis (kuponda Alt sınırı için)
+            g_ = [x for x in v if alt_benzeri(x[1][0]) == grup]
+            if g_:
+                aday.append(max(g_, key=lambda x: (min(x[2], 2), round(x[1][2] * x[1][1], 2), x[1][2])))
+    aday = sorted(aday, key=lambda x: (-min(x[2], 2), -x[1][2]))[:18]
     en = None
     for n in (1, 2, 3):
         for c in itertools.combinations(aday, n):
+            if len({mac_no(m) for m, _, _ in c}) < n:
+                continue
             oran = math.prod(s[1] for _, s, _ in c)
-            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c):
+            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c) \
+                    or sum(alt_benzeri(s[0]) for _, s, _ in c) > alt_siniri(n):
                 continue
             p = math.prod(s[2] for _, s, _ in c)
             k_ = (round(p, 2), sum(d for *_, d in c), p * oran)
@@ -7935,6 +8008,18 @@ def az_kayip(havuz):
     tek = [x for x in en if iddaa_mbs(*x) <= 1][:1]  # İddaa'da tek oynanabilmeli (MBS 1)
     liste = [("Az kayıplı: tek maç", kupon(tek) if tek else None)]
     ikili = [x for x in en if x not in tek and iddaa_mbs(*x) <= 2][:2]
+    if len(ikili) == 2 and all(alt_benzeri(s[0]) for _, s in ikili):
+        # ikisi de Alt yönlü olmasın (21.12): ikinci maç için Alt olmayan en az kayıplı seçenek
+        ikinci_ = []
+        for m, secenekler in havuz:
+            if mac_no(m) in {mac_no(x[0]) for x in tek + ikili[:1]}:
+                continue
+            v = [s for s in secenekler if not s[7] and onayli(s) and 1.25 <= s[1] <= 2.2 and not alt_benzeri(s[0])
+                 and iddaa_mbs(m, s) <= 2]
+            if v:
+                ikinci_.append((m, max(v, key=lambda s: s[2] * s[1])))
+        ikinci_.sort(key=lambda x: (-round(x[1][2] * x[1][1], 3), -x[1][2]))
+        ikili = ikili[:1] + ikinci_[:1]
     if len(ikili) == 2:
         liste.append(("Az kayıplı: 2'li kupon", kupon(ikili)))
     return liste
@@ -8206,14 +8291,19 @@ def degerli_kupon(havuz, detay, alt=3.0, ust=8.0):
                 if yk and len(yk) >= len(yd):
                     continue
             v.append((m, s, p, o))
-        if v:
-            aday.append(max(v, key=lambda x: (x[2] * x[3], x[2])))
-    aday = sorted(aday, key=lambda x: -(x[2] * x[3]))[:12]
+        for grup in (True, False):  # maç başına en iyi Alt yönlü ve en iyi öbür bahis (kuponda Alt sınırı için)
+            g_ = [x for x in v if alt_benzeri(x[1][0]) == grup]
+            if g_:
+                aday.append(max(g_, key=lambda x: (x[2] * x[3], x[2])))
+    aday = sorted(aday, key=lambda x: -(x[2] * x[3]))[:16]
     en = None
     for n in (2, 3, 4):
         for c in itertools.combinations(aday, n):
+            if len({mac_no(x[0]) for x in c}) < n:
+                continue
             oran = math.prod(x[3] for x in c)
-            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _, _ in c):
+            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _, _ in c) \
+                    or sum(alt_benzeri(x[1][0]) for x in c) > alt_siniri(n):
                 continue
             pp = math.prod(x[2] for x in c)
             k_ = (round(pp * oran, 3), pp)
@@ -11255,9 +11345,10 @@ def kaynak_uyumu(detay, m, s):
             uyar = (b["gol5"] > c) == (yon_ == "Üst")
             (destek if uyar else karsi).append(f"son 5 maçın gol ortalaması ({b['gol5']:.1f})")
         l = detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"]))
-        if l and abs(sum(l[1]) - c) >= 0.4:
-            uyar = (sum(l[1]) > c) == (yon_ == "Üst")
-            (destek if uyar else karsi).append(f"rakip güçlerine göre beklenen gol ({sum(l[1]):.1f})")
+        lt_ = sum(l[1]) - GOL_SAPMA[0] if l else None  # bugünkü genel eğilim ayıklanmış
+        if l and abs(lt_ - c) >= 0.4:
+            uyar = (lt_ > c) == (yon_ == "Üst")
+            (destek if uyar else karsi).append(f"rakip güçlerine göre beklenen gol ({lt_:.1f})")
     if YZ_KARAR.get((mac_no(m), s[0]), ("",))[0].startswith("KALSIN"):
         destek.append("yapay zeka haber kontrolü")
     kp = KESKIN_P.get((mac_no(m), s[0]))
@@ -11434,6 +11525,13 @@ def senaryo_uyumsuz(detay, m, s):
     guclu, acik, tempo = oz
     ad, takim = s[0], (m["HomeTeam"], m["AwayTeam"])
     x = _GOL_YONU.search(ad)
+    # çizgiye göre (21.12): “az gollü” maç ~2 gol demek; 1.5 Üst (2+ gol) ve ilk yarı 0.5 Üst bununla çelişmez.
+    # “bol gollü” maç ~3 gol; 3.5 Alt (en çok 3) çelişmez. Yalnız senaryonun tersini isteyen çizgiler elenir.
+    if x:
+        c_ = float(x.group(1))
+        sinir_ = (0.5, 0.5) if ad.startswith("İlk yarı") else (1.5, 2.5)  # (az maçta izinli en yüksek Üst çizgisi, bol maçta Alt bunun üstünde izinli)
+        if (x.group(2) == "Üst" and c_ <= sinir_[0]) or (x.group(2) == "Alt" and c_ > sinir_[1]):
+            x = None
     if x and not ad.startswith(("Ev sahibi", "Deplasman")):
         if tempo == "bol" and x.group(2) == "Alt":
             return (f"Senaryoyla çelişiyor: maç için “bol gollü” bekleniyor, bu bahis ise az gol ({ad}) istiyor. "
@@ -15524,6 +15622,10 @@ def calistir(a):
         UYARILAR.append(f"Tahmini güç puanı hesaplanamadı: {h}")
     baglam_kur(havuz, detay, ham, takvim, yurtici, ham_ek)
     havuz = tarz_duzelt(havuz, detay)
+    try:
+        havuz = model_sapmasi_ayikla(havuz, detay)
+    except Exception as h:
+        print(f"Model eğilimi ayıklanamadı: {type(h).__name__}: {h}")
     kapanis_guncelle(havuz, a.klasor, simdi)
     if not a.klasor or os.environ.get("KUPON_YZ_TEST"):
         # yalnız ücretsiz yapay zeka (Gemini); ücretli yol kullanıcının isteğiyle kullanılmıyor
@@ -15773,7 +15875,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210242"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210250"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
