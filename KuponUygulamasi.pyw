@@ -12014,7 +12014,11 @@ def mantik_kontrolu(detay, m, s):
         cikar = True
         uyari.insert(0, "Çelişki: " + tarz_.rstrip(".") + ". Kuponlara alınmadı.")
     yd, yk = yorumcu_uyumu(detay, m, s)
-    if yk and not yd:  # maç önü yorumcusu bu bahsin tersini söylüyor: okuyan sorgular, kupona girmez
+    # tutarlılık denetimi (21.12): tek bir yazarın ters tahmini bahsi kupondan atıyordu (en çok bahsi eleyen kural buydu).
+    # Tek kişinin görüşü zayıf kanıttır; OLBG'nin çoğunluk tahmini (çok sayıda yorumcunun ortak görüşü) 3 kişi sayılır.
+    # Ters görüş en az 2 kişi ağırlığında ve destekleyenlerden fazlaysa kupona girmez; değilse yalnız risk olarak yazılır.
+    agirlik = lambda v: sum(3 if "olbg" in str(site).lower() else 1 for _, _, site in v)
+    if yk and agirlik(yk) >= 2 and agirlik(yk) > agirlik(yd):
         cikar = True
         uyari.insert(0, "Çelişki: maç önü yorumlarında " + "; ".join(
             f"{site} “{bahis}” diyor" + (f" ({neden.rstrip('.')})" if neden else "") for bahis, neden, site in yk[:2])
@@ -16856,7 +16860,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211300"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211305"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
