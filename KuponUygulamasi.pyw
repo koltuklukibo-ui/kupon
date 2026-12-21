@@ -2391,6 +2391,45 @@ def tekil_bacaklar(gecmis, simdi, gun_=60):
     return list(v.values())
 
 
+AILE_DUZELTME = {}  # kategori (0 taraf, 1 gol, 2 yarı, 3 kart, 4 korner/şut) -> (çarpan, n, tutan, beklenen)
+
+
+def aile_duzeltmesi_ogren(gecmis, simdi):
+    """Kullanıcı itirazı (21.12): "ana kupon 17'de 1 tuttu, hatan nerede". Kupon geçmişinin bacaklarına bakınca: kart
+    bacakları %65-75 tutar diye seçilmiş, gerçekte yarısından azı tutmuş (Eredivisie'de üç “Toplam kart 4.5 Alt” bir
+    kupona girmiş, üçü de yatmış). Sistem artık her bahis türünde son 60 günde kuponlara giren bacakların gerçekte
+    tutma oranını, seçerken verdiği ihtimalle karşılaştırır; tür fazla iyimserse o türün ihtimalleri bu oranda
+    düşürülür (az veride 1'e çekilir: 5 bacaklık ön bilgi). Böylece kendi yanılgısını kendisi düzeltir."""
+    AILE_DUZELTME.clear()
+    grup = {}
+    for b in tekil_bacaklar(gecmis, simdi):
+        if b.get("sonuc") is None or not b.get("p"):
+            continue
+        x = grup.setdefault(kategori(b["ad"]), [0, 0, 0.0])
+        x[0] += 1
+        x[1] += bool(b["sonuc"])
+        x[2] += b["p"]
+    for k, (n, t_, bek) in grup.items():
+        if n >= 10:
+            ort = bek / n
+            AILE_DUZELTME[k] = (max(0.6, min(1.15, (t_ + 5 * ort) / (bek + 5 * ort))), n, t_, bek)
+    ad_ = {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}
+    if AILE_DUZELTME:
+        print("Bahis türü düzeltmesi (kupon bacaklarının gerçek tutması / seçerken verilen ihtimal, son 60 gün): " + ", ".join(
+            f"{ad_.get(k, k)} {t_}/{n} tuttu, beklenen {bek:.1f} → ihtimal x{c:.2f}"
+            for k, (c, n, t_, bek) in sorted(AILE_DUZELTME.items())))
+
+
+def duzeltilmis(s):
+    """Bahis türünün geçmiş isabetine göre düzeltilmiş seçenek (ihtimal alanları çarpanla; 0.99 üstü kırpılır)."""
+    c = (AILE_DUZELTME.get(s[5]) or (1.0,))[0]
+    if abs(c - 1) < 0.01:
+        return s
+    k = lambda x: min(0.99, x * c) if isinstance(x, float) else x
+    return (s[0], s[1], k(s[2]), s[3], s[4], s[5], k(s[6]), s[7]) + tuple(
+        [k(s[8])] if len(s) > 8 else []) + tuple(s[9:])  # piyasa (s[9]) düzeltilmez: o bizim tahminimiz değil
+
+
 def ogren(gecmis, simdi):
     """Kendi hatalarımızdan öğrenme: bir bahis türü son 60 günde beklenenden belirgin az tuttuysa ve yatanların
     çoğunda oyun da bahsin tersine aktıysa (şanssızlık değil yanlış okuma), o tür kuponlarda geri sıraya alınır.
@@ -2449,8 +2488,12 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
     except Exception as h:
         UYARILAR.append(f"Geçmiş kuponlar okunamadı: {h}")
         return None
+    # aynı kupon (aynı maçlar, aynı bahisler) ertesi gün yeniden kaydedilmesin: karnede iki kez sayılıyordu (21.12)
+    var_ = {frozenset((b["tarih"], b["ev"], b["dep"], b["ad"]) for b in k_["maclar"]) for k_ in gecmis.values()}
     for baslik, k in kayit:
         anahtar = f"{simdi:%Y-%m-%d} | {baslik}"
+        if frozenset((m["Date"], m["HomeTeam"], m["AwayTeam"], x[0]) for m, x in k[2]) in var_:
+            continue
         if anahtar not in gecmis:
             gecmis[anahtar] = {"oran": k[1], "maclar": [
                 {"lig": m["Div"], "ev": m["HomeTeam"], "dep": m["AwayTeam"], "tarih": m["Date"],
@@ -2498,6 +2541,10 @@ def takip(kayit, ham, sezon, klasor, simdi):
     gecmis = gecmisi_guncelle(kayit, ham, sezon, klasor, simdi)
     if gecmis is None:
         return ""
+    tek_ = {}
+    for an_, k_ in sorted(gecmis.items()):  # aynı kupon iki gün kaydedilmişse karnede bir kez sayılır (21.12)
+        tek_.setdefault(frozenset((b["tarih"], b["ev"], b["dep"], b["ad"]) for b in k_["maclar"]), (an_, k_))
+    gecmis = dict(tek_.values())
 
     def durum(k):
         v = [b["sonuc"] for b in k["maclar"]]
@@ -8259,7 +8306,7 @@ def senaryo_yazisi(detay, m):
             f"skorlar {en})." + ek)
 
 
-def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=3):
+def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=1):
     """5-10 oranlı en sık tutan kupon: İddaa her bahiste pay keser ve pay maç sayısıyla katlanır; aynı toplam oranda
     tutma ihtimali = beklenen dönüş / oran. Bu yüzden maç sayısı (2-5) sabit değil, günün seçeneklerine göre en sık
     tutanı seçilir (19.12.2026 ölçümü: 3 maç %30-34, 4 maç %22-25, 5 maç %19-21). Kârlı kart bacağı kuponu güçlendirir:
@@ -8304,6 +8351,8 @@ def kupon_listesi(havuz, detay=None):
 
     # kullanıcı isteği (20.12): çizginin dibindeki (beklenen 3.9 kartta 4.5 Alt) ve yazı-tura (%55 altı) bahis
     # hiçbir kupona girmez; yalnız 100+ sürpriz kupon bilerek uzun oran oynar
+    if AILE_DUZELTME:  # kendi geçmiş isabetinden öğrenilen tür düzeltmesi (21.12)
+        havuz = [(m, [duzeltilmis(s) for s in sec]) for m, sec in havuz]
     tam = havuz
     if detay is not None:
         havuz = [(m, v) for m, sec in tam if (v := [s for s in sec if esikten_uzak(detay, m, s)])]
@@ -15050,8 +15099,12 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
             print(f"Kart modeli hesaplanamadı ({m['HomeTeam']}-{m['AwayTeam']}): {type(e).__name__}: {e}")
         if p_alt_ is not None:
             tahmin["kart modeli"] = 1 - p_alt_  # takım, hakem, faul eğilimi ve maç dengesi; 5 sezonda sınandı
-        if len(tahmin) < 2:
-            continue  # en az iki bağımsız tahmin aynı yönü göstermeli
+        if len(tahmin) < 2 or "Pinnacle" not in tahmin:
+            # en az iki tahmin aynı yönü göstermeli ve biri Pinnacle olmalı. Kupon geçmişi (21.12): Pinnacle olmadan
+            # yalnız bizim veriye dayanan “lig sıklığı” ve “kart modeli” Alt'ı %70 gösterdi, bacakların yarısı bile
+            # tutmadı. Bizim kart verimiz İddaa'nın saydığı kartlardan azını içeriyor (İddaa'nın kart kaydında Alt
+            # 100 TL'den 31 döndü); bağımsız ve keskin bir piyasa onaylamadan kart “fırsatı” sayılmaz.
+            continue
         for taraf, o_ in (("Alt", oa), ("Üst", ou)):
             ps = {a_: (1 - v_ if taraf == "Alt" else v_) for a_, v_ in tahmin.items()}
             en_kotu = min(p_ * o_ for p_ in ps.values())
@@ -16666,6 +16719,7 @@ def calistir(a):
         gecmis_ = gecmisi_guncelle([], ham, kod, a.klasor, simdi)
         if gecmis_:
             OGRENILEN.update(ogren(gecmis_, simdi))
+            aile_duzeltmesi_ogren(gecmis_, simdi)
     except Exception as h:
         UYARILAR.append(f"Geçmiş bahislerden öğrenme yapılamadı: {h}")
     try:
@@ -16871,7 +16925,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211315"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211322"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
