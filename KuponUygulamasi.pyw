@@ -14161,8 +14161,10 @@ MODEL_KARNE = {}
 
 def harman(tur, pm, pi):
     """Modelimiz ile İddaa'nın fiyatının ağırlıklı ortalaması. Ağırlık, bu türdeki geçmiş bahislerin gerçek sonuçlarından
-    öğrenilir (model_pazar_karnesi): model İddaa'dan isabetliyse artar, değilse azalır; veri azken yarı yarıya."""
-    w = MODEL_AGIRLIK.get(tur, 0.5)
+    öğrenilir (model_pazar_karnesi): model İddaa'dan isabetliyse artar, değilse azalır; veri azken model %35."""
+    # karnesi olmayan türde modele %35 güvenilir (21.12: kart verisine dayanan modelimiz iyimser çıkmıştı; İddaa'nın
+    # kendi fiyatı kanıtlanmamış modelden daha sağlam başlangıçtır); karne 100 bahse ulaşınca ağırlığı sonuçlar belirler
+    w = MODEL_AGIRLIK.get(tur, 0.35)
     return w * pm + (1 - w) * pi
 
 
@@ -14219,11 +14221,11 @@ def model_pazar_karnesi(ham, simdi):
             # z = ortalama fark / standart hata (tesadüfi farkla ağırlık oynamasın)
             ort = statistics.mean(f_)
             se = statistics.pstdev(f_) / math.sqrt(len(f_)) or 1e-9
-            MODEL_AGIRLIK[tur] = 0.5 + 0.1 * max(-3.0, min(3.0, ort / se))
+            MODEL_AGIRLIK[tur] = 0.35 + 0.1 * max(-1.5, min(4.5, ort / se))
     if MODEL_KARNE:
         print("Model pazarları karnesi (sonuçlanan; tuttu, model ort., İddaa ort., 100 TL'den, model ağırlığı): " + "; ".join(
             f"{tur} {n}: %{100 * t_ / n:.0f}, model %{100 * pm_ / n:.0f}, İddaa %{100 * pi_ / n:.0f}, {100 * don / n:.0f} TL, "
-            f"ağırlık {MODEL_AGIRLIK.get(tur, 0.5):.2f}" for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items()))
+            f"ağırlık {MODEL_AGIRLIK.get(tur, 0.35):.2f}" for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items()))
 
 
 def model_pazar_kaydet(havuz, simdi):
@@ -16973,7 +16975,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211343"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211350"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
