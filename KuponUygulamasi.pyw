@@ -8388,7 +8388,30 @@ def kupon_listesi(havuz, detay=None):
     # 5+ oranlı kuponlarda her bahis tek başına tutmaya daha yakın (%55+) ve en fazla 5 maç: 5 orana az maçla ulaşmak
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
     # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
-    ana = kaydet(en_iyi_yapi(bos(havuz)))
+    # Kullanıcı itirazı (21.12, "ana kupon 16'da 1 tuttu"): aynı toplam oranda az bacaklı kupon daha sık tutar, çünkü
+    # İddaa her bacaktan pay keser (5 oran: 2 bacak ~%14, 4 bacak ~%10). Yalnız %50+ bahisler alınınca 5 orana ancak
+    # 3-4 düşük oranlı bacakla çıkılıyordu. Ana kupona %40-50 tutan ama fiyatı iyi (gerçekçi ihtimal × oran ≥ 0.92)
+    # ve çizgiden uzak bahisler de aday olur; hangi yapının daha sık tuttuğuna yine ihtimallerin çarpımı karar verir.
+    ana_havuz = havuz
+    if detay is not None:
+        var_ = {mac_no(m) for m, _ in havuz}
+        ek_ = {}
+        for m, sec in tam:
+            if mac_no(m) not in var_:
+                continue
+            for s in sec:
+                x = IDDAA.get((mac_no(m), s[0]))
+                p_ = gercekci_p(s)
+                if (x and 0.40 <= p_ < P_GENEL and p_ * x[0] >= 0.92 and esikten_uzak(detay, m, s, p_min=0.40)
+                        and onayli(s) and not kotu_fiyat(m, s)):
+                    ek_.setdefault(mac_no(m), []).append(s)
+        if ek_:
+            ana_havuz = [(m, list(sec) + [s for s in ek_.get(mac_no(m), []) if s[0] not in {x[0] for x in sec}])
+                         for m, sec in havuz]
+            if not ARG_KLASOR_TEST():
+                print(f"Ana kupon adayları: {sum(len(v) for v in ek_.values())} bahis %40-50 tutan ama fiyatı iyi "
+                      "(az bacakla 5 orana çıkmak için) eklendi")
+    ana = kaydet(en_iyi_yapi(bos(ana_havuz)))
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
               f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
@@ -8404,7 +8427,8 @@ def kupon_listesi(havuz, detay=None):
     SISTEM_SONUC[id(havuz)] = sis
     if sis:
         kaydet((0.0, 1.0, sis[1]))
-    ikinci = kaydet(en_iyi_yapi(uyumlu(bos(haric(ana)))))
+    ikinci = kaydet(en_iyi_yapi(uyumlu([(m, sec) for m, sec in ana_havuz if mac_no(m) not in kullanilan
+                                         and mac_no(m) not in {mac_no(x) for x, _ in (ana[2] if ana else [])}])))
     saglam = kaydet(saglam_kupon(uyumlu(bos(havuz))))
     iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(bos(havuz)))))] if IDDAA else []
     az = az_kayip(uyumlu(bos(havuz)))
@@ -16925,7 +16949,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211322"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211328"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
