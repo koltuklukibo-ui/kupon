@@ -2484,6 +2484,20 @@ def kupon_geriye_sinama(kayit):
                            f"oran {oo / n:.1f})" for (kr, bn), (n, t_, e_, mm, oo) in sorted(GECMIS_SINAMA.items())))
 
 
+def yorumcu_ustunlugu():
+    """Kayıtlarımızda oranları geçen tek bilgi kaynağı: maç önü yorumcuları. 21.12 karnesi: İddaa yazarlarının 158
+    tahmininden 84'ü tuttu (oranlar 78.3 bekliyordu), öbür yorumcuların 58 tahmininden 36'sı (oranlar 31.7). Toplamda
+    oranların söylediğinden ~%9 fazla. Bu üstünlük az veride sıfıra çekilerek (300 tahminlik ön bilgi) bahis başına
+    ihtimal artışına çevrilir; karne büyüdükçe kendiliğinden güncellenir, yorumcular oranları geçmez olursa sıfırlanır."""
+    n = t_ = e_ = 0.0
+    for kaynak in (YORUMCU_KARNE.get("genel"), IDDAA_YAZAR_KARNE.get("genel")):
+        if kaynak:
+            n, t_, e_ = n + kaynak[0], t_ + kaynak[1], e_ + kaynak[2]
+    if n < 30:
+        return 0.0, n, t_, e_
+    return max(0.0, (t_ - e_) / n) * n / (n + 300), n, t_, e_
+
+
 def piyasa_kalibrasyonu():
     """Kaydedilen binlerce İddaa bahsinden (21.12: 3.633 sonuçlanan) piyasa ihtimalinin dilim dilim gerçekte ne kadar
     tuttuğu. Bulgu: piyasanın %70-80 dediği bahisler %71.9, %60-70 dediği %63.0 tuttu (piyasa %74.6 ve %64.6 demişti);
@@ -8460,6 +8474,28 @@ def kupon_listesi(havuz, detay=None):
             print("Piyasa dilim düzeltmesi: " + ", ".join(f"%{100 * a:.0f} civarı x{c:.3f}" for a, c in tablo_))
     if AILE_DUZELTME:  # kendi geçmiş isabetinden öğrenilen tür düzeltmesi (21.12)
         havuz = [(m, [duzeltilmis(s) for s in sec]) for m, sec in havuz]
+    if detay is not None:
+        # kullanıcı isteği (21.12): "1 saat düşün, bir şey bul". Yorumcuların desteklediği bahis, yorumcuların oranları
+        # geçtiği ölçüde daha olası sayılır (OLBG çoğunluğu 3 kişi; tam destek 3 kişi ağırlığında)
+        arti, n_y, t_y, e_y = yorumcu_ustunlugu()
+        if arti > 0:
+            say_ = 0
+
+            def _y(m, s):
+                nonlocal say_
+                yd, yk = yorumcu_uyumu(detay, m, s)
+                if not yd or yk:
+                    return s
+                g = min(1.0, sum(3 if "olbg" in str(site).lower() else 1 for _, _, site in yd) / 3)
+                p2 = min(0.97, s[2] + arti * g)
+                say_ += 1
+                return s[:2] + (p2,) + s[3:6] + (min(0.97, s[6] + p2 - s[2]),) + s[7:]
+            havuz = [(m, [_y(m, s) for s in sec]) for m, sec in havuz]
+            if not ARG_KLASOR_TEST():
+                print("Yorumcu karnesi türe göre: " + ", ".join(f"{k[4:]} {v[1]}/{v[0]} (oranlar {v[2]:.1f})"
+                                                              for k, v in YORUMCU_KARNE.items() if k.startswith("tur:")))
+                print(f"Yorumcu üstünlüğü: {n_y:.0f} sonuçlanan tahminde {t_y:.0f} tuttu, oranlar {e_y:.1f} bekliyordu; "
+                      f"yorumcuların desteklediği {say_} bahsin ihtimali en çok +{100 * arti:.1f} puan artırıldı")
     if detay is not None:
         # sonucunu doğrulayamadığımız bahis kupona girmez (21.12: Konferans Ligi, İngiltere 2-4. lig gibi devre skoru
         # verisi olmayan liglerde ilk yarı/ikinci yarı bacakları "sonuç bilinmiyor" kaldı; ne tuttuğunu bilemediğimiz
@@ -17119,7 +17155,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211427"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211442"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
