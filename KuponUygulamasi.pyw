@@ -762,7 +762,7 @@ def espn_kadro(lig_kodu, tid, depo):
     """Takımın kadrosu ve bu sezonki sayıları (20 saatte bir): [{id, ad, mevki, mac, yedek, gol, asist, sari, kirmizi, sakat}]"""
     a_ = f"k|{lig_kodu}|{tid}"
     x = depo.get(a_)
-    if x and time.time() - x["t"] < 20 * 3600:
+    if x and time.time() - x["t"] < 20 * 3600 and (not x["v"] or "sut" in x["v"][0]):  # eski kayıtta şut sayısı yok
         return x["v"]
     j = _espn_al(lig_kodu, f"teams/{tid}/roster")
     duz = []
@@ -16243,7 +16243,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210317"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210322"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
