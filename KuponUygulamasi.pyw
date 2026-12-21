@@ -8832,6 +8832,10 @@ def oyuncu_iddaa(havuz, detay, simdi, klasor):
             p3 = hiz / sum(bek) * (1 - math.exp(-sum(bek)))
             o3 = g3.get(ad_i)
             OYUNCU_IDDAA[(mac_no(m), o.get("id"))] = {"o12": oran, "p": p, "o3": o3, "p3": p3}
+            if oran <= 3.2 and not klasor:  # tanı: İddaa'nın favori gördüğü golcüler
+                print(f"Oyuncu gol tanısı: {o['ad']} ({takim}) İddaa {oran:.2f} (≈%{100 * 0.85 / oran:.0f}), model %{100 * p:.0f}; "
+                      f"takımın beklenen golü {lam:.2f}, oyuncunun xG payı {o['pay']:.2f}, maç başı süre {o['sure']:.0f} dk, "
+                      f"bu sezon {o['xg']:.1f} xG, {o['gol']} gol, {o['mac']} maçın {o['ilk']}'inde ilk 11")
             satir.append((p * oran, m, o, oran, p))
             if o3:
                 ilk_satir.append((p3 * o3, m, o, o3, p3))
@@ -16758,7 +16762,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210641"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211114"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
