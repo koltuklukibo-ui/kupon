@@ -1762,14 +1762,15 @@ def toplamlar(maclar, ev_sutun, dep_sutun, secim=lambda m: True):
 
 # Rakip gücüne göre beklenen korner / sarı kart / isabetli şut. "Ön" değer, az maçta lig
 # ortalamasına ne kadar yaklaşılacağıdır (istatistiği olan 19 ligde sınanarak seçildi).
-STAT_ON = {"C": 12, "Y": 25, "T": 10}
-STAT_BIRIM = {"C": "korner", "Y": "sarı kart", "T": "isabetli şut"}
+STAT_ON = {"C": 12, "Y": 25, "T": 10, "S": 10, "F": 15}
+STAT_BIRIM = {"C": "korner", "Y": "sarı kart", "T": "isabetli şut", "S": "şut", "F": "faul"}
 # Sınamayı geçen ek değişkenler: (sabit, {değişken: katsayı}). 19 ligde, hep önceki maçlarla
 # öğrenilip sonraki maçlarda kontrol edildi. Dinlenme günü, maç saati, hafta sonu, son 5 maç formu
 # ve kırmızı kart eğilimi tahmini iyileştirmediği için yok.
 STAT_EK = {"C": (-0.0047, {"favori": 0.173}),
            "Y": (0.0445, {"favori": -0.0755, "faul": 0.362}),
-           "T": (0.0036, {"sut": 0.358, "favori": 0.0194})}
+           "T": (0.0036, {"sut": 0.358, "favori": 0.0194}),
+           "S": (0.0, {}), "F": (0.0, {})}  # takım şut ve faul pazarları için (ek değişken sınanmadı)
 STAT_EK_AD = {"favori": "favorilik durumu", "faul": "faul eşleşmesi", "sut": "şut sayıları"}
 
 
@@ -1805,7 +1806,7 @@ def ek_degiskenler(maclar, ev, dep):
 
 def stat_modeli(maclar, ev, dep, tur):
     """tur: "C" korner (HC/AC), "Y" sarı kart (HY/AY), "T" isabetli şut (HST/AST)."""
-    hs, as_ = {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST")}[tur]
+    hs, as_ = {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST"), "S": ("HS", "AS"), "F": ("HF", "AF")}[tur]
     v = [(m["HomeTeam"], m["AwayTeam"], sayi(m.get(hs)), sayi(m.get(as_))) for m in maclar]
     v = [x for x in v if x[2] is not None and x[3] is not None]
     if len(v) < 40:
@@ -1985,6 +1986,8 @@ def bahis_sonucu(ad, r):
     h, a, x, y = (sayilar[k] for k in ("FTHG", "FTAG", "HTHG", "HTAG"))
     if h is None or a is None:
         return None
+    if re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul) \d+\+", ad):
+        return takim_istatistik_sonucu(ad, r)
     for isim, ev_s, dep_s, _ in ISTATISTIKLER:
         if re.fullmatch(re.escape(isim) + r" \d+\.5 (Alt|Üst)", ad):
             cizgi, yon = ad[len(isim) + 1:].split()
@@ -5310,7 +5313,7 @@ def kategori(ad):
     """0 taraf, 1 gol, 2 yarı, 3 kart, 4 korner/şut."""
     if "sarı kart" in ad.lower() or ad.startswith("Toplam kart") or ad == KIRMIZI:
         return KART
-    if "korner" in ad.lower() or "şut" in ad:
+    if "korner" in ad.lower() or "şut" in ad or "faul" in ad:
         return 4
     if ad.startswith(("İlk yarı", "İkinci yarı")):
         return 2
@@ -5320,18 +5323,12 @@ def kategori(ad):
 
 
 def alt_benzeri(ad):
-    """Az olsun diyen bahis (… Alt, karşılıklı gol Yok): kuponda bunların hepsi aynı yöne oynamasın diye sayılır."""
+    """Az olsun diyen bahis (… Alt, karşılıklı gol Yok): modelin günlük eğilimi yön yön ölçülür."""
     return ad.endswith(" Alt") or ad.endswith("gol Yok")
 
 
 def ust_benzeri(ad):
     return ad.endswith(" Üst") or ad.endswith("gol Var")
-
-
-def alt_siniri(n):
-    """Kullanıcı itirazı (21.12): "neredeyse ful Alt oynuyor". Çok bacaklı kuponda Alt yönlü bahis en fazla yarısı
-    (yukarı yuvarlanır): aynı yöndeki bacaklar aynı hatayı paylaşır (ör. gün boyu golü az gören bir sapma)."""
-    return n if n <= 1 else (n + 1) // 2
 
 
 MODEL_SAPMA = {}  # (kategori, yön) -> bugünkü adaylarda modelin (ve sezonun) piyasadan ortalama farkı: ayıklanır
@@ -5458,7 +5455,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
     min_mac = max(2, min(min_mac, len(havuz)))  # maçın az olduğu günlerde kupon boş kalmasın
     # hız için en umutlu 16 maç
     havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:16]
-    durum = {(0, 0, (0, 0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
+    durum = {(0, 0, (0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
     for m, secenekler in havuz:
         uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max and s[2] >= p_min
                             and iddaa_mbs(m, s) <= max_mac])
@@ -5477,8 +5474,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 tahmini = secenek[7] and (mac_no(m), secenek[0]) not in IDDAA
                 if t > ust or sayac[c] >= lim_ or (tahmini and sayac[5] >= tah_sinir):
                     continue
-                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(tahmini),
-                                                                             sayac[6] + alt_benzeri(secenek[0]))
+                yeni_sayac = sayac[:c] + (sayac[c] + 1,) + sayac[c + 1:5] + (sayac[5] + bool(tahmini),)
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
                 # değer: tutma ihtimali yerine beklenen dönüş (ihtimal × oran): oranı gerçek ihtimalinden cömert
                 # bahisler ve az maç seçilir (her maç payı yeniden keser)
@@ -5487,7 +5483,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
     sonuc = [(c, v) for (k, _, c), v in durum.items() if k >= min_mac and alt <= v[1] <= ust
-             and all(iddaa_mbs(m, s) <= k for m, s in v[2]) and c[6] <= alt_siniri(k)]  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
+             and all(iddaa_mbs(m, s) <= k for m, s in v[2])]  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
     if max_mac >= 3:
         sonuc = [x for x in sonuc if x[0][KART]] or sonuc
     if not sonuc:
@@ -5964,6 +5960,12 @@ def bahis_dili(ad, ev, dep):
 
 def _tek_bahis_dili(ad, ev, dep):
     T = {"Ev sahibi": ev, "Deplasman": dep, "1": ev, "2": dep}
+    x = re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul) (\d+)\+", ad)
+    if x:
+        kim = {"Ev sahibi": ev, "Deplasman": dep}.get(x[1])
+        fiil = {"şut": "şut çeker", "isabetli şut": "isabetli şut çeker", "faul": "faul yapar"}[x[2]]
+        return (f"{kim} en az {x[3]} {fiil}" if kim else
+                f"maçta iki takım toplam en az {x[3]} {x[2]} {'çeker' if x[2] != 'faul' else 'yapar'}")
     x = re.fullmatch(r"Oyuncu (şut|isabetli şut): (.+) (\d+)\+", ad)
     if x:
         return f"{x[2]} maçta en az {x[3]} {'isabetli şut' if x[1] == 'isabetli şut' else 'şut'} çeker"
@@ -7850,12 +7852,10 @@ def saglam_kupon(havuz, adet=5):
             adaylar_.append((m, sorted(uygun, key=lambda s: -s[2])))
     sec, sayac = [], {}
     for m, uygun in sorted(adaylar_, key=lambda x: -x[1][0][2]):
-        s = next((s for s in uygun if sayac.get(s[5], 0) < 2 and not (s[7] and sayac.get("tah", 0) >= 1)
-                  and not (alt_benzeri(s[0]) and sayac.get("alt", 0) >= alt_siniri(adet))), None)
+        s = next((s for s in uygun if sayac.get(s[5], 0) < 2 and not (s[7] and sayac.get("tah", 0) >= 1)), None)
         if s:
             sec.append((m, s))
             sayac[s[5]] = sayac.get(s[5], 0) + 1
-            sayac["alt"] = sayac.get("alt", 0) + alt_benzeri(s[0])
             sayac["tah"] = sayac.get("tah", 0) + bool(s[7])
         if len(sec) == adet:
             break
@@ -8098,8 +8098,7 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
             if len({mac_no(m) for m, _, _ in c}) < n:
                 continue
             oran = math.prod(s[1] for _, s, _ in c)
-            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c) \
-                    or sum(alt_benzeri(s[0]) for _, s, _ in c) > alt_siniri(n):
+            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c):
                 continue
             p = math.prod(s[2] for _, s, _ in c)
             k_ = (round(p, 2), sum(d for *_, d in c), p * oran)
@@ -8134,18 +8133,6 @@ def az_kayip(havuz):
     tek = [x for x in en if iddaa_mbs(*x) <= 1][:1]  # İddaa'da tek oynanabilmeli (MBS 1)
     liste = [("Az kayıplı: tek maç", kupon(tek) if tek else None)]
     ikili = [x for x in en if x not in tek and iddaa_mbs(*x) <= 2][:2]
-    if len(ikili) == 2 and all(alt_benzeri(s[0]) for _, s in ikili):
-        # ikisi de Alt yönlü olmasın (21.12): ikinci maç için Alt olmayan en az kayıplı seçenek
-        ikinci_ = []
-        for m, secenekler in havuz:
-            if mac_no(m) in {mac_no(x[0]) for x in tek + ikili[:1]}:
-                continue
-            v = [s for s in secenekler if not s[7] and onayli(s) and 1.25 <= s[1] <= 2.2 and not alt_benzeri(s[0])
-                 and iddaa_mbs(m, s) <= 2]
-            if v:
-                ikinci_.append((m, max(v, key=lambda s: s[2] * s[1])))
-        ikinci_.sort(key=lambda x: (-round(x[1][2] * x[1][1], 3), -x[1][2]))
-        ikili = ikili[:1] + ikinci_[:1]
     if len(ikili) == 2:
         liste.append(("Az kayıplı: 2'li kupon", kupon(ikili)))
     return liste
@@ -8428,8 +8415,7 @@ def degerli_kupon(havuz, detay, alt=3.0, ust=8.0):
             if len({mac_no(x[0]) for x in c}) < n:
                 continue
             oran = math.prod(x[3] for x in c)
-            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _, _ in c) \
-                    or sum(alt_benzeri(x[1][0]) for x in c) > alt_siniri(n):
+            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _, _ in c):
                 continue
             pp = math.prod(x[2] for x in c)
             k_ = (round(pp * oran, 3), pp)
@@ -11881,14 +11867,14 @@ def mantik_kontrolu(detay, m, s):
         cikar = True
         uyari.insert(0, f"Maça yakın keskin oran ({keskin_adi(m, s[0])}) bu bahse sabahkinden düşük ihtimal veriyor "
                         f"(%{100 * kp:.0f}, sabah %{100 * p0_:.0f}); kuponlara alınmadı.")
-    elif s[3] in ("korner", "oyuncu", "kart") and len(s) > 9 and s[9] and abs(s[8] - s[9]) > 0.15:
+    elif s[3] in ("korner", "oyuncu", "kart", "takım") and len(s) > 9 and s[9] and abs(s[8] - s[9]) > 0.15:
         # ihtimali modelimiz + İddaa oranının ortalaması olan bahis: ikisi çok ayrıysa biri bir şey biliyordur
         cikar = True
         uyari.insert(0, f"İddaa'nın güncel oranları bu bahse daha düşük ihtimal veriyor (İddaa %{100 * s[9]:.0f}, "
                         f"modelimiz %{100 * s[8]:.0f}): fark çok büyük, biri bir şey biliyor olabilir; kuponlara alınmadı."
                         if s[9] < s[8] else f"Modelimiz bu bahsi İddaa'dan çok daha zor buluyor (%{100 * s[8]:.0f}, İddaa "
                         f"%{100 * s[9]:.0f}); kuponlara alınmadı.")
-    elif s[3] in ("korner", "oyuncu", "kart") and len(s) > 9 and s[9]:
+    elif s[3] in ("korner", "oyuncu", "kart", "takım") and len(s) > 9 and s[9]:
         pass  # İddaa oranı bu bahsin ihtimalinin yarısı zaten: “İddaa daha düşük diyor” kuralı burada anlamsız
     elif ip is not None and ip <= s[2] - (0.08 if s[7] else 0.04) and not (kp is not None and abs(kp - s[2]) <= 0.02):
         # İddaa piyasayı ±2 puan içinde izler; 4+ puan düşükse oranlarımız eskimiş ya da yeni bir haber gelmiştir
@@ -14185,6 +14171,98 @@ def oyuncu_pazarlari_ekle(havuz, ham):
     return yeni
 
 
+TAKIM_EK = Counter()
+_TAKIM_PAZAR = {"2_912": ("S", "şut"), "2_913": ("T", "isabetli şut"), "2_914": ("F", "faul")}
+
+
+def takim_istatistik_pazarlari_ekle(havuz, ham):
+    """Kullanıcı isteği (21.12): "isabetli şut, kart, yarı… mantıklı olanı seç". İddaa'nın takım istatistik pazarları
+    (takım/maç toplamı şut 2_912, isabetli şut 2_913, faul 2_914; “N+” basamakları) seçenek olur. İhtimal: istatistik
+    modelimiz (iki takımın rakip gücüne göre şut, isabetli şut, faul eğilimi; az maçta lig ortalamasına çekilir) ve
+    İddaa oranı. İddaa yalnız “olur” oranı verdiği için pay, bugünkü bütün seçeneklerde model ile oran ortalaması
+    eşitlenerek ölçülür (oyuncu pazarlarındaki gibi); kupona ikisinin ortalaması girer."""
+    TAKIM_EK.clear()
+    olusan, yeni, model_ = {}, [], {}
+    for m, sec in havuz:
+        mn, v = mac_no(m), list(sec)
+        ay_ = IDDAA_AYR.get(mn) or {}
+        _, hn, an = IDDAA_OLAY.get(mn, (0, "", ""))
+        if not ay_ or not hn:
+            yeni.append((m, v))
+            continue
+        for a_, o in ay_.items():
+            kod, _, sec_ = a_.split("|", 2)
+            if kod not in _TAKIM_PAZAR or sec_ == "MBS" or not 1.15 <= o <= 4.0:
+                continue
+            x = re.fullmatch(r"(.+) (\d+)\+", sec_)
+            if not x:
+                continue
+            kim = "ev" if x.group(1) == hn else "dep" if x.group(1) == an else "top" if x.group(1) == "Toplam" else None
+            if not kim:
+                continue
+            tur, birim = _TAKIM_PAZAR[kod]
+            if (mn, tur) not in model_:
+                model_[(mn, tur)] = stat_modeli(ham.get(m["Div"], []), m["HomeTeam"], m["AwayTeam"], tur)
+            md = model_[(mn, tur)]
+            if not md:
+                continue
+            mu = md["ev"] if kim == "ev" else md["dep"] if kim == "dep" else md["ev"] + md["dep"]
+            phi = md["phi_top"] if kim == "top" else md["phi_tek"]
+            n = int(x.group(2))
+            pm = max(0.0, 1 - sum(_nb_pmf(mu, phi, n)[:n]))
+            pi = min(0.97, 0.88 / o)
+            on = {"ev": "Ev sahibi", "dep": "Deplasman", "top": "Maçta toplam"}[kim]
+            ad = f"{on} {birim} {n}+"
+            if any(s[0] == ad for s in v):
+                continue
+            kimin = {"ev": m["HomeTeam"], "dep": m["AwayTeam"], "top": "maçın toplamı"}[kim]
+            neden = (f"İstatistik modeli (iki takımın rakip gücüne göre {birim} eğilimi): {kimin} için beklenen "
+                     f"{mu:.1f} {birim}, gereken en az {n}; modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği "
+                     f"yaklaşık %{100 * pi:.0f}.")
+            v.append((ad, o, (pm + pi) / 2, "takım", neden, 4, (pm + pi) / 2, False, pm, pi))
+            IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}||MBS", 1) or 1)
+            IDDAA_P[(mn, ad)] = pi
+            olusan[(mn, ad)] = kod
+            TAKIM_EK[kod] += 1
+        yeni.append((m, v))
+    grup = {}
+    for m, v in yeni:
+        for s in v:
+            k_ = olusan.get((mac_no(m), s[0]))
+            if k_:
+                grup.setdefault(k_, []).append((s[8], s[9]))
+    carpan = {k_: max(0.75, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
+              for k_, x in grup.items()}
+    son = []
+    for m, v in yeni:
+        v2 = []
+        for s in v:
+            k_ = olusan.get((mac_no(m), s[0]))
+            if k_ and carpan[k_] != 1.0:
+                pi2 = min(0.97, s[9] * carpan[k_])
+                neden2 = re.sub(r"yaklaşık %\d+\.", f"yaklaşık %{100 * pi2:.0f} (pazarın bugünkü payı ölçülerek).", s[4])
+                s = (s[0], s[1], (s[8] + pi2) / 2, s[3], neden2, s[5], (s[8] + pi2) / 2, s[7], s[8], pi2)
+                IDDAA_P[(mac_no(m), s[0])] = pi2
+            v2.append(s)
+        son.append((m, v2))
+    if TAKIM_EK:
+        print("Takım istatistik pazarları (İddaa ayrıntısından; model + İddaa): " + ", ".join(
+            f"{IDDAA_PAZAR_ADLARI.get(k, k)} {n} (pay ölçümü x{carpan.get(k, 1):.2f})" for k, n in TAKIM_EK.most_common()))
+    return son
+
+
+def takim_istatistik_sonucu(ad, r):
+    x = re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul) (\d+)\+", ad)
+    if not x:
+        return None
+    h_, a_ = {"şut": ("HS", "AS"), "isabetli şut": ("HST", "AST"), "faul": ("HF", "AF")}[x[2]]
+    u, v = sayi(r.get(h_)), sayi(r.get(a_))
+    if u is None or v is None:
+        return None
+    deger = u if x[1] == "Ev sahibi" else v if x[1] == "Deplasman" else u + v
+    return deger >= int(x[3])
+
+
 def oyuncu_sonucu(b, klasor=None):
     """Oyuncu bahsinin sonucu: maç bitince ESPN maç özetindeki oyuncu sayısından (önbellekli). Oyuncu oynamadıysa None."""
     if klasor:
@@ -15079,7 +15157,7 @@ def en_az_kaybettirenler(havuz, detay, s_bul, adet=8):
     for m, sec in havuz:
         for s in sec:
             x = IDDAA.get((mac_no(m), s[0]))
-            if (x and s[3] in ("korner", "oyuncu", "kart") and len(s) > 9 and s[2] >= 0.5 and 1.25 <= x[0] <= 4
+            if (x and s[3] in ("korner", "oyuncu", "kart", "takım") and len(s) > 9 and s[2] >= 0.5 and 1.25 <= x[0] <= 4
                     and abs(s[8] - s[9]) <= 0.15):
                 aday.append((s[2] * x[0], m, s, x[0], s[2]))
     aday.sort(key=lambda z: -z[0])
@@ -15096,13 +15174,10 @@ def en_az_kaybettirenler(havuz, detay, s_bul, adet=8):
                 continue
         except Exception:
             continue
-        tur = s[3] if s[3] in ("korner", "oyuncu", "kart") else bahis_ailesi(s[0])
-        if mac_say[mac_no(m)] >= 2 or tur_say[tur] >= 3 or (alt_benzeri(s[0]) and alt_ >= adet // 2):
+        if mac_say[mac_no(m)] >= 2:  # aynı maçın bahisleri birlikte tutar/yatar: listeyi tek maça yığmasın
             continue
         sec_.append((ev, m, s[0], o_, p_))
         mac_say[mac_no(m)] += 1
-        tur_say[tur] += 1
-        alt_ += alt_benzeri(s[0])
         if len(sec_) == adet:
             break
     if not ARG_KLASOR_TEST():
@@ -16037,6 +16112,10 @@ def calistir(a):
         except Exception as h_:
             print(f"Korner pazarları eklenemedi: {type(h_).__name__}: {h_}")
         try:
+            havuz = takim_istatistik_pazarlari_ekle(havuz, ham)
+        except Exception as h_:
+            print(f"Takım istatistik pazarları eklenemedi: {type(h_).__name__}: {h_}")
+        try:
             havuz = oyuncu_pazarlari_ekle(havuz, ham)
             if not a.klasor:
                 adlar_ = sorted({k for v_ in OYUNCU_VERI.values() for p in v_["kadro"][:3] for k in p if p.get(k) is not None})
@@ -16380,7 +16459,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210356"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210407"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
