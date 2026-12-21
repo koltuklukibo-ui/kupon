@@ -224,7 +224,7 @@ def defter_isle(defter, e, sc, dk, simdi, lb):
     öğrensin; sağdan soldan toplamaya gerek kalmaz, daha güvenilir olur". Her turda (dakikada bir) skor kutusundaki
     sayılar öncekiyle karşılaştırılır; artan her gol, korner, sarı ve kırmızı kart dakikasıyla deftere yazılır."""
     kid = str(e.get("i"))
-    mac = defter.setdefault(kid, {"ev": e.get("hn"), "dep": e.get("an"), "gun": f"{simdi:%Y-%m-%d}",
+    mac = defter.setdefault(kid, {"ev": e.get("hn"), "dep": e.get("an"), "gun": f"{simdi:%Y-%m-%d}", "mpi": str(e.get("mpi") or ""),
                                   "t": simdi.timestamp(), "lb": None, "o": [], "son": None, "bitti": False})
     if lb and not mac["lb"]:
         mac["lb"] = [round(lb[0], 3), round(lb[1], 3)]

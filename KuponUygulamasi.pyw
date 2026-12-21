@@ -15936,6 +15936,141 @@ def gunluk_kaydet(havuz, kayit, simdi, klasor):
         pass
 
 
+def _json_uygun(x, derin=0):
+    """Arşive yazılabilir sade hale getirir (tuple -> liste, sayı yuvarlama, tanınmayan -> metin)."""
+    if derin > 6:
+        return str(x)[:200]
+    if isinstance(x, float):
+        return round(x, 4)
+    if isinstance(x, (int, str, bool)) or x is None:
+        return x
+    if isinstance(x, dict):
+        return {str(k): _json_uygun(v, derin + 1) for k, v in x.items()}
+    if isinstance(x, (list, tuple, set)):
+        return [_json_uygun(v, derin + 1) for v in x]
+    return str(x)[:200]
+
+
+MAC_ARSIVI_GUN = 365
+
+
+def mac_arsivi_kaydet(havuz, detay, ham, kayit, simdi, klasor):
+    """Kullanıcı isteği (21.12): "genel olarak maçlarla ilgili her şey kaydedilsin". Kendi maç arşivimiz: her maç için
+    gün dosyasında (mac_arsivi/YYYY-MM-DD.json.gz) tek kayıt. Maçtan önce: İddaa'nın bütün oranları (bülten: ilk
+    görülen ve son; maç ayrıntısı: son), yabancı sitelerin ve keskin piyasanın oranları, gol beklentileri (oranlardan
+    ve modelden), korner/kart/şut beklentileri, hakem ve kart eğilimi, hava, güç puanı, kadro ve eksikler, ilk 11,
+    haberler ve yapay zeka bulguları, yorumcuların tahminleri, maçın bağlamı (form, motivasyon, rotasyon), bütün bahis
+    seçeneklerimiz (ihtimal, oran, model, piyasa) ve kuponlara giren bahisler. Maçtan sonra: skor, devre, şut, korner,
+    kart, faul; canlı nöbetin maç defteri (gol/korner/kart dakikaları, dakika dakika baskı); her seçeneğin sonucu.
+    Böylece sistem zamanla kendi verisinden öğrenir; 365 gün tutulur."""
+    if klasor:
+        return
+    import gzip
+    dizin = veri_klasoru() / "mac_arsivi"
+    dizin.mkdir(exist_ok=True)
+    gunler = {}
+
+    def gun_dosyasi(g):
+        if g not in gunler:
+            try:
+                gunler[g] = json.loads(gzip.decompress((dizin / f"{g}.json.gz").read_bytes()))
+            except Exception:
+                gunler[g] = {}
+        return gunler[g]
+
+    secilen = {}
+    for baslik, k in kayit:
+        for m, x in k[2]:
+            secilen.setdefault(mac_no(m), []).append([baslik, x[0], round(x[2], 4), x[1]])
+    for m, sec in havuz:
+        mn = mac_no(m)
+        g = tarih(m["Date"])
+        if not g:
+            continue
+        rec = gun_dosyasi(f"{g:%Y-%m-%d}").setdefault(mn, {"lig": m["Div"], "ev": m["HomeTeam"], "dep": m["AwayTeam"],
+                                                            "tarih": m["Date"], "saat": m["Time"],
+                                                            "ilk_kayit": f"{simdi:%Y-%m-%d %H:%M}"})
+        basladi = baslama_ms(m) / 1000 <= simdi.timestamp()
+        if basladi and rec.get("mac_oncesi_son"):
+            continue  # maç başladı: maç öncesi bilgisi en son haliyle kaldı
+        try:
+            ol = IDDAA_OLAY.get(mn)
+            parca = {
+                "zaman": f"{simdi:%Y-%m-%d %H:%M}",
+                "iddaa_olay": ol[0] if ol else None,
+                "iddaa_adlar": [ol[1], ol[2]] if ol else None,
+                "iddaa_bulten": IDDAA_HAM.get(mn),
+                "iddaa_ayrinti": IDDAA_AYR.get(mn),
+                "yabanci_oranlar": {"|".join(map(str, k_)): v_ for k_, v_ in (m.get("oran") or {}).items()},
+                "acilis_oranlari": {"|".join(map(str, k_)): v_ for k_, v_ in (m.get("acilis") or {}).items()},
+                "keskin": {a_: v_ for (mm_, a_), v_ in KESKIN_P.items() if mm_ == mn},
+                "gol_oranlardan": (mac_dagilimi(detay, m) or [None])[0],
+                "gol_modelden": (detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"])) or [None, None])[1],
+                "istatistik_beklenti": {f"{a_}|{b_}": [v_[0], v_[1]] for (e_, d_, a_, b_), v_ in STAT_MU.items()
+                                        if e_ == m["HomeTeam"] and d_ == m["AwayTeam"]},
+                "hakem": m.get("hakem"), "hakem_carpan": m.get("hakem_carpan"), "hava": m.get("hava"),
+                "guc": [ELO.get(m["HomeTeam"]), ELO.get(m["AwayTeam"])],
+                "kilit": [KILIT.get((m["Div"], m["HomeTeam"])), KILIT.get((m["Div"], m["AwayTeam"]))],
+                "ilk11_iddaa": IDDAA_ILK11.get(mn),
+                "haberler": ISTIHBARAT.get(mn), "yz_bulgu": YZ_BULGU.get(mn), "yorumcular": YORUMCU.get(mn),
+                "baglam": (detay.baglam.get(mn) or (None, None))[1],
+                "secenekler": [[s[0], round(s[1], 3), round(s[2], 4), s[3], s[5], bool(s[7]),
+                                round(s[8], 4) if len(s) > 9 else None, round(s[9], 4) if len(s) > 9 and s[9] else None,
+                                IDDAA.get((mn, s[0]), (None,))[0]] for s in sec],
+                "kuponlarda": secilen.get(mn),
+            }
+            parca = _json_uygun(parca)
+        except Exception as h:
+            parca = {"zaman": f"{simdi:%Y-%m-%d %H:%M}", "hata": f"{type(h).__name__}: {str(h)[:150]}"}
+        if "mac_oncesi_ilk" not in rec:
+            rec["mac_oncesi_ilk"] = {"zaman": parca.get("zaman"), "iddaa_bulten": parca.get("iddaa_bulten"),
+                                     "yabanci_oranlar": parca.get("yabanci_oranlar"), "keskin": parca.get("keskin")}
+        rec["mac_oncesi_son"] = parca
+    # maç sonrası: son 4 günün kayıtları (sonucu henüz yazılmamış olanlar)
+    try:
+        defter = json.loads((Path.home() / "KuponCanli" / "defter.json").read_text(encoding="utf-8"))
+    except Exception:
+        defter = {}
+    defter_mpi = {str(v.get("mpi")): v for v in defter.values() if v.get("mpi")}
+    satir_ = {}
+    for lig, v_ in ham.items():
+        for r in v_:
+            satir_[(lig, r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date")))] = r
+    for i_ in range(4):
+        g = simdi.date() - timedelta(days=i_)
+        gd = gun_dosyasi(f"{g:%Y-%m-%d}")
+        for mn, rec in gd.items():
+            r = satir_.get((rec["lig"], rec["ev"], rec["dep"], tarih(rec["tarih"])))
+            if r and sayi(r.get("FTHG")) is not None and not rec.get("mac_sonu"):
+                rec["mac_sonu"] = _json_uygun({k: r.get(k) for k in r if k not in ("HomeTeam", "AwayTeam", "Div")})
+                rec["sonuclar"] = {s[0]: bahis_sonucu(s[0], r) for s in ((rec.get("mac_oncesi_son") or {}).get("secenekler")
+                                                                          or []) if s}
+            ol_ = (rec.get("mac_oncesi_son") or {}).get("iddaa_olay")
+            if ol_ and str(ol_) in defter_mpi and defter_mpi[str(ol_)].get("bitti") and not rec.get("canli_defter"):
+                dv = defter_mpi[str(ol_)]
+                rec["canli_defter"] = {"olaylar": dv.get("o"), "baski": dv.get("baski"), "bastan": dv.get("bas")}
+    n_ = 0
+    for g, gd in gunler.items():
+        if not gd:
+            continue
+        try:
+            (dizin / f"{g}.json.gz").write_bytes(gzip.compress(json.dumps(gd, ensure_ascii=False,
+                                                                           separators=(",", ":")).encode()))
+            n_ += 1
+        except Exception as h:
+            print(f"Maç arşivi yazılamadı ({g}): {h}")
+    sinir = f"{simdi.date() - timedelta(days=MAC_ARSIVI_GUN):%Y-%m-%d}"
+    for f in dizin.glob("*.json.gz"):
+        if f.name[:10] < sinir:
+            f.unlink()
+    toplam = sum(f.stat().st_size for f in dizin.glob("*.json.gz"))
+    bugun_ = gunler.get(f"{simdi.date():%Y-%m-%d}") or {}
+    print(f"Maç arşivi: {len(havuz)} maç güncellendi ({n_} gün dosyası); arşivde {len(list(dizin.glob('*.json.gz')))} gün, "
+          f"{toplam / 1e6:.1f} MB; bugünkü dosyada {len(bugun_)} maç, sonucu yazılan "
+          f"{sum(1 for x in bugun_.values() if x.get('mac_sonu'))}, canlı defteri eklenen "
+          f"{sum(1 for x in bugun_.values() if x.get('canli_defter'))}")
+
+
 def calistir(a):
     kurulum = ""
     if not a.oto and not a.acma:
@@ -16465,6 +16600,10 @@ def calistir(a):
             govde += avrupa_istatistik(bolum, ham)
         govde += mantik_bolumu(bolum, ham, detay)
     gunluk_kaydet(havuz, kayit, simdi, a.klasor)
+    try:
+        mac_arsivi_kaydet(havuz, detay, ham, kayit, simdi, a.klasor)
+    except Exception as h:
+        print(f"Maç arşivi kaydedilemedi: {type(h).__name__}: {h}")
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
     govde = (gunun_onerisi(kayit) + nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
@@ -16596,7 +16735,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210425"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210432"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
