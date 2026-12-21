@@ -8354,6 +8354,7 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
 
 
 DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3 denemede 1)"
+YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
 
@@ -8636,6 +8637,27 @@ def kupon_listesi(havuz, detay=None):
     # 17'de 5-6 (%30-35) ancak 2.5-3.5 oranlı, 2-3 bacaklı kuponla gerçekçi: dengeli kupon bunun için
     ana = kaydet(en_iyi_yapi(bos(ana_havuz)))
     dengeli = kaydet(en_iyi_yapi(bos(ana_havuz), 2.5, 3.5))
+    # Yorumcu kuponu (21.12): kayıtlarımızda oranları geçen tek bilgi kaynağı maç önü yorumcuları (216 tahminde 120
+    # tuttu, oranlar 110 bekliyordu). Yalnız yorumcuların desteklediği, karşı yorumu olmayan bahislerden 2-3 bacak.
+    yorumcu_k = None
+    if detay is not None:
+        yh = []
+        for m, sec in tam:
+            if mac_no(m) in kullanilan:
+                continue
+            v = [s for s in sec if gercekci_p(s) >= 0.40 and not kotu_fiyat(m, s)
+                 and (lambda u: u[0] and not u[1])(yorumcu_uyumu(detay, m, s))]
+            if v:
+                yh.append((m, v))
+        for n_ in (2, 3):
+            k_ = kupon_kur(uyumlu(yh), 2.0, 4.5, 1.15, 3.0, n_, n_)
+            if k_ and len(k_[2]) == n_ and (not yorumcu_k or k_[0] > yorumcu_k[0] + 1e-9):
+                yorumcu_k = k_
+        yorumcu_k = kaydet(yorumcu_k)
+        if not ARG_KLASOR_TEST():
+            print(f"Yorumcu kuponu: {sum(len(v) for _, v in yh)} yorumcu destekli bahis ({len(yh)} maç); "
+                  + (f"{len(yorumcu_k[2])} bacak, oran {yorumcu_k[1]:.2f}, tutma %{100 * math.exp(yorumcu_k[0]):.0f}"
+                     if yorumcu_k else "kurulamadı"))
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
               f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
@@ -8670,11 +8692,11 @@ def kupon_listesi(havuz, detay=None):
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
     if detay is not None and not ARG_KLASOR_TEST():
         try:
-            yon_tanisi(tam, havuz, [("rahat", rahat), ("dengeli", dengeli), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
+            yon_tanisi(tam, havuz, [("rahat", rahat), ("dengeli", dengeli), ("yorumcu", yorumcu_k), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
                                     ("sağlam", saglam)] + [("az", k) for _, k in az] + [(b_, k) for b_, k in iddaa_])
         except Exception as h:
             print(f"Yön tanısı yapılamadı: {type(h).__name__}: {h}")
-    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
+    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -17237,7 +17259,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211508"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211513"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
