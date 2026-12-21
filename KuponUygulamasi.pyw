@@ -713,6 +713,8 @@ SARI_SINIR = {"E0": 5, "SP1": 5, "I1": 5, "D1": 5, "F1": 3, "T1": 4}  # kaçınc
 MEVKI_TR = {"G": "kaleci", "D": "defans", "M": "orta saha", "F": "forvet", "?": "oyuncu"}
 KILIT = {}  # (lig, takım) -> {"eksik": [(ad, mevki, neden, güven)], "kilit": [ad], "ilk11": bool, "son": tarih}
 KILIT_BILGI = {"hata": [], "lig": {}}
+OYUNCU_VERI = {}  # (maç no, takım) -> ESPN kadrosu (sezon sayıları: maç, yedek, şut, isabetli şut, sarı) ve ilk 11
+OYUNCU_REF = {}   # (maç no, bahis adı) -> [ESPN lig kodu, maç id, oyuncu id, sayı adı, en az]: sonucu bulmak için
 
 
 def _espn_al(lig_kodu, yol, zaman_asimi=25):
@@ -777,6 +779,7 @@ def espn_kadro(lig_kodu, tid, depo):
                   "mevki": _espn_mevki(a), "mac": int(st.get("appearances") or 0), "yedek": int(st.get("subIns") or 0),
                   "gol": int(st.get("totalGoals") or 0), "asist": int(st.get("goalAssists") or 0),
                   "sari": int(st.get("yellowCards") or 0), "kirmizi": int(st.get("redCards") or 0),
+                  "sut": st.get("totalShots"), "isut": st.get("shotsOnTarget"), "faul": st.get("foulsCommitted"),
                   "sakat": "; ".join(str(i.get("status") or (i.get("type") or {}).get("description") or "sakat")
                                      for i in sak)})
     depo[a_] = {"t": time.time(), "v": v}
@@ -938,6 +941,7 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
     sarıyı gördü; son lig maçının kadrosunda yoktu (sakat ya da cezalı olabilir). Eksiklerin gol beklentisine etkisi
     tahmine işlenir (Premier League'de resmi FPL listesi önce gelir). Dönüş: eksiği bulunan takım sayısı."""
     KILIT.clear()
+    OYUNCU_VERI.clear()
     KILIT_BILGI.update(hata=[], lig={})
     if klasor:
         return 0
@@ -1022,6 +1026,7 @@ def kilit_oyuncular(gelecek, detay, simdi, klasor):
             son = mk(once[-1]) if once else None
             sonda = mk(once[0]) if len(once) == 2 else None
             ilk11 = (on_kadro.get(tid) or {}).get("ilk11") or []
+            OYUNCU_VERI[(mac_no(m), takim)] = {"kod": kod_, "eid": x["id"], "tid": tid, "kadro": kadro, "ilk11": ilk11}
             sinir = SARI_SINIR.get(lig, 5)
             eksik = []
             resmi = detay.fpl_durum.get((lig, takim)) if lig == "E0" else None
@@ -1981,7 +1986,7 @@ def bahis_sonucu(ad, r):
     if h is None or a is None:
         return None
     for isim, ev_s, dep_s, _ in ISTATISTIKLER:
-        if ad.startswith(isim + " "):
+        if re.fullmatch(re.escape(isim) + r" \d+\.5 (Alt|Üst)", ad):
             cizgi, yon = ad[len(isim) + 1:].split()
             u, v = sayi(r.get(ev_s)), sayi(r.get(dep_s)) if dep_s else 0
             return None if u is None or v is None else (u + v > float(cizgi)) == (yon == "Üst")
@@ -2000,9 +2005,36 @@ def bahis_sonucu(ad, r):
         return (say > float(x_[1])) == (x_[2] == "Üst")
     if ad == IKI_YARI:
         return None if x is None or y is None else x > 0 and y > 0 and h > x and a > y
+    kr_ = korner_sonucu(ad, r)
+    if kr_ is not None or "korner" in ad.lower():
+        return kr_
     for isim, kosul in TUREV + [(i, k) for _, _, liste in BAHISLER for i, _, k in liste]:
         if isim == ad:
             return kosul(h, a, x, y)
+    return None
+
+
+def korner_sonucu(ad, r):
+    """Ek korner pazarlarının sonucu (veri yoksa None)."""
+    c = [sayi(r.get(k)) for k in ("HC", "AC", "HC1", "AC1")]
+    x = re.fullmatch(r"İlk yarı korner (\d+\.5) (Alt|Üst)", ad)
+    if x:
+        return None if None in c[2:] else (c[2] + c[3] > float(x[1])) == (x[2] == "Üst")
+    if None in c[:2]:
+        return None
+    x = re.fullmatch(r"(İlk yarı k|K)im daha çok korner kullanır (1|X|2)", ad)
+    if x:
+        u, v = (c[2], c[3]) if x[1] == "İlk yarı k" else (c[0], c[1])
+        if u is None or v is None:
+            return None
+        return {"1": u > v, "X": u == v, "2": u < v}[x[2]]
+    x = re.fullmatch(r"Korner handikap \(([+-][\d.]+)\) (1|2)", ad)
+    if x:
+        h = float(x[1])
+        return (c[0] + h > c[1]) if x[2] == "1" else (c[0] + h < c[1])
+    x = re.fullmatch(r"Toplam korner (\d+)(?:-(\d+)|\+)", ad)
+    if x:
+        return int(x[1]) <= c[0] + c[1] <= (int(x[2]) if x[2] else 99)
     return None
 
 
@@ -2037,7 +2069,7 @@ def tutmama_nedeni(ad, r, pay=1.0):
                 return [tur, f"“{parca}” kısmı tutmadı. {alt[1]}"]
         return ["belirsiz", f"Skor {skor}."]
     for isim, ev_s, dep_s, _ in ISTATISTIKLER:
-        if ad.startswith(isim + " "):
+        if re.fullmatch(re.escape(isim) + r" \d+\.5 (Alt|Üst)", ad):
             cizgi, _yon = ad[len(isim) + 1:].split()
             u, v = g(ev_s), (g(dep_s) if dep_s else 0)
             if u is None or v is None:
@@ -2405,7 +2437,8 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
             gecmis[anahtar] = {"oran": k[1], "maclar": [
                 {"lig": m["Div"], "ev": m["HomeTeam"], "dep": m["AwayTeam"], "tarih": m["Date"],
                  "ad": x[0], "oran": x[1], "p": round(x[2], 4), "sonuc": None, "saat": m.get("Time"),
-                 "tahmini": bool(x[7]), "piyasa": round(x[9], 4) if len(x) > 9 and x[9] and not x[7] else None}
+                 "tahmini": bool(x[7]), "piyasa": round(x[9], 4) if len(x) > 9 and x[9] and not x[7] else None,
+                 **({"espn": OYUNCU_REF[(mac_no(m), x[0])]} if (mac_no(m), x[0]) in OYUNCU_REF else {})}
                 for m, x in k[2]]}
     sonuc_onbellek = dict(ham)
     for k in gecmis.values():
@@ -2420,7 +2453,7 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
                     sonuc_onbellek[b["lig"]] = []
             for r in sonuc_onbellek[b["lig"]]:
                 if (r["HomeTeam"], r["AwayTeam"]) == (b["ev"], b["dep"]) and abs((tarih(r["Date"]) - gun).days) <= 1:
-                    b["sonuc"] = bahis_sonucu(b["ad"], r)
+                    b["sonuc"] = oyuncu_sonucu(b, klasor) if b.get("espn") else bahis_sonucu(b["ad"], r)
                     if sayi(r.get("FTHG")) is not None and sayi(r.get("FTAG")) is not None:
                         b["skor"] = f"{sayi(r.get('FTHG')):.0f}-{sayi(r.get('FTAG')):.0f}"
                     if b["sonuc"] is False:
@@ -5915,6 +5948,33 @@ def bahis_dili(ad, ev, dep):
 
 def _tek_bahis_dili(ad, ev, dep):
     T = {"Ev sahibi": ev, "Deplasman": dep, "1": ev, "2": dep}
+    x = re.fullmatch(r"Oyuncu (şut|isabetli şut): (.+) (\d+)\+", ad)
+    if x:
+        return f"{x[2]} maçta en az {x[3]} {'isabetli şut' if x[1] == 'isabetli şut' else 'şut'} çeker"
+    x = re.fullmatch(r"Oyuncu sarı kart: (.+) görür", ad)
+    if x:
+        return f"{x[1]} maçta kart görür"
+    x = re.fullmatch(r"İlk yarı korner (\d+)\.5 (Alt|Üst)", ad)
+    if x:
+        n = int(x[1])
+        return f"ilk yarıda en {'az ' + str(n + 1) if x[2] == 'Üst' else 'fazla ' + str(n)} korner olur"
+    x = re.fullmatch(r"(İlk yarı k|K)im daha çok korner kullanır (1|X|2)", ad)
+    if x:
+        de = "ilk yarıda " if x[1] == "İlk yarı k" else ""
+        return (f"{de}iki takım eşit sayıda korner kullanır" if x[2] == "X"
+                else f"{de}{T[x[2]]} rakibinden daha çok korner kullanır")
+    x = re.fullmatch(r"Korner handikap \(([+-][\d.]+)\) (1|2)", ad)
+    if x:
+        h = float(x[1])
+        n = int(abs(h) + 0.5)
+        if h < 0:
+            return (f"{ev} rakibinden en az {n} fazla korner kullanır" if x[2] == "1"
+                    else f"{ev} rakibinden en fazla {n - 1} fazla korner kullanır (ya da {dep} daha çok kullanır)")
+        return (f"{dep} rakibinden en fazla {n - 1} fazla korner kullanır (ya da {ev} daha çok kullanır)" if x[2] == "1"
+                else f"{dep} rakibinden en az {n} fazla korner kullanır")
+    x = re.fullmatch(r"Toplam korner (\d+)(?:-(\d+)|\+)", ad)
+    if x:
+        return (f"maçta {x[1]} ile {x[2]} arasında korner olur" if x[2] else f"maçta en az {x[1]} korner olur")
     x = re.fullmatch(r"İlk yarı/Maç sonucu (1|X|2)/(1|X|2)", ad)
     if x:
         iy = {"1": f"ilk yarıyı {ev} önde kapatır", "X": "ilk yarı berabere biter", "2": f"ilk yarıyı {dep} önde kapatır"}
@@ -13810,6 +13870,264 @@ def kart_secenekleri_ekle(havuz):
     return yeni
 
 
+def _nb_pmf(mu, phi, n=40):
+    """Ortalaması mu, varyansı phi*mu olan sayımın 0..n olasılıkları (phi ~1 ise Poisson)."""
+    mu = max(mu, 0.05)
+    if phi <= 1.02:
+        p = [math.exp(-mu)]
+        for i in range(1, n + 1):
+            p.append(p[-1] * mu / i)
+        return p
+    r, q = mu / (phi - 1), 1 / phi
+    p = [q ** r]
+    for i in range(1, n + 1):
+        p.append(p[-1] * (i - 1 + r) / i * (1 - q))
+    return p
+
+
+def _ilk_yari_korner_payi(maclar):
+    v = [(sayi(r.get("HC1")), sayi(r.get("AC1")), sayi(r.get("HC")), sayi(r.get("AC"))) for r in maclar]
+    v = [x for x in v if None not in x and x[2] + x[3] > 0]
+    if len(v) < 40:
+        return 0.45
+    return sum(a + b for a, b, _, _ in v) / sum(c + d for _, _, c, d in v)
+
+
+KORNER_EK = Counter()
+
+
+def korner_pazarlari_ekle(havuz, ham):
+    """Kullanıcı isteği (21.12): "sadece bir bahse kısıtlamasın; aynı oranda daha garanti bahis olabilir: kart, korner,
+    devre…". İddaa'nın maç ayrıntısındaki korner pazarları seçenek olur: ilk yarı korner alt/üst (2_49), kim daha çok
+    korner kullanır (2_52; ilk yarı 2_53), korner handikabı (2_863), toplam korner aralığı (2_67). İhtimal iki kaynaktan:
+    korner modelimiz (iki takımın rakip gücüne göre korner beklentisi) ve İddaa'nın payı ayıklanmış oranı; kupona
+    ortalaması girer (kart çizgilerindeki gibi). Model İddaa'dan karamsarsa onay kuralı zaten almaz."""
+    KORNER_EK.clear()
+    yeni = []
+    for m, sec in havuz:
+        mn, v = mac_no(m), list(sec)
+        ay_ = IDDAA_AYR.get(mn) or {}
+        e_ = STAT_MU.get((m["HomeTeam"], m["AwayTeam"], "HC", None))
+        d_ = STAT_MU.get((m["HomeTeam"], m["AwayTeam"], "AC", None))
+        if not ay_ or not e_ or not d_:
+            yeni.append((m, v))
+            continue
+        pay = _ilk_yari_korner_payi(ham.get(m["Div"], []))
+        tam = (_nb_pmf(e_[0], e_[1]), _nb_pmf(d_[0], d_[1]))
+        ilk = (_nb_pmf(e_[0] * pay, e_[1]), _nb_pmf(d_[0] * pay, d_[1]))
+
+        def olas(pm_, kosul):
+            return sum(a * b for i, a in enumerate(pm_[0]) for j, b in enumerate(pm_[1]) if kosul(i, j))
+
+        grup = {}
+        for a_, o in ay_.items():
+            kod, cz, s_ = a_.split("|", 2)
+            if s_ != "MBS" and o > 1.01 and kod in ("2_49", "2_52", "2_53", "2_863", "2_67"):
+                grup.setdefault((kod, cz), {})[s_] = o
+        for (kod, cz), d in grup.items():
+            if len(d) < 2:
+                continue
+            adil = dict(zip(d, arindir(list(d.values()))))
+            for s_, o in d.items():
+                try:
+                    if kod == "2_49" and s_ in ("Alt", "Üst"):
+                        c = float(cz)
+                        pu = olas(ilk, lambda i, j: i + j > c)
+                        pm, ad = (pu if s_ == "Üst" else 1 - pu), f"İlk yarı korner {cz} {s_}"
+                        acik = f"ilk yarıda beklenen korner {(e_[0] + d_[0]) * pay:.1f}, çizgi {cz}"
+                    elif kod in ("2_52", "2_53") and s_ in ("1", "0", "2"):
+                        pm_ = tam if kod == "2_52" else ilk
+                        pm = olas(pm_, {"1": lambda i, j: i > j, "0": lambda i, j: i == j, "2": lambda i, j: i < j}[s_])
+                        x_ = {"1": "1", "0": "X", "2": "2"}[s_]
+                        ad = f"{'İlk yarı k' if kod == '2_53' else 'K'}im daha çok korner kullanır {x_}"
+                        acik = f"beklenen korner {m['HomeTeam']} {e_[0]:.1f}, {m['AwayTeam']} {d_[0]:.1f}"
+                    elif kod == "2_863" and s_ in ("1", "2"):
+                        h = float(cz)
+                        pm = olas(tam, (lambda i, j: i + h > j) if s_ == "1" else (lambda i, j: i + h < j))
+                        ad = f"Korner handikap ({h:+g}) {s_}"
+                        acik = f"beklenen korner {m['HomeTeam']} {e_[0]:.1f}, {m['AwayTeam']} {d_[0]:.1f}; ev sahibine {h:+g}"
+                    elif kod == "2_67":
+                        x = re.fullmatch(r"(\d+)(?:-(\d+)|\+)", s_)
+                        if not x:
+                            continue
+                        lo, hi = int(x.group(1)), int(x.group(2)) if x.group(2) else 99
+                        pm = olas(tam, lambda i, j: lo <= i + j <= hi)
+                        ad = f"Toplam korner {s_}"
+                        acik = f"maçta beklenen korner {e_[0] + d_[0]:.1f}"
+                    else:
+                        continue
+                except (ValueError, TypeError):
+                    continue
+                if any(x[0] == ad for x in v) or o < 1.05:
+                    continue
+                pi = adil[s_]
+                p = (pm + pi) / 2
+                neden = (f"Korner modeli (iki takımın rakip gücüne göre korner eğilimi): {acik}; modelin ihtimali "
+                         f"%{100 * pm:.0f}, İddaa'nın oranının gösterdiği %{100 * pi:.0f}.")
+                v.append((ad, o, p, "korner", neden, 4, p, False, pm, pi))
+                IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}|{cz}|MBS", 1) or 1)
+                IDDAA_P[(mn, ad)] = pi
+                KORNER_EK[kod] += 1
+        yeni.append((m, v))
+    if KORNER_EK:
+        print("Korner pazarları (İddaa ayrıntısından, model + İddaa ortalaması): " + ", ".join(
+            f"{IDDAA_PAZAR_ADLARI.get(k, k)} {n}" for k, n in KORNER_EK.most_common()))
+    return yeni
+
+
+OYUNCU_EK = Counter()
+_OYUNCU_PAZAR = {"2_852": ("sut", "şut", 1.35), "2_799": ("isut", "isabetli şut", 1.15), "2_794": ("sari", "sarı kart", 1.0)}
+
+
+def _oyuncu_esle(ad, oyuncular):
+    """İddaa'daki oyuncu adını ESPN kadrosundaki oyuncuyla eşler: tam ad, yoksa tek eşleşen soyadı (+ adın baş harfi)."""
+    k = ad_anahtari(ad)
+    tam = [p for p in oyuncular if ad_anahtari(p[1]["ad"]) == k]
+    if len(tam) == 1:
+        return tam[0]
+    son = k.split()[-1] if k.split() else ""
+    v = [p for p in oyuncular if ad_anahtari(p[1]["ad"]).split()[-1:] == [son]]
+    if len(v) > 1:
+        v = [p for p in v if ad_anahtari(p[1]["ad"])[:1] == k[:1]]
+    return v[0] if len(v) == 1 else None
+
+
+def oyuncu_pazarlari_ekle(havuz, ham):
+    """Kullanıcı isteği (21.12): "kart, korner, oyuncu, devre… aynı oranda daha garanti bahis olabilir". İddaa'nın oyuncu
+    pazarları (şut çeker 2_852, kaleyi bulan şut 2_799, kart görür 2_794) seçenek olur; yalnız 5 büyük lig ve Süper
+    Lig'de (ESPN sezon sayıları) ve yalnız ilk 11'i açıklanmış maçlarda, ilk 11'deki oyuncular için (yedek oyuncu az
+    süre alır; bahis ilk 11 belli olmadan kurulmaz). İhtimal: oyuncunun bu sezon ilk 11'e çıktığı maç başına sayısı
+    (az maçta mevki ortalamasına çekilir), takımın bu maçtaki isabetli şut beklentisiyle (rakip gücü) ölçeklenir; kartta
+    hakemin eğilimi katılır. İddaa yalnız "olur" oranı verdiği için payı tam ayıklanamaz: oranın ~%12 pay içerdiği
+    varsayılır ve modelle ortalaması alınır."""
+    OYUNCU_EK.clear()
+    OYUNCU_REF.clear()
+    yeni = []
+    for m, sec in havuz:
+        mn, v = mac_no(m), list(sec)
+        ay_ = IDDAA_AYR.get(mn) or {}
+        taraf = [OYUNCU_VERI.get((mn, m["HomeTeam"])), OYUNCU_VERI.get((mn, m["AwayTeam"]))]
+        if not ay_ or not all(taraf):
+            yeni.append((m, v))
+            continue
+        oyuncular, ilk = [], set()
+        for i, tv in enumerate(taraf):
+            oyuncular += [(i, p) for p in tv["kadro"] if p.get("mac")]
+            if len(tv["ilk11"]) >= 11:
+                ilk |= {(i, x) for x in tv["ilk11"]}
+            else:
+                adlar_ = (IDDAA_ILK11.get(mn) or {}).get("ilk11") or [[], []]
+                for ad_ in adlar_[i] if i < len(adlar_) else []:
+                    e_ = _oyuncu_esle(str(ad_), [p for p in oyuncular if p[0] == i])
+                    if e_:
+                        ilk.add((i, e_[1]["id"]))
+        if sum(1 for x in ilk if x[0] == 0) < 11 or sum(1 for x in ilk if x[0] == 1) < 11:
+            OYUNCU_EK["ilk 11 yok"] += 1
+            yeni.append((m, v))
+            continue
+        # takımın bu maçtaki isabetli şut beklentisi / sezon ortalaması (rakip gücü)
+        olcek = []
+        for i, (kol, kar) in enumerate((("HST", "AST"), ("AST", "HST"))):
+            mu_ = (STAT_MU.get((m["HomeTeam"], m["AwayTeam"], kol, None)) or (None,))[0]
+            takim = (m["HomeTeam"], m["AwayTeam"])[i]
+            gec = [sayi(r.get("HST" if r["HomeTeam"] == takim else "AST")) for r in ham.get(m["Div"], [])
+                   if takim in (r["HomeTeam"], r["AwayTeam"])]
+            gec = [x for x in gec if x is not None]
+            olcek.append(max(0.75, min(1.3, mu_ / (sum(gec) / len(gec)))) if mu_ and len(gec) >= 5 and sum(gec) else 1.0)
+        mevki_ort = {}
+        for alan in ("sut", "isut", "sari"):
+            for i, p in oyuncular:
+                if p.get(alan) is None:
+                    continue
+                es = max(0, p["mac"] - p["yedek"]) + 0.35 * p["yedek"]
+                if es >= 3:
+                    mevki_ort.setdefault((alan, p["mevki"]), []).append(p[alan] / es)
+        for a_, o in ay_.items():
+            kod, _, sec_ = a_.split("|", 2)
+            if kod not in _OYUNCU_PAZAR or sec_ == "MBS" or not 1.15 <= o <= 4.0:
+                continue
+            x = re.fullmatch(r"(.+) (\d+)\+", sec_)
+            if not x:
+                continue
+            alan, ad_tr, phi = _OYUNCU_PAZAR[kod]
+            n = int(x.group(2))
+            e_ = _oyuncu_esle(x.group(1), oyuncular)
+            if not e_ or (e_[0], e_[1]["id"]) not in ilk or e_[1].get(alan) is None:
+                continue
+            i, p_ = e_
+            ilk_mac = max(0, p_["mac"] - p_["yedek"])
+            if ilk_mac < 4:
+                continue
+            es = ilk_mac + 0.35 * p_["yedek"]
+            ort_ = mevki_ort.get((alan, p_["mevki"]))
+            onsel = sum(ort_) / len(ort_) if ort_ and len(ort_) >= 3 else p_[alan] / es
+            oran_ = (p_[alan] + 3 * onsel) / (es + 3)
+            lam = oran_ * (olcek[i] if alan != "sari" else (m.get("hakem_carpan") or 1.0))
+            if lam <= 0:
+                continue
+            pmf = _nb_pmf(lam, phi, n)
+            pm = max(0.0, 1 - sum(pmf[:n]))
+            pi = min(0.97, 0.88 / o)
+            pr = (pm + pi) / 2
+            ad = (f"Oyuncu sarı kart: {x.group(1)} görür" if alan == "sari"
+                  else f"Oyuncu {ad_tr}: {x.group(1)} {n}+")
+            if any(s[0] == ad for s in v):
+                continue
+            takim = (m["HomeTeam"], m["AwayTeam"])[i]
+            neden = (f"{x.group(1)} ({takim}) bu sezon ilk 11'de {ilk_mac} maçta, yedekten {p_['yedek']} maçta oynadı; "
+                     f"toplam {p_[alan]} {ad_tr}; ilk 11'e göre maç başına {p_[alan] / es:.2f}"
+                     + (f", bu maçta rakip gücüne göre {lam:.2f}" if abs(lam - p_[alan] / es) >= 0.05 else "")
+                     + f". İlk 11'de. Modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği yaklaşık %{100 * pi:.0f}.")
+            v.append((ad, o, pr, "oyuncu", neden, KART if alan == "sari" else 4, pr, False, pm, pi))
+            IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}||MBS", 1) or 1)
+            IDDAA_P[(mn, ad)] = pi
+            tv = taraf[i]
+            OYUNCU_REF[(mn, ad)] = [tv["kod"], tv["eid"], p_["id"], {"sut": "totalShots", "isut": "shotsOnTarget",
+                                                                     "sari": "yellowCards"}[alan], n]
+            OYUNCU_EK[kod] += 1
+        yeni.append((m, v))
+    if OYUNCU_EK:
+        print("Oyuncu pazarları (İddaa ayrıntısından, yalnız açıklanmış ilk 11): " + ", ".join(
+            f"{IDDAA_PAZAR_ADLARI.get(k, k)} {n}" for k, n in OYUNCU_EK.most_common()))
+    return yeni
+
+
+def oyuncu_sonucu(b, klasor=None):
+    """Oyuncu bahsinin sonucu: maç bitince ESPN maç özetindeki oyuncu sayısından (önbellekli). Oyuncu oynamadıysa None."""
+    if klasor:
+        return None
+    kod_, eid, aid, alan, n = b["espn"]
+    dosya = veri_klasoru() / "espn_oyuncu_sonuc.json"
+    try:
+        depo = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        depo = {}
+    a_ = f"{kod_}|{eid}"
+    if a_ not in depo:
+        try:
+            j = _espn_al(kod_, f"summary?event={eid}")
+        except Exception:
+            return None
+        durum = (((j.get("header") or {}).get("competitions") or [{}])[0].get("status") or {}).get("type") or {}
+        if not durum.get("completed"):
+            return None
+        sayi_ = {}
+        for ro in j.get("rosters") or []:
+            for p in ro.get("roster") or []:
+                if isinstance(p, dict) and (p.get("athlete") or {}).get("id"):
+                    sayi_[str(p["athlete"]["id"])] = _espn_sayilar(p.get("stats") or [])
+        depo[a_] = sayi_
+        try:
+            dosya.write_text(json.dumps(depo), encoding="utf-8")
+        except Exception:
+            pass
+    st = depo[a_].get(str(aid))
+    if not st or st.get(alan) is None:
+        return None
+    deger = st[alan] + ((st.get("redCards") or 0) if alan == "yellowCards" else 0)  # kart görür: kırmızı da sayılır
+    return deger >= n
+
+
 def kart_cizgileri_ekle(havuz):
     """İddaa'nın toplam kart pazarındaki (2_658) bütün çizgiler seçenek olur: kullanıcı isteği (20.12) "beklenen 3.9
     kartta 4.5 Alt olmaz"; 5.5 Alt gibi çizgiden uzak bahis ancak böyle aday olabilir. İhtimal iki kaynaktan: kart
@@ -15577,6 +15895,20 @@ def calistir(a):
     try:  # kârlı İddaa kart bahisleri kuponlara girer (kullanıcı kararı)
         havuz = kart_secenekleri_ekle(havuz)
         havuz = kart_cizgileri_ekle(havuz)
+        try:
+            havuz = korner_pazarlari_ekle(havuz, ham)
+        except Exception as h_:
+            print(f"Korner pazarları eklenemedi: {type(h_).__name__}: {h_}")
+        try:
+            havuz = oyuncu_pazarlari_ekle(havuz, ham)
+            if not a.klasor:
+                adlar_ = sorted({k for v_ in OYUNCU_VERI.values() for p in v_["kadro"][:3] for k in p if p.get(k) is not None})
+                print(f"Oyuncu verisi (ESPN): {len(OYUNCU_VERI)} takım; şut sayısı olan oyuncu "
+                      f"{sum(1 for v_ in OYUNCU_VERI.values() for p in v_['kadro'] if p.get('sut') is not None)}; "
+                      f"ilk 11'i belli takım {sum(1 for v_ in OYUNCU_VERI.values() if len(v_['ilk11']) >= 11)}; "
+                      f"oyuncu alanları {adlar_}; {dict(OYUNCU_EK)}")
+        except Exception as h_:
+            print(f"Oyuncu pazarları eklenemedi: {type(h_).__name__}: {h_}")
         if KART_FIRSAT:
             print(f"Kart bahsi: {len(KART_FIRSAT)} kârlı İddaa kart bahsi seçeneklere eklendi")
     except Exception as h:
@@ -15911,7 +16243,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210301"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210317"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
