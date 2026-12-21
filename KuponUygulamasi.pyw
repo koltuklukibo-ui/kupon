@@ -8927,7 +8927,7 @@ def oyuncu_sekmesi(havuz, stats, detay):
                 if o["supheli"]:
                     temel += " Oynaması şüpheli."
                 io_ = OYUNCU_IDDAA.get((mac_no(m), o.get("id")), {}).get("o12")
-                adaylar_.append(("gol", gol, f"{o['ad']} gol atar", temel
+                adaylar_.append(("gol", gol, f"{o['ad']} gol atar", io_, temel
                                  + f" Bu sezon {o['gol']} gol, {o['xg']:.1f} xG. Takımın bu maçta beklenen golü "
                                  f"{lam:.1f}." + (" Takımın ilk penaltıcısı." if o["penalti"] else "")
                                  + (f" İddaa {io_:.2f} veriyor: 100 TL'den {100 * gol * io_:.0f}"
@@ -8938,9 +8938,15 @@ def oyuncu_sekmesi(havuz, stats, detay):
         satirlar = ""
         for tur, baslik in (("gol", "Gol atar"),):
             satirlar += f"<p><b>{baslik}</b></p>"
-            for _, p, ad, neden in sorted((x for x in adaylar_ if x[0] == tur), key=lambda x: -x[1])[:6]:
+            for _, p, ad, io_, neden in sorted((x for x in adaylar_ if x[0] == tur), key=lambda x: -x[1])[:6]:
+                # kullanıcı sorusu (21.12): "Jackson'ın gol atar oranı İddaa'da 2.33, sitemde 3.38, ne alaka" — 3.38
+                # İddaa oranı değil, bizim hesabımızın adil oranıydı; artık ikisi yan yana ve kararıyla yazılır
+                karar_ = ("" if not io_ else f" · İddaa <b>{io_:.2f}</b>: " + (
+                    "<span class='cip iyi'>adil oranımızdan yüksek, değerli</span>" if p * io_ >= 1.05 else
+                    "<span class='cip kotu'>adil oranımızdan düşük, oynanmaz</span>" if p * io_ < 0.95 else
+                    "<span class='cip orta'>adil oranımıza yakın</span>"))
                 satirlar += (f"<div class='secenek' data-mac='{e(no)}' data-ad='{e(ad, quote=True)}' data-p='{p:.4f}'>"
-                             f"<b>{e(ad)}</b> · tutma %{100 * p:.0f} · risk {risk(p)} · değer sınırı {1 / p:.2f}<br>"
+                             f"<b>{e(ad)}</b> · tutma %{100 * p:.0f} · bizim adil oranımız {1 / p:.2f}{karar_}<br>"
                              f"<small>{e(neden)}</small><br><button onclick='oyuncuEkle(this)'>Kuponuma ekle</button></div>")
         govde += (f"<details><summary>{e(m['Date'])} {e(m['Time'])} · {e(m['HomeTeam'])} - {e(m['AwayTeam'])}"
                   f"</summary>{satirlar}</details>")
@@ -16762,7 +16768,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211114"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211119"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
