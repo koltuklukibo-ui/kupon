@@ -8126,11 +8126,47 @@ def kupon_listesi(havuz, detay=None):
     for _, k in az:
         kaydet(k)
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
+    if detay is not None and not ARG_KLASOR_TEST():
+        try:
+            yon_tanisi(tam, havuz, [("rahat", rahat), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
+                                    ("sağlam", saglam)] + [("az", k) for _, k in az] + [(b_, k) for b_, k in iddaa_])
+        except Exception as h:
+            print(f"Yön tanısı yapılamadı: {type(h).__name__}: {h}")
     return [(RAHAT_BASLIK, rahat), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
             ("Sürpriz karışık kupon (100+ oran)", surpriz)]
+
+
+def _yon(ad):
+    return "Alt" if ad.endswith(" Alt") or " Alt " in ad else "Üst" if ad.endswith(" Üst") or " Üst " in ad else "diğer"
+
+
+def _tur_adi(s):
+    return {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}.get(s[5], "?")
+
+
+def yon_tanisi(tam, havuz, kuponlar):
+    """Tanı (kullanıcı şikâyeti 21.12: "neredeyse ful Alt oynuyor"): havuzda ve kuponlarda bahis türü × yön dağılımı."""
+    def say(h, iddaali=False):
+        c = Counter()
+        for m, sec in h:
+            for s in sec:
+                if iddaali and (mac_no(m), s[0]) not in IDDAA:
+                    continue
+                c[f"{_tur_adi(s)}-{_yon(s[0])}"] += 1
+        return dict(sorted(c.items()))
+    secilen = Counter()
+    satir = []
+    for ad, k in kuponlar:
+        if not k:
+            continue
+        v = [s[0] for _, s in k[2]]
+        secilen.update(_yon(x) for x in v)
+        satir.append(f"{ad}: " + ", ".join(v))
+    print(f"Yön tanısı: süzgeçten önce {say(tam, True)} | süzgeçten sonra {say(havuz, True)} | kuponlardaki bacaklar "
+          f"{dict(secilen)} || " + " || ".join(satir))
 
 
 RAHAT_BASLIK = "Rahat kupon: her bahis en az %70 ve çizgiden uzak, 1.5-2.3 oran"
@@ -15722,7 +15758,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612202115"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210236"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
