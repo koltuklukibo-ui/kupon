@@ -2615,7 +2615,28 @@ def hareket_karari(m, ad, fark, now):
     if now * io_ >= 1.0:
         return ("iyi", f"Oynanır: oranı düşüyor ve İddaa {io_:.2f} ile henüz yetişmemiş (100 TL'den {100 * now * io_:.0f}). "
                        "Oynamadan önce oranın değişmediğine bak.")
-    return ("kotu", f"Oynanmaz: oranı düşüyor ama İddaa da düşürmüş ({io_:.2f}, 100 TL'den {100 * now * io_:.0f}).")
+    return ("orta", f"Fiyat avantajı yok: oranı düşüyor ama İddaa da düşürmüş ({io_:.2f}, 100 TL'den "
+                    f"{100 * now * io_:.0f}). Bahsin kendisi kötü değil, yalnız erken yakalama fırsatı kalmadı.")
+
+
+HAREKET_KOTU = {}  # (maç, bahis) -> (fark, önceki, şimdi): oran hareketlerinde "oynanmaz" denen bahisler
+
+
+def hareket_kotulerini_bul(havuz, simdi):
+    """Kullanıcının fark ettiği çelişki (21.12): Athletic - Betis'te oran hareketleri sekmesi "MS1 oynanmaz" derken
+    "kupona en az kaybettiren" listesi MS1 öneriyordu. Artık oran hareketlerinde oynanmaz denen bahis (keskin piyasanın
+    ihtimalini 3+ puan düşürdüğü taraf) hiçbir listeye ve kupona girmez; 2.5 Üst ihtimali 3+ puan arttıysa 2.5 Alt da."""
+    HAREKET_KOTU.clear()
+    for _, m, satirlar, _ in hareket_sinyalleri(havuz, simdi):
+        for ad, _, s_, i_, now, fark in satirlar:
+            ref = now - fark
+            if fark <= -0.03:
+                HAREKET_KOTU[(mac_no(m), ad)] = (fark, ref, now)
+            elif fark >= 0.03 and ad == "2.5 Üst":
+                HAREKET_KOTU[(mac_no(m), "2.5 Alt")] = (-fark, 1 - ref, 1 - now)
+    if HAREKET_KOTU:
+        print(f"Oran hareketi: {len(HAREKET_KOTU)} bahis 'oynanmaz' (keskin piyasa ihtimalini 3+ puan düşürdü); "
+              "kuponlara ve listelere alınmadı")
 
 
 def hareket_kaydi(havuz, ham, simdi, klasor):
@@ -11721,6 +11742,10 @@ def mantik_kontrolu(detay, m, s):
         celiski.append(f"formda üstün taraf {takim[fu]}; bu bahis {takim[1 - fu]} tarafını tutuyor")
     if bahis_ailesi(s[0]) in OGRENILEN:
         celiski.append(OGRENILEN[bahis_ailesi(s[0])][1].rstrip("."))
+    hk_ = HAREKET_KOTU.get((mac_no(m), s[0]))
+    if hk_:
+        celiski.append(f"oran hareketlerinde oynanmaz: keskin piyasa bu bahsin ihtimalini %{100 * hk_[1]:.0f} → "
+                       f"%{100 * hk_[2]:.0f} düşürdü")
     if celiski:
         cikar = True
         uyari.insert(0, "Çelişki: " + "; ".join(celiski) + ". Kuponlara alınmadı.")
@@ -15691,6 +15716,10 @@ def calistir(a):
             OGRENILEN.update(ogren(gecmis_, simdi))
     except Exception as h:
         UYARILAR.append(f"Geçmiş bahislerden öğrenme yapılamadı: {h}")
+    try:
+        hareket_kotulerini_bul(havuz, simdi)
+    except Exception as h:
+        print(f"Oran hareketi süzgeci kurulamadı: {type(h).__name__}: {h}")
     govde, kayit, ozet = "", [], Counter()
     for baslik, ligler in (("Süper Lig + 5 Büyük Lig", BUYUK), ("Avrupa Kupaları", AVRUPA), ("Diğer Ligler", None)):
         bolum = [x for x in havuz if (x[0]["Div"] in ligler if ligler else x[0]["Div"] not in BUYUK + AVRUPA)]
@@ -15882,7 +15911,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210255"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210301"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
