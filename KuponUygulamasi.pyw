@@ -2260,6 +2260,21 @@ def iddaa_mac_ozeti(gun, ev, dep):
             pay = h_ / (h_ + a_)
     except Exception:
         pass
+    if pay is None:
+        # İddaa maç bitince baskı verisini vermeyebiliyor: canlı nöbetin maç defterine maç sırasında yazdığı baskı
+        try:
+            dft = json.loads((Path.home() / "KuponCanli" / "defter.json").read_text(encoding="utf-8"))
+        except Exception:
+            dft = {}
+        for v in dft.values():
+            if v.get("gun") in (f"{gun:%Y-%m-%d}", f"{gun + timedelta(days=1):%Y-%m-%d}") and v.get("baski") \
+                    and (_benzerlik(v.get("ev", ""), ev) + _benzerlik(v.get("dep", ""), dep)) / 2 >= 0.8:
+                b_ = [x for x in v["baski"] if x is not None]
+                if len(b_) >= 4:
+                    pay = sum(b_) / len(b_)
+                    kh = kh or sum(1 for o in v.get("o") or [] if o[1] == "r" and o[2] == 0)
+                    ka = ka or sum(1 for o in v.get("o") or [] if o[1] == "r" and o[2] == 1)
+                break
     return pay, kh, ka
 
 
@@ -8101,17 +8116,25 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
             if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c):
                 continue
             p = math.prod(s[2] for _, s, _ in c)
+            if p < RAHAT_EN_AZ:
+                elenen["birleşim %55'in altında tutuyor"] += 1
+                continue
             k_ = (round(p, 2), sum(d for *_, d in c), p * oran)
             if en is None or k_ > en[0]:
                 en = (k_, c)
     if detay is not None and not ARG_KLASOR_TEST():
         print(f"Rahat kupon ({len(havuz)} maç): uygun bahsi olan {len(aday)} maç; elenen bahisler: {dict(elenen)}; "
               + (f"seçilen {len(en[1])} maç, oran {math.prod(s[1] for _, s, _ in en[1]):.2f}, tutma "
-                 f"%{100 * math.prod(s[2] for _, s, _ in en[1]):.0f}" if en else "kurulamadı (1.5-2.3 aralığına uyan birleşim yok)"))
+                 f"%{100 * math.prod(s[2] for _, s, _ in en[1]):.0f}" if en else
+                 "kurulamadı (1.5-2.3 aralığında en az %55 tutan birleşim yok)"))
     if not en:
         return None
     sec = [(m, s) for m, s, _ in en[1]]
     return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
+
+
+RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
+#                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
 
 
 def ARG_KLASOR_TEST():
@@ -8367,7 +8390,7 @@ def yon_tanisi(tam, havuz, kuponlar):
           f"{dict(secilen)} || " + " || ".join(satir))
 
 
-RAHAT_BASLIK = "Rahat kupon: her bahis en az %70 ve çizgiden uzak, 1.5-2.3 oran"
+RAHAT_BASLIK = "Rahat kupon: her bahis en az %70 ve çizgiden uzak, kupon en az %55 tutar, 1.5-2.3 oran"
 DEGER_BASLIK = "Değer kuponu: oranından sık gelen bahislerle 3-8 oran"
 
 
@@ -16735,7 +16758,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210432"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210641"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

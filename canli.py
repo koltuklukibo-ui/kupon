@@ -242,6 +242,16 @@ def defter_isle(defter, e, sc, dk, simdi, lb):
     mac["son"] = yeni
     mac["dk"] = dk
     mac["st"] = simdi.timestamp()
+    # dakika dakika baskı maç sırasında da saklanır (İddaa maç bitince vermeyebiliyor): 5 dakikada bir
+    if dk >= 5 and dk - mac.get("mo_dk", -99) >= 5:
+        try:
+            mo = (al(f"{ISTAT}/momentum/{kid}").get("data") or {}).get("mo") or []
+            v = [[y.get("m"), y.get("h"), y.get("a")] for y in mo if isinstance(y, dict) and y.get("m") is not None]
+            if len(v) >= len(mac.get("mo") or []):
+                mac["mo"] = v
+            mac["mo_dk"] = dk
+        except Exception:
+            mac["mo_dk"] = dk
 
 
 def defter_bitir(defter, kid, simdi):
@@ -254,6 +264,8 @@ def defter_bitir(defter, kid, simdi):
         mo = (al(f"{ISTAT}/momentum/{kid}").get("data") or {}).get("mo") or []
     except Exception:
         mo = []
+    if len(mo) < len(mac.get("mo") or []):  # maç sırasında saklanan daha dolu
+        mo = [{"m": m_, "h": h_, "a": a_} for m_, h_, a_ in mac["mo"]]
     pay = []
     for i in range(len(DILIM)):
         alt_ = DILIM[i - 1] if i else 0
