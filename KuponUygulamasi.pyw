@@ -15595,11 +15595,26 @@ def calistir(a):
             continue
         bolum_k, sayac = mantik_suzgeci(bolum, detay)
         ozet.update(sayac)
+        if not a.klasor:
+            try:
+                _say = lambda h: dict(sorted(Counter(f"{_tur_adi(s)}-{_yon(s[0])}" for _, sec in h for s in sec).items()))
+                print(f"Süzgeç aşamaları ({baslik}): adaylar {_say(bolum)} → mantık süzgecinden sonra {_say(bolum_k)}; "
+                      f"çıkarılan nedenler {dict(sayac)}; çıkarılanların yönü "
+                      + str(dict(Counter(f"{_tur_adi(s)}-{_yon(s[0])}" for m_, sec in bolum for s in sec
+                                         if not any(x[0] == s[0] for mm_, sk_ in bolum_k if mac_no(mm_) == mac_no(m_)
+                                                    for x in sk_)))))
+            except Exception as h:
+                print(f"Süzgeç aşama tanısı yapılamadı: {h}")
         if not a.tarih:  # oranı uzun süredir güncellenmeyen maç kupona girmez: geç gelen haber fiyata yansımamış olabilir
             eski = [x for x in bolum_k if simdi - datetime.fromisoformat(x[0]["guncelleme"].replace("Z", "+00:00")) > timedelta(hours=36)]
             ozet["eski oran"] += len(eski)
             bolum_k = [x for x in bolum_k if x not in eski]
         bolum_k = iddaa_suzgeci(bolum_k, ozet)
+        if not a.klasor:
+            try:
+                print(f"İddaa süzgecinden sonra ({baslik}): {_say(bolum_k)}")
+            except Exception:
+                pass
         if IDDAA and not a.klasor:
             try:
                 yapi_ = []
@@ -15758,7 +15773,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210236"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210242"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
