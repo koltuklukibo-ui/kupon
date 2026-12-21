@@ -14049,10 +14049,16 @@ def oyuncu_pazarlari_ekle(havuz, ham):
                     e_ = _oyuncu_esle(str(ad_), [p for p in oyuncular if p[0] == i])
                     if e_:
                         ilk.add((i, e_[1]["id"]))
-        if sum(1 for x in ilk if x[0] == 0) < 11 or sum(1 for x in ilk if x[0] == 1) < 11:
-            OYUNCU_EK["ilk 11 yok"] += 1
-            yeni.append((m, v))
-            continue
+        kesin = sum(1 for x in ilk if x[0] == 0) >= 11 and sum(1 for x in ilk if x[0] == 1) >= 11
+        if not kesin:
+            # ilk 11 açıklanmadı (kullanıcı isteği 21.12: şut bahisleri beklemeden görünsün): yalnız bu sezon maçların
+            # %80'inde ilk 11'de olan, sakat/cezalı işareti olmayan oyuncular; ilk 11'e çıkmama payı ihtimalden düşülür
+            ilk = set()
+            for i, tv in enumerate(taraf):
+                eks_ = {ad_anahtari(x[0]) for x in (KILIT.get((m["Div"], (m["HomeTeam"], m["AwayTeam"])[i])) or {}).get("eksik", [])}
+                ilk |= {(i, p["id"]) for p in tv["kadro"] if p.get("ilk_pay", 0) >= 0.8 and p.get("ilk", 0) >= 6
+                        and not p.get("sakat") and ad_anahtari(p["ad"]) not in eks_}
+            OYUNCU_EK["ilk 11 açıklanmadan (düzenli oyuncu)"] += 1
         # takımın bu maçtaki isabetli şut beklentisi / sezon ortalaması (rakip gücü)
         olcek = []
         for i, (kol, kar) in enumerate((("HST", "AST"), ("AST", "HST"))):
@@ -14095,6 +14101,8 @@ def oyuncu_pazarlari_ekle(havuz, ham):
                 continue
             pmf = _nb_pmf(lam, phi, n)
             pm = max(0.0, 1 - sum(pmf[:n]))
+            if not kesin:
+                pm *= min(0.95, p_.get("ilk_pay", 0.8))  # ilk 11'e çıkmayabilir
             pi = min(0.97, 0.88 / o)
             pr = (pm + pi) / 2
             ad = (f"Oyuncu sarı kart: {x.group(1)} görür" if alan == "sari"
@@ -14105,7 +14113,9 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             neden = (f"{x.group(1)} ({takim}) bu sezon ilk 11'de {ilk_mac} maçta, yedekten {p_['yedek']} maçta oynadı; "
                      f"toplam {p_[alan]} {ad_tr}; ilk 11'e göre maç başına {p_[alan] / es:.2f}"
                      + (f", bu maçta rakip gücüne göre {lam:.2f}" if abs(lam - p_[alan] / es) >= 0.05 else "")
-                     + f". İlk 11'de. Modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği yaklaşık %{100 * pi:.0f}.")
+                     + (". İlk 11'de." if kesin else f". İlk 11 henüz açıklanmadı; bu sezon maçların %{100 * p_.get('ilk_pay', 0):.0f}'"
+                        f"{_bulunma(round(100 * p_.get('ilk_pay', 0)))} ilk 11'deydi (ilk 11 açıklanınca kesinleşir).")
+                     + f" Modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği yaklaşık %{100 * pi:.0f}.")
             v.append((ad, o, pr, "oyuncu", neden, KART if alan == "sari" else 4, pr, False, pm, pi))
             IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}||MBS", 1) or 1)
             IDDAA_P[(mn, ad)] = pi
@@ -14115,7 +14125,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             OYUNCU_EK[kod] += 1
         yeni.append((m, v))
     if OYUNCU_EK:
-        print("Oyuncu pazarları (İddaa ayrıntısından, yalnız açıklanmış ilk 11): " + ", ".join(
+        print("Oyuncu pazarları (İddaa ayrıntısından; ilk 11 açıklandıysa ilk 11'dekiler, açıklanmadıysa düzenli oyuncular): " + ", ".join(
             f"{IDDAA_PAZAR_ADLARI.get(k, k)} {n}" for k, n in OYUNCU_EK.most_common()))
     return yeni
 
@@ -14816,7 +14826,7 @@ def iddaa_deger(havuz, ham, klasor, simdi):
             IDDAA_DILIM.setdefault(_p_dilimi(s[9]), []).append(ev)
         for a_ in list(IDDAA_DILIM):
             IDDAA_DILIM[a_] = (len(IDDAA_DILIM[a_]), statistics.mean(IDDAA_DILIM[a_]))
-        en_iyi = sorted((z for z in satir if z[1][9] >= 0.5 and z[2] >= 1.25), key=lambda z: -z[4])[:10]
+        en_iyi = sorted((z for z in satir if z[1][9] >= 0.5 and z[2] >= 1.25), key=lambda z: -z[4])[:40]
         IDDAA_DEGER.extend((ev, m, s[0], o, s[9]) for m, s, o, mbs, ev, _ in en_iyi)
     dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "iddaa_kayit.json"
     try:
@@ -14975,6 +14985,7 @@ def iddaa_tekleri(havuz, detay, adet=8):
         return next((x for x in sec_.get(mac_no(m), []) if x[0] == ad_),
                     (ad_, o_, p_, "", "", kategori(ad_), p_, False, p_, p_))
 
+    deger_listesi = en_az_kaybettirenler(havuz, detay, s_bul)
     satir = "".join(
         f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
         f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{e(s[0])}</b>{kisa_(m, s)}</td>"
@@ -14987,7 +14998,7 @@ def iddaa_tekleri(havuz, detay, adet=8):
         f"<tr class='bacak'><td>{e(m['Date'])} {e(m['Time'])}<br><small>{e(LIGLER[m['Div']])}</small></td>"
         f"<td>{e(m['HomeTeam'])} - {e(m['AwayTeam'])}</td><td class='ad'><b>{e(ad_)}</b>{kisa_(m, s_bul(m, ad_, o_, p_))}</td>"
         f"<td class='oran'>{o_:.2f}<br><small>100 TL'den {100 * d_:.0f} TL</small></td><td class='risk'>{risk(p_)}</td></tr>"
-        for d_, m, ad_, o_, p_ in IDDAA_DEGER[:8])
+        for d_, m, ad_, o_, p_ in deger_listesi)
     ek_ = ((f"<p><small>İddaa her ihtimalde aynı payı kesmiyor: bugünkü bültende 100 TL'den ortalama dönüş "
             + ", ".join(f"{a_} ihtimallilerde {100 * x[1]:.0f} TL" for a_, x in dilim)
             + ". Düşük ihtimalli (yüksek oranlı) bahisler İddaa'da en çok kaybettirenler; kupon yüksek ihtimalli "
@@ -14999,6 +15010,47 @@ def iddaa_tekleri(havuz, detay, adet=8):
             f"demektir. Bugün değerli bahis: {deger}. İddaa ile oranlarımızın uyuşmadığı bahisler listeye alınmadı (biri "
             "eski olabilir); maça yakın keskin oran (Pinnacle) varsa hesap onunla yapıldı.</small></p>"
             "<table class='bacaklar'>" + satir + "</table>" + ek_ + iddaa_pay_tablosu() + "</section>")
+
+
+def en_az_kaybettirenler(havuz, detay, s_bul, adet=8):
+    """“Kupona en az kaybettiren” listesi. Kullanıcı itirazları (21.12): (1) Athletic - Betis'te oran hareketleri “MS1
+    oynanmaz” derken bu liste MS1 öneriyordu; (2) 8 bahsin 6'sı Alt; (3) şut, isabetli şut, korner gibi bahisler hiç
+    yoktu. Artık: oran hareketinde oynanmaz denen, mantık kontrolüne takılan ya da çizgiye yakın bahis girmez; korner,
+    kart ve oyuncu bahisleri de (ihtimal: modelimiz + İddaa oranı; ikisi 15 puandan çok ayrılmıyorsa) aday olur; en çok
+    yarısı Alt yönlü, maç başına en çok 2, aynı türden en çok 3 bahis."""
+    aday = []
+    for ev, m, ad_, o_, p_ in IDDAA_DEGER:
+        aday.append((ev, m, s_bul(m, ad_, o_, p_), o_, p_))
+    for m, sec in havuz:
+        for s in sec:
+            x = IDDAA.get((mac_no(m), s[0]))
+            if (x and s[3] in ("korner", "oyuncu", "kart") and len(s) > 9 and s[2] >= 0.5 and 1.25 <= x[0] <= 4
+                    and abs(s[8] - s[9]) <= 0.15):
+                aday.append((s[2] * x[0], m, s, x[0], s[2]))
+    aday.sort(key=lambda z: -z[0])
+    sec_, mac_say, tur_say, alt_ = [], Counter(), Counter(), 0
+    gordum = set()
+    for ev, m, s, o_, p_ in aday:
+        a_ = (mac_no(m), s[0])
+        if a_ in gordum or a_ in HAREKET_KOTU:
+            continue
+        gordum.add(a_)
+        try:
+            if detay is not None and (mantik_kontrolu(detay, m, s)[0] or not esikten_uzak(detay, m, s)
+                                      or not ters_dusmez(detay, m, s[0])):
+                continue
+        except Exception:
+            continue
+        tur = s[3] if s[3] in ("korner", "oyuncu", "kart") else bahis_ailesi(s[0])
+        if mac_say[mac_no(m)] >= 2 or tur_say[tur] >= 3 or (alt_benzeri(s[0]) and alt_ >= adet // 2):
+            continue
+        sec_.append((ev, m, s[0], o_, p_))
+        mac_say[mac_no(m)] += 1
+        tur_say[tur] += 1
+        alt_ += alt_benzeri(s[0])
+        if len(sec_) == adet:
+            break
+    return sec_
 
 
 def iddaa_pay_ortalamasi():
@@ -16271,7 +16323,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210328"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210339"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
