@@ -5556,7 +5556,11 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
     sonuc = [(c, v) for (k, _, c), v in durum.items() if k >= min_mac and alt <= v[1] <= ust
-             and all(iddaa_mbs(m, s) <= k for m, s in v[2])]  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
+             and all(iddaa_mbs(m, s) <= k for m, s in v[2])]
+    # aynı ligden en çok 2 bacak (21.12: aynı günün aynı liginden üç kart bacağı birlikte yattı; bir ligin o günkü
+    # koşulları — hakem tutumu, hava, veri hatası — bacakları birlikte etkiler); uyan yoksa sınırsız
+    lig_sinirli = [x for x in sonuc if max(Counter(m["Div"] for m, _ in x[1][2]).values(), default=0) <= 2]
+    sonuc = lig_sinirli or sonuc  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
     if max_mac >= 3:
         sonuc = [x for x in sonuc if x[0][KART]] or sonuc
     if not sonuc:
@@ -8190,6 +8194,7 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
     return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
 
 
+DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3 denemede 1)"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
 
@@ -8353,6 +8358,22 @@ def kupon_listesi(havuz, detay=None):
     # hiçbir kupona girmez; yalnız 100+ sürpriz kupon bilerek uzun oran oynar
     if AILE_DUZELTME:  # kendi geçmiş isabetinden öğrenilen tür düzeltmesi (21.12)
         havuz = [(m, [duzeltilmis(s) for s in sec]) for m, sec in havuz]
+    if detay is not None:
+        # sonucunu doğrulayamadığımız bahis kupona girmez (21.12: Konferans Ligi, İngiltere 2-4. lig gibi devre skoru
+        # verisi olmayan liglerde ilk yarı/ikinci yarı bacakları "sonuç bilinmiyor" kaldı; ne tuttuğunu bilemediğimiz
+        # türden sistem ders de çıkaramaz)
+        devre_var = {}
+        for m, _ in havuz:
+            if m["Div"] not in devre_var:
+                r_ = (detay.tum.get(m["Div"]) or [])[-60:]
+                devre_var[m["Div"]] = bool(r_) and sum(sayi(r.get("HTHG")) is not None for r in r_) >= 0.7 * len(r_)
+        yari_once = sum(1 for m, sec in havuz for s in sec if s[5] == KATEGORI_YARI)
+        havuz = [(m, [s for s in sec if s[5] != KATEGORI_YARI or devre_var.get(m["Div"])]) for m, sec in havuz]
+        if not ARG_KLASOR_TEST() and yari_once:
+            print(f"Devre verisi süzgeci: {yari_once} yarı bahsinden "
+                  f"{yari_once - sum(1 for m, sec in havuz for s in sec if s[5] == KATEGORI_YARI)} tanesi devre skoru "
+                  f"verisi olmayan ligde (sonucu doğrulanamaz); kupona alınmadı. Devre verisi olmayan ligler: "
+                  + (", ".join(sorted(LIGLER.get(l, l) for l, v in devre_var.items() if not v)) or "yok"))
     tam = havuz
     if detay is not None:
         havuz = [(m, v) for m, sec in tam if (v := [s for s in sec if esikten_uzak(detay, m, s)])]
@@ -8411,7 +8432,10 @@ def kupon_listesi(havuz, detay=None):
             if not ARG_KLASOR_TEST():
                 print(f"Ana kupon adayları: {sum(len(v) for v in ek_.values())} bahis %40-50 tutan ama fiyatı iyi "
                       "(az bacakla 5 orana çıkmak için) eklendi")
+    # Kullanıcı hedefi (21.12): "en azından 17'de 5-6 tutsun". İddaa'nın payıyla 5 oranlı kuponun tavanı ~%14-20;
+    # 17'de 5-6 (%30-35) ancak 2.5-3.5 oranlı, 2-3 bacaklı kuponla gerçekçi: dengeli kupon bunun için
     ana = kaydet(en_iyi_yapi(bos(ana_havuz)))
+    dengeli = kaydet(en_iyi_yapi(bos(ana_havuz), 2.5, 3.5))
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
               f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
@@ -8437,11 +8461,11 @@ def kupon_listesi(havuz, detay=None):
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
     if detay is not None and not ARG_KLASOR_TEST():
         try:
-            yon_tanisi(tam, havuz, [("rahat", rahat), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
+            yon_tanisi(tam, havuz, [("rahat", rahat), ("dengeli", dengeli), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
                                     ("sağlam", saglam)] + [("az", k) for _, k in az] + [(b_, k) for b_, k in iddaa_])
         except Exception as h:
             print(f"Yön tanısı yapılamadı: {type(h).__name__}: {h}")
-    return [(RAHAT_BASLIK, rahat), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
+    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -16949,7 +16973,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211328"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211343"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
