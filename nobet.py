@@ -37,6 +37,8 @@ SECENEK = {"0": "X", "1 ve 0": "1X", "0 ve 2": "X2", "1 ve 2": "12"}
 SKOR = "https://statisticsv2.iddaa.com/live-results?sportId=1"
 FIRSAT_KOD = {"1_1", "2_92", "2_101", "2_603", "2_604", "2_48"}  # maç sonu skoruyla (ve korner sayısıyla) sonuçlanabilenler
 FIRSAT_ESIK = 0.155  # bildirim: 5 oranlı kuponun tutma ihtimali en az bu (İddaa'nın ortalama fiyatıyla 2 bacak ~%13)
+# (tür, alt oran, üst oran, bildirim eşiği, günlük en çok bildirim): 2.5-3.5'te sıradan 2 bacak ~%22-27 tutar
+FIRSAT_TURLER = (("5", 4.8, 7.5, FIRSAT_ESIK, 4), ("3", 2.5, 3.5, 0.30, 3))
 
 
 def _sonuc(kod, sov, n, h, a, k):
@@ -55,7 +57,7 @@ def _sonuc(kod, sov, n, h, a, k):
     return deger > c if str(n) == "Üst" else deger < c if str(n) == "Alt" else None
 
 
-def firsat_kuponu(satirlar, simdi):
+def firsat_kuponu(satirlar, simdi, alt=4.8, ust=7.5):
     """Kullanıcı isteği (21.12): "5 oranlı kuponları tutturacak bir şey". 5 oranlı kuponun tutma ihtimali = bacakların
     gerçek ihtimallerinin çarpımı. Gerçek ihtimalin en iyi tahmini Pinnacle'ın payı ayıklanmış fiyatı; İddaa'nın oranı
     ise bacak bacak çok farklı: çoğu Pinnacle'a göre 100 TL'de ~82 TL verirken bazıları 90-96 verir. Bu bacaklardan
@@ -65,17 +67,18 @@ def firsat_kuponu(satirlar, simdi):
     olay = {}
     for x in satirlar:
         g, p, odd, mbs, ie, kod, sov, n = x
-        if kod in FIRSAT_KOD and 1.35 <= odd <= 3.6 and g >= 0.86 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
+        if kod in FIRSAT_KOD and 1.25 <= odd <= ust and g >= 0.86 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
             olay.setdefault(ie.get("i"), []).append(x)
     aday = [x for v in olay.values() for x in sorted(v, key=lambda z: -z[0])[:3]]
     aday = sorted(aday, key=lambda z: -z[0])[:45]
     en = None
-    for r in (2, 3):
+    # tek maç da aday: her bacak İddaa'nın payını bir kez daha keser, aynı oranda tek bahis (MBS 1) daha sık tutabilir
+    for r in (1, 2, 3):
         for c in itertools.combinations(aday, r):
             if len({x[4].get("i") for x in c}) < r or any((x[3] or 1) > r for x in c):
                 continue
             o = math.prod(x[2] for x in c)
-            if 4.8 <= o <= 7.5:
+            if alt <= o <= ust:
                 p = math.prod(x[1] for x in c)
                 if not en or p > en[0]:
                     en = (p, o, c)
@@ -119,37 +122,46 @@ def firsat_isle(durum, satirlar, simdi, ts):
             k_["sonuc"] = ("bilinmiyor" if any(b["s"] == "bilinmiyor" or b["s"] is None for b in k_["b"]) and
                            not any(b["s"] is False for b in k_["b"]) else all(b["s"] is True for b in k_["b"]))
     durum["firsat"] = liste = [k_ for k_ in liste if k_["an"] > t0 - 120 * 86400]
-    biten = [k_ for k_ in liste if k_.get("sonuc") in (True, False)]
+    for tur_, alt_, ust_, esik_, gunluk_ in FIRSAT_TURLER:
+        try:
+            _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunluk_)
+        except Exception as h:
+            print(f"Fırsat kuponu ({tur_} oran) kurulamadı: {type(h).__name__}: {h}")
+
+
+def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunluk_):
+    biten = [k_ for k_ in liste if k_.get("sonuc") in (True, False) and k_.get("tur", "5") == tur_]
     if biten:
-        print(f"Fırsat kuponu karnesi: {len(biten)} kupon sonuçlandı, {sum(k_['sonuc'] is True for k_ in biten)} tuttu "
-              f"(Pinnacle ihtimalleriyle beklenen {sum(k_['p'] for k_ in biten):.1f}); ortalama oran "
+        print(f"Fırsat kuponu karnesi ({tur_} oran): {len(biten)} kupon sonuçlandı, {sum(k_['sonuc'] is True for k_ in biten)} "
+              f"tuttu (Pinnacle ihtimalleriyle beklenen {sum(k_['p'] for k_ in biten):.1f}); ortalama oran "
               f"{statistics.mean(k_['oran'] for k_ in biten):.2f}")
-    en, n_aday = firsat_kuponu(satirlar, simdi)
+    en, n_aday = firsat_kuponu(satirlar, simdi, alt_, ust_)
     if not en:
-        print(f"Fırsat kuponu: {n_aday} aday bacak; 5-7.5 oranlı kupon kurulamadı")
+        print(f"Fırsat kuponu ({tur_} oran): {n_aday} aday bacak; {alt_}-{ust_} oranlı kupon kurulamadı")
         return
     p, o, c = en
     metin = [f"{x[4].get('hn')} - {x[4].get('an')} ({datetime.fromtimestamp(x[4].get('d'), timezone.utc).astimezone(u.TR):%d.%m %H:%M}): "
              f"{bahis_adi(x[5], x[6], x[7])} · İddaa {x[2]:.2f} (adil {1 / x[1]:.2f})" for x in c]
-    print(f"Fırsat kuponu: {n_aday} aday bacak; en iyi {len(c)} bacak, oran {o:.2f}, tutma %{100 * p:.1f} "
-          f"(aynı oranda İddaa'nın ortalama fiyatıyla %{100 * 0.82 ** len(c) / o:.1f}): " + " | ".join(metin))
+    siradan = 0.82 ** len(c) / o
+    print(f"Fırsat kuponu ({tur_} oran): {n_aday} aday bacak; en iyi {len(c)} bacak, oran {o:.2f}, tutma %{100 * p:.1f} "
+          f"(aynı oranda İddaa'nın ortalama fiyatıyla %{100 * siradan:.1f}): " + " | ".join(metin))
     gun = simdi.astimezone(u.TR).date().isoformat()
-    bugun = [k_ for k_ in liste if k_.get("gun") == gun]
+    bugun = [k_ for k_ in liste if k_.get("gun") == gun and k_.get("tur", "5") == tur_]
     anahtar = sorted(f"{x[4].get('i')}|{x[5]}|{x[6]}|{x[7]}" for x in c)
-    if p < FIRSAT_ESIK or len(bugun) >= 4 or any(sorted(b["k"] for b in k_["b"]) == anahtar for k_ in bugun) \
+    if p < esik_ or len(bugun) >= gunluk_ or any(sorted(b["k"] for b in k_["b"]) == anahtar for k_ in bugun) \
             or (bugun and p < bugun[-1]["p"] + 0.01 and {b["i"] for b in bugun[-1]["b"]} & {x[4].get("i") for x in c}):
         return
     konu = os.environ.get("NTFY_KONU", "").strip()
     if konu:
         try:
-            u.bildirim_gonder(konu, f"5 oranlı fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
+            u.bildirim_gonder(konu, f"Fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
                               "\n".join("• " + m for m in metin) + f"\nİhtimaller Pinnacle'dan. Aynı oranda sıradan kupon "
-                              f"%{100 * 0.82 ** len(c) / o:.0f} tutar. Oynamadan önce İddaa'daki oranlara bak.", 4, "dart")
-            print("Fırsat kuponu telefona gönderildi")
+                              f"%{100 * siradan:.0f} tutar. Oynamadan önce İddaa'daki oranlara bak.", 4, "dart")
+            print(f"Fırsat kuponu ({tur_} oran) telefona gönderildi")
         except Exception as h:
             print(f"Fırsat kuponu gönderilemedi: {type(h).__name__}")
             return
-    liste.append({"an": t0, "gun": gun, "oran": round(o, 2), "p": round(p, 4), "sonuc": None,
+    liste.append({"an": t0, "gun": gun, "tur": tur_, "oran": round(o, 2), "p": round(p, 4), "sonuc": None,
                   "b": [{"k": f"{x[4].get('i')}|{x[5]}|{x[6]}|{x[7]}", "i": x[4].get("i"), "mpi": x[4].get("mpi"),
                          "mac": f"{x[4].get('hn')} - {x[4].get('an')}", "ad": bahis_adi(x[5], x[6], x[7]), "kod": x[5],
                          "sov": x[6], "n": x[7], "oran": x[2], "p": round(x[1], 4), "bas": x[4].get("d"), "s": None}
