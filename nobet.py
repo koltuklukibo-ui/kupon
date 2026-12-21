@@ -6,6 +6,7 @@ cömert fiyat vermiştir: telefona bildirim gider. Her karşılaştırma kaydedi
 (kapanış) değeri de saklanır, böylece uyarıların gerçekten değerli olup olmadığı ölçülür.
 Anahtarlar yalnız ortam değişkeninden okunur; kayda ve günlüğe yazılmaz."""
 import gzip
+import itertools
 import json
 import math
 import os
@@ -33,6 +34,126 @@ ADLAR = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "", "2_60": "İl
          "2_77": "İlk yarı çifte şans", "2_36": "İkinci yarı sonucu", "2_603": "Ev sahibi", "2_604": "Deplasman",
          "2_722": "İlk yarı ev sahibi", "2_723": "İlk yarı deplasman", "2_48": "Korner", "2_49": "İlk yarı korner"}
 SECENEK = {"0": "X", "1 ve 0": "1X", "0 ve 2": "X2", "1 ve 2": "12"}
+SKOR = "https://statisticsv2.iddaa.com/live-results?sportId=1"
+FIRSAT_KOD = {"1_1", "2_92", "2_101", "2_603", "2_604", "2_48"}  # maç sonu skoruyla (ve korner sayısıyla) sonuçlanabilenler
+FIRSAT_ESIK = 0.165  # bildirim: 5 oranlı kuponun tutma ihtimali en az bu (İddaa'nın ortalama fiyatıyla 2 bacak ~%13)
+
+
+def _sonuc(kod, sov, n, h, a, k):
+    """Maç sonu skoru (ve toplam korner) ile bacağın sonucu; bilinmiyorsa None."""
+    try:
+        c = float(sov) if sov not in (None, "") else None
+    except ValueError:
+        return None
+    if kod == "1_1":
+        return {"1": h > a, "0": h == a, "2": h < a}.get(str(n))
+    if kod == "2_92":
+        return {"1 ve 0": h >= a, "0 ve 2": h <= a, "1 ve 2": h != a}.get(str(n))
+    deger = {"2_101": h + a, "2_603": h, "2_604": a, "2_48": k}.get(kod)
+    if deger is None or c is None:
+        return None
+    return deger > c if str(n) == "Üst" else deger < c if str(n) == "Alt" else None
+
+
+def firsat_kuponu(satirlar, simdi):
+    """Kullanıcı isteği (21.12): "5 oranlı kuponları tutturacak bir şey". 5 oranlı kuponun tutma ihtimali = bacakların
+    gerçek ihtimallerinin çarpımı. Gerçek ihtimalin en iyi tahmini Pinnacle'ın payı ayıklanmış fiyatı; İddaa'nın oranı
+    ise bacak bacak çok farklı: çoğu Pinnacle'a göre 100 TL'de ~82 TL verirken bazıları 90-96 verir. Bu bacaklardan
+    kurulan 2-3 bacaklı 5-7.5 oranlı kupon aynı oranda sıradan kupondan belirgin sık tutar (0.82² / 5 = %13 yerine
+    0.94² / 5 = %18). Yalnız maç sonu skoruyla sonuçlanabilen pazarlar, 15 dk - 10 saat içinde başlayan maçlar."""
+    t0 = simdi.timestamp()
+    olay = {}
+    for x in satirlar:
+        g, p, odd, mbs, ie, kod, sov, n = x
+        if kod in FIRSAT_KOD and 1.35 <= odd <= 3.6 and g >= 0.86 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
+            olay.setdefault(ie.get("i"), []).append(x)
+    aday = [x for v in olay.values() for x in sorted(v, key=lambda z: -z[0])[:3]]
+    aday = sorted(aday, key=lambda z: -z[0])[:45]
+    en = None
+    for r in (2, 3):
+        for c in itertools.combinations(aday, r):
+            if len({x[4].get("i") for x in c}) < r or any((x[3] or 1) > r for x in c):
+                continue
+            o = math.prod(x[2] for x in c)
+            if 4.8 <= o <= 7.5:
+                p = math.prod(x[1] for x in c)
+                if not en or p > en[0]:
+                    en = (p, o, c)
+    return en, len(aday)
+
+
+def firsat_isle(durum, satirlar, simdi, ts):
+    t0 = simdi.timestamp()
+    liste = durum.setdefault("firsat", [])
+    # sonuçlandır: maçı bitmiş olması gereken açık bacaklar varsa İddaa'nın canlı sonuç servisinden
+    acik = [b for k_ in liste for b in k_["b"] if b.get("s") is None and b["bas"] < t0 - 110 * 60]
+    if acik:
+        try:
+            istek = urllib.request.Request(SKOR, headers={"Accept": "application/json",
+                                                          "User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+            with urllib.request.urlopen(istek, timeout=30) as r:
+                d = json.loads(r.read()).get("data") or {}
+            biten = {}
+            ol = d.get("events") or []
+            ol = ol if isinstance(ol, list) else list(ol.values())
+            harita = {str(x.get("eventId")): str(x.get("mapId") or "") for x in ol if isinstance(x, dict)}
+            for k, sc in (d.get("sc") or {}).items():
+                ht, at = (sc or {}).get("ht") or {}, (sc or {}).get("at") or {}
+                if (sc or {}).get("s") is not None and int(sc.get("s") or 0) >= 6 and ht.get("c") is not None and at.get("c") is not None:
+                    v = (int(ht["c"]), int(at["c"]),
+                         (int(ht["co"]) + int(at["co"])) if ht.get("co") is not None and at.get("co") is not None else None)
+                    biten[str(k)] = v
+                    if harita.get(str(k)):
+                        biten[harita[str(k)]] = v
+            for b in acik:
+                v = biten.get(str(b["i"])) or biten.get(str(b.get("mpi") or "-"))
+                if v:
+                    b["s"] = _sonuc(b["kod"], b["sov"], b["n"], v[0], v[1], v[2])
+                    b["skor"] = f"{v[0]}-{v[1]}"
+                elif b["bas"] < t0 - 30 * 3600:
+                    b["s"] = "bilinmiyor"
+        except Exception as h:
+            print(f"Fırsat kuponu sonuçları okunamadı: {type(h).__name__}")
+    for k_ in liste:
+        if k_.get("sonuc") is None and all(b.get("s") is not None for b in k_["b"]):
+            k_["sonuc"] = ("bilinmiyor" if any(b["s"] == "bilinmiyor" or b["s"] is None for b in k_["b"]) and
+                           not any(b["s"] is False for b in k_["b"]) else all(b["s"] is True for b in k_["b"]))
+    durum["firsat"] = liste = [k_ for k_ in liste if k_["an"] > t0 - 120 * 86400]
+    biten = [k_ for k_ in liste if k_.get("sonuc") in (True, False)]
+    if biten:
+        print(f"Fırsat kuponu karnesi: {len(biten)} kupon sonuçlandı, {sum(k_['sonuc'] is True for k_ in biten)} tuttu "
+              f"(Pinnacle ihtimalleriyle beklenen {sum(k_['p'] for k_ in biten):.1f}); ortalama oran "
+              f"{statistics.mean(k_['oran'] for k_ in biten):.2f}")
+    en, n_aday = firsat_kuponu(satirlar, simdi)
+    if not en:
+        print(f"Fırsat kuponu: {n_aday} aday bacak; 5-7.5 oranlı kupon kurulamadı")
+        return
+    p, o, c = en
+    metin = [f"{x[4].get('hn')} - {x[4].get('an')} ({datetime.fromtimestamp(x[4].get('d'), timezone.utc).astimezone(u.TR):%d.%m %H:%M}): "
+             f"{bahis_adi(x[5], x[6], x[7])} · İddaa {x[2]:.2f} (adil {1 / x[1]:.2f})" for x in c]
+    print(f"Fırsat kuponu: {n_aday} aday bacak; en iyi {len(c)} bacak, oran {o:.2f}, tutma %{100 * p:.1f} "
+          f"(aynı oranda İddaa'nın ortalama fiyatıyla %{100 * 0.82 ** len(c) / o:.1f}): " + " | ".join(metin))
+    gun = simdi.astimezone(u.TR).date().isoformat()
+    bugun = [k_ for k_ in liste if k_.get("gun") == gun]
+    anahtar = sorted(f"{x[4].get('i')}|{x[5]}|{x[6]}|{x[7]}" for x in c)
+    if p < FIRSAT_ESIK or len(bugun) >= 4 or any(sorted(b["k"] for b in k_["b"]) == anahtar for k_ in bugun) \
+            or (bugun and p < bugun[-1]["p"] + 0.01 and {b["i"] for b in bugun[-1]["b"]} & {x[4].get("i") for x in c}):
+        return
+    konu = os.environ.get("NTFY_KONU", "").strip()
+    if konu:
+        try:
+            u.bildirim_gonder(konu, f"5 oranlı fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
+                              "\n".join("• " + m for m in metin) + f"\nİhtimaller Pinnacle'dan. Aynı oranda sıradan kupon "
+                              f"%{100 * 0.82 ** len(c) / o:.0f} tutar. Oynamadan önce İddaa'daki oranlara bak.", 4, "dart")
+            print("Fırsat kuponu telefona gönderildi")
+        except Exception as h:
+            print(f"Fırsat kuponu gönderilemedi: {type(h).__name__}")
+            return
+    liste.append({"an": t0, "gun": gun, "oran": round(o, 2), "p": round(p, 4), "sonuc": None,
+                  "b": [{"k": f"{x[4].get('i')}|{x[5]}|{x[6]}|{x[7]}", "i": x[4].get("i"), "mpi": x[4].get("mpi"),
+                         "mac": f"{x[4].get('hn')} - {x[4].get('an')}", "ad": bahis_adi(x[5], x[6], x[7]), "kod": x[5],
+                         "sov": x[6], "n": x[7], "oran": x[2], "p": round(x[1], 4), "bas": x[4].get("d"), "s": None}
+                        for x in c]})
 
 
 def bahis_adi(kod, sov, n):
@@ -338,6 +459,10 @@ def main():
     durum.setdefault("ozet", []).append([ts, len(gelecek), len(eslesme), len(satirlar), round(q(0.5), 4), round(q(0.9), 4),
                                          round(q(0.99), 4), round(getiriler[-1], 4), sum(g >= YAKIN for g in getiriler),
                                          sum(g >= 1 for g in getiriler), sum(g >= ESIK for g in getiriler)])
+    try:
+        firsat_isle(durum, satirlar, simdi, ts)
+    except Exception as h:
+        print(f"Fırsat kuponu kurulamadı: {type(h).__name__}: {h}")
     # bildirim
     gun = simdi.astimezone(u.TR).date().isoformat()
     if durum.get("gun") != gun:
