@@ -2420,6 +2420,34 @@ def aile_duzeltmesi_ogren(gecmis, simdi):
             for k, (c, n, t_, bek) in sorted(AILE_DUZELTME.items())))
 
 
+def piyasa_kalibrasyonu():
+    """Kaydedilen binlerce İddaa bahsinden (21.12: 3.633 sonuçlanan) piyasa ihtimalinin dilim dilim gerçekte ne kadar
+    tuttuğu. Bulgu: piyasanın %70-80 dediği bahisler %71.9, %60-70 dediği %63.0 tuttu (piyasa %74.6 ve %64.6 demişti);
+    %35 altı dediği %24.0 tuttu (%22.9 demişti). Payı ayıklama yöntemimiz favoriye biraz fazla ihtimal veriyor. Her
+    dilimin düzeltme çarpanı (az veride 1'e çekilir) ve dilim ortaları arasında yumuşak geçiş döner."""
+    orta = {"%35 altı": 0.20, "%35-50": 0.43, "%50-60": 0.55, "%60-70": 0.65, "%70-80": 0.75, "%80+": 0.86}
+    v = []
+    for d, o_ in orta.items():
+        x = IDDAA_KARNE.get("p:" + d)
+        if x and x[0] >= 60:
+            n, t_, e_ = x[:3]
+            v.append((o_, (t_ + 30 * e_ / n) / (e_ + 30 * e_ / n)))
+    return sorted(v)
+
+
+def kalibre_p(p, tablo):
+    if not tablo:
+        return p
+    if p <= tablo[0][0]:
+        c = tablo[0][1]
+    elif p >= tablo[-1][0]:
+        c = tablo[-1][1]
+    else:
+        (a, ca), (b, cb) = next((x, y) for x, y in zip(tablo, tablo[1:]) if x[0] <= p <= y[0])
+        c = ca + (cb - ca) * (p - a) / (b - a)
+    return min(0.99, max(0.01, p * max(0.9, min(1.1, c))))
+
+
 def duzeltilmis(s):
     """Bahis türünün geçmiş isabetine göre düzeltilmiş seçenek (ihtimal alanları çarpanla; 0.99 üstü kırpılır)."""
     c = (AILE_DUZELTME.get(s[5]) or (1.0,))[0]
@@ -8356,6 +8384,16 @@ def kupon_listesi(havuz, detay=None):
 
     # kullanıcı isteği (20.12): çizginin dibindeki (beklenen 3.9 kartta 4.5 Alt) ve yazı-tura (%55 altı) bahis
     # hiçbir kupona girmez; yalnız 100+ sürpriz kupon bilerek uzun oran oynar
+    tablo_ = piyasa_kalibrasyonu()
+    if tablo_:  # piyasa ihtimalinin gerçek isabetine göre dilim düzeltmesi (21.12); modelli türlere dokunulmaz
+        def _k(s):
+            if s[7] or s[3] in ("korner", "oyuncu", "kart", "takım"):
+                return s
+            p2 = kalibre_p(s[2], tablo_)
+            return s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:]
+        havuz = [(m, [_k(s) for s in sec]) for m, sec in havuz]
+        if detay is not None and not ARG_KLASOR_TEST():
+            print("Piyasa dilim düzeltmesi: " + ", ".join(f"%{100 * a:.0f} civarı x{c:.3f}" for a, c in tablo_))
     if AILE_DUZELTME:  # kendi geçmiş isabetinden öğrenilen tür düzeltmesi (21.12)
         havuz = [(m, [duzeltilmis(s) for s in sec]) for m, sec in havuz]
     if detay is not None:
@@ -8451,10 +8489,19 @@ def kupon_listesi(havuz, detay=None):
     SISTEM_SONUC[id(havuz)] = sis
     if sis:
         kaydet((0.0, 1.0, sis[1]))
-    ikinci = kaydet(en_iyi_yapi(uyumlu([(m, sec) for m, sec in ana_havuz if mac_no(m) not in kullanilan
-                                         and mac_no(m) not in {mac_no(x) for x, _ in (ana[2] if ana else [])}])))
-    saglam = kaydet(saglam_kupon(uyumlu(bos(havuz))))
-    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(iddaa_kuponu(uyumlu(bos(havuz)))))] if IDDAA else []
+    # 21.12 karnesi: 5+ oranlı ek kuponlar (5 bacaklı "yüksek oranlı" 0/8, "İddaa kuponu" 0/6) kalan zayıf maçlardan
+    # kuruluyordu ve yapıları gereği %5-8 tutuyordu. Tutma ihtimali %10'un altındaki 5+ oranlı ek kupon gösterilmez:
+    # az ve iyi kupon, çok ve zayıf kupondan iyidir
+    def _yeterli(k):
+        if k and math.exp(k[0]) < 0.10:
+            if detay is not None and not ARG_KLASOR_TEST():
+                print(f"Zayıf ek kupon gösterilmedi: {len(k[2])} maç, oran {k[1]:.1f}, tutma %{100 * math.exp(k[0]):.0f}")
+            return None
+        return k
+    ikinci = kaydet(_yeterli(en_iyi_yapi(uyumlu([(m, sec) for m, sec in ana_havuz if mac_no(m) not in kullanilan
+                                         and mac_no(m) not in {mac_no(x) for x, _ in (ana[2] if ana else [])}]))))
+    saglam = kaydet(_yeterli(saglam_kupon(uyumlu(bos(havuz)))))
+    iddaa_ = [("İddaa kuponu: İddaa oranıyla en az 5, 3-5 maç", kaydet(_yeterli(iddaa_kuponu(uyumlu(bos(havuz))))))] if IDDAA else []
     az = az_kayip(uyumlu(bos(havuz)))
     for _, k in az:
         kaydet(k)
@@ -16983,7 +17030,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211403"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211410"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
