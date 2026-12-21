@@ -9910,7 +9910,40 @@ def canli_html(simdi):
             f"görülecek. {son_}</small></p>"
             + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz canlı öneri yok.</p>")
             + (f"<div class='karne'><p><b>Canlı karne</b> (son 3 gün)</p><ul>{karne_}</ul></div>" if karne_ else "")
+            + mac_defteri_html()
             + "</section>")
+
+
+def mac_defteri_html():
+    """Canlı nöbetin maç defterinden takım dakika profilleri (kullanıcı isteği 21.12: "takımların hangi dakikadan
+    dakikaya performansı değişiyor öğrensin"). Yalnız başından sonuna izlenen ve 5+ maçı olan takımlar."""
+    e = html.escape
+    try:
+        pr = json.loads((Path.home() / "KuponCanli" / "profil.json").read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    takim = {a: x for a, x in (pr.get("takim") or {}).items() if x.get("mac", 0) >= 5}
+    bas = (f"<p><small>Maç defteri: canlı nöbet her maçın gol, korner ve kart dakikalarını ve dakika dakika baskısını "
+           f"kaydediyor. Başından sonuna izlenen {pr.get('mac', 0)} maç var. Gollerin maç içine yayılımı (0-15, 15-30, "
+           f"30-45+, 45-60, 60-75, 75-90+): " + ", ".join(f"%{100 * x:.0f}" for x in pr.get("pay") or []) + ". "
+           "Bir takımın 5+ maçı birikince canlı hesapta o takımın dakika profili kullanılır.</small></p>")
+    if not takim:
+        return "<div class='karne'><p><b>Maç defteri</b></p>" + bas + "</div>"
+
+    def oran(x, a, b, i0):
+        g, bk = sum(x[a][i0:]), sum(x[b][i0:])
+        return (g + 4) / (bk + 4), g, bk
+    v = []
+    for a, x in takim.items():
+        gec, g1, b1 = oran(x, "at", "bek_at", 4)
+        yeme, g2, b2 = oran(x, "ye", "bek_ye", 4)
+        v.append((max(abs(gec - 1), abs(yeme - 1)), a, x["mac"], gec, g1, b1, yeme, g2, b2))
+    v.sort(key=lambda z: -z[0])
+    satir = "".join(f"<tr><td>{e(a)}</td><td>{n}</td><td>{g1} / {b1:.1f}</td><td>{g2} / {b2:.1f}</td></tr>"
+                    for _, a, n, _, g1, b1, _, g2, b2 in v[:12])
+    return ("<div class='karne'><p><b>Maç defteri: son yarım saatte en farklı takımlar</b></p>" + bas
+            + "<table><tr><th>Takım</th><th>Maç</th><th>60. dk sonrası attığı / beklenen</th>"
+              "<th>60. dk sonrası yediği / beklenen</th></tr>" + satir + "</table></div>")
 
 
 def gunun_maclari(havuz, detay, simdi):
@@ -16563,7 +16596,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210413"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210425"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
