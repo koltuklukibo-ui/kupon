@@ -7221,13 +7221,9 @@ def benim_gorusum(detay, m, s):
     en güçlü iki bilgi; risk en güçlü karşı bilgi."""
     ev, dep, ad = m["HomeTeam"], m["AwayTeam"], s[0]
     o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
-    p = s[2]
-    if not s[7] and len(s) > 9 and s[9]:
-        d_ = s[8] - s[9]
-        tur_ = "karamsar" if d_ < 0 else "cok_iyimser" if d_ >= 0.08 else "iyimser"
-        p0, pm, pg = GORUS_SINAMA[tur_]
-        p = s[9] + max(0.0, (pg - p0) / (pm - p0)) * d_ if abs(d_) >= 0.03 else s[9]
+    p = gercekci_p(s)  # kuponları kuran hesapla aynı ihtimal (tutarlılık denetimi 21.12)
     deger = p * o
+    tipik = iddaa_tipik_deger()
     if deger >= 1.02:
         sinif, karar = "iyi", (f"Oynarım. Oran %{100 / o:.0f} diyor, ben %{100 * p:.0f} görüyorum: bu bahis oranından "
                                "sık gelir.")
@@ -7236,6 +7232,9 @@ def benim_gorusum(detay, m, s):
                                "kazandırmaz ama kuponu sağlamlaştırır.")
     elif deger >= 0.95:
         sinif, karar = "orta", f"Fiyatı yaklaşık adil: %{100 * p:.0f} tutar, oran da bunu söylüyor."
+    elif deger >= tipik - 0.02:
+        sinif, karar = "orta", (f"Fiyatı İddaa'nın ortalamasında: %{100 * p:.0f} tutar. İddaa'nın payı yüzünden tek başına "
+                                "kazandırmaz, ama kupona girecek bahislerin en az kaybettirenlerinden.")
     else:
         sinif, karar = "kotu", (f"Bu fiyattan oynamam: %{100 * p:.0f} tutar ama {o:.2f} oran %{100 / o:.0f} gerektiriyor.")
     lehte, aleyhte = [], []
@@ -8302,6 +8301,11 @@ def kupon_listesi(havuz, detay=None):
             yari_ = sum(1 for m, sec in tam for s in sec if not esik_payi(detay, m, s[0]) and s[2] < P_GENEL)
             print(f"Eşik süzgeci: {sum(len(s) for _, s in tam)} bahisten {cizgi_} çizgiye yakın, {yari_} yarıdan az tutan "
                   f"çıktı; {len(tam)} maçtan {len(havuz)} tanesi kaldı")
+        f_once = sum(len(sec) for _, sec in havuz)
+        havuz = [(m, [s for s in sec if not kotu_fiyat(m, s)]) for m, sec in havuz]
+        if detay is not None and not ARG_KLASOR_TEST():
+            print(f"Fiyat süzgeci: {f_once} bahisten {f_once - sum(len(sec) for _, sec in havuz)} tanesinin İddaa oranı "
+                  f"İddaa'nın ortalama fiyatından da kötü (100 TL'den {100 * iddaa_tipik_deger():.0f} TL'nin altı); alınmadı")
         if LIG_KOTU:  # lig karnesi: bahislerimizin beklenenden anlamlı az tuttuğu ligler
             havuz = [(m, sec) for m, sec in havuz if m["Div"] not in LIG_KOTU]
         if DERS_KURAL:  # ders defterinden çıkan kurallar (aynı hataya düşmemek için)
@@ -8394,8 +8398,29 @@ RAHAT_BASLIK = "Rahat kupon: her bahis en az %70 ve çizgiden uzak, kupon en az 
 DEGER_BASLIK = "Değer kuponu: oranından sık gelen bahislerle 3-8 oran"
 
 
+def iddaa_tipik_deger():
+    """İddaa'nın ortalama bir bahsinde 100 TL'nin ortalama dönüşü (payı yüzünden 1'in altında; ör. %17 pay → 0.85)."""
+    ort = iddaa_pay_ortalamasi()
+    return 1 / ort if ort and ort > 1 else 0.86
+
+
+def kotu_fiyat(m, s):
+    """İddaa'nın bu bahse verdiği oran, İddaa'nın ortalama fiyatından da kötü mü (ve bahis %70 altı)? Öyleyse sistem
+    “bu fiyattan oynamam” der; böyle bahis kupona ve listelere de girmez (tutarlılık denetimi 21.12: kuponlardaki 4
+    bacağın 4'ünde görüş kutusu “oynamam” diyordu)."""
+    x = IDDAA.get((mac_no(m), s[0]))
+    if not x:
+        return False
+    p = gercekci_p(s)
+    return p < 0.70 and p * x[0] < iddaa_tipik_deger() - 0.02
+
+
 def gercekci_p(s):
-    """Bahsin gerçekçi ihtimali: piyasa + hesabımın farkının geçmişte gerçek çıkan kısmı (benim_gorusum ile aynı)."""
+    """Bahsin gerçekçi ihtimali: piyasa + hesabımın farkının geçmişte gerçek çıkan kısmı (benim_gorusum ile aynı).
+    Korner, kart, oyuncu ve takım bahislerinde s[9] bağımsız bir piyasa değil İddaa'nın kendi fiyatıdır; ihtimal
+    modelimiz ile İddaa'nın öğrenilen ağırlıklı ortalaması (s[2]) olur (tutarlılık denetimi 21.12)."""
+    if s[3] in ("korner", "oyuncu", "kart", "takım"):
+        return s[2]
     if not s[7] and len(s) > 9 and s[9]:
         d_ = s[8] - s[9]
         if abs(d_) < 0.03:
@@ -15345,7 +15370,7 @@ def en_az_kaybettirenler(havuz, detay, s_bul, adet=8):
     gordum = set()
     for ev, m, s, o_, p_ in aday:
         a_ = (mac_no(m), s[0])
-        if a_ in gordum or a_ in HAREKET_KOTU:
+        if a_ in gordum or a_ in HAREKET_KOTU or kotu_fiyat(m, s):
             continue
         gordum.add(a_)
         try:
@@ -16831,7 +16856,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211254"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211300"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
