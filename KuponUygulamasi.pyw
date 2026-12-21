@@ -2988,14 +2988,17 @@ def eslesme_yazisi(detay, m):
     yazi = [f"{t}: hücum gücü {n} takım içinde {h_sira.index(t) + 1}., savunma gücü {s_sira.index(t) + 1}."
             for t in (ev, dep)]
     for takim, rakip in ((ev, dep), (dep, ev)):
-        dilim = s_sira.index(rakip) * 3 // n
-        benzer = {t for i, t in enumerate(s_sira) if i * 3 // n == dilim}
+        # benzer = savunma sırası rakibe ±2 yakın takımlar (eskiden ligin üçte biri: Real Madrid'e 6. sıradaki benzerdi)
+        r_ = s_sira.index(rakip)
+        benzer = {t for i, t in enumerate(s_sira) if abs(i - r_) <= 2 and t != takim}
         atilan = [i if h == takim else j for h, a, i, j, *_ in detay.lig_maclari[m["Div"]]
                   if (h == takim and a in benzer) or (a == takim and h in benzer)]
         if len(atilan) >= 2:
-            tur = ("güçlü", "orta", "zayıf")[dilim]
-            yazi.append(f"{takim}, savunması {rakip} gibi {tur} olan takımlara karşı {len(atilan)} maçta "
-                        f"maç başına {sum(atilan) / len(atilan):.1f} gol attı.")
+            yazi.append(f"{takim}, savunma gücü {rakip} ile benzer takımlara ({', '.join(sorted(benzer - {rakip})[:4])}) "
+                        f"karşı {len(atilan)} maçta maç başına {sum(atilan) / len(atilan):.1f} gol attı.")
+        else:
+            yazi.append(f"{takim} bu sezon savunması {rakip} kadar güçlü bir takımla neredeyse hiç oynamadı; bu kıyas "
+                        "yapılamıyor.")
     return yazi
 
 
@@ -5604,15 +5607,20 @@ def benzer_kayitlar(maclar, ev, dep, ad, avrupa=False):
             return []
         benzer = lambda t, hedef: t in ELO and abs(ELO[t] - ELO[hedef]) <= 80
         yazi = lambda hedef: "güç puanı benzer rakiplere"
+    elif ev in ELO and dep in ELO:
+        # kullanıcı itirazı (21.12, Deportivo - Real Madrid): "aynı seviyede kimlerle oynamış?" Eskiden puan tablosunun
+        # üçte biri “benzer” sayılıyordu: Real Madrid'e karşı 6. sıradaki takımla oynanan maç kıyas oluyordu. Artık
+        # güç puanı (Elo) farkı 60'tan az olan rakipler; öyle rakip yoksa kıyas yapılmaz.
+        benzer = lambda t, hedef: t in ELO and abs(ELO[t] - ELO[hedef]) <= 60
+        yazi = lambda hedef: f"{hedef} seviyesindeki rakiplere"
     else:
         tablo_, sira = _tablo(maclar)
         n = len(sira)
         if n < 9 or ev not in tablo_ or dep not in tablo_:
             return []
         yer = {t: i for i, t in enumerate(sira)}
-        dilim = lambda t: min(2, yer[t] * 3 // n) if t in yer else None
-        benzer = lambda t, hedef: dilim(t) == dilim(hedef)
-        yazi = lambda hedef: {0: "üst", 1: "orta", 2: "alt"}[dilim(hedef)] + " sıradakilere"
+        benzer = lambda t, hedef: t in yer and abs(yer[t] - yer[hedef]) <= 2
+        yazi = lambda hedef: f"puan tablosunda {hedef} ile yakın sıradakilere"
     v = []
     for takim, ic, rakip in ((ev, True, dep), (dep, False, ev)):
         satir = [r for r in maclar if (r["HomeTeam"] if ic else r["AwayTeam"]) == takim
@@ -5632,10 +5640,18 @@ def benzer_kayitlar(maclar, ev, dep, ad, avrupa=False):
 
 
 def benzer_rakipler(maclar, ev, dep, ad, avrupa=False):
-    """benzer_kayitlar'ın okunur hali: “Al Masry evinde (orta sıradakilere) Smouha 1-0 ✔”."""
-    return [f"{takim} {'evinde' if ic else 'deplasmanda'} ({ad_}) "
-            + ", ".join(f"{r} {h:.0f}-{a:.0f}" + ("" if x is None else " ✔" if x else " ✘") for r, h, a, x in kayit)
-            for takim, ic, ad_, kayit in benzer_kayitlar(maclar, ev, dep, ad, avrupa)]
+    """benzer_kayitlar'ın okunur hali: “Al Masry evinde (Smouha seviyesindeki rakiplere) Smouha 1-0 ✔”. Bu seviyede
+    rakiple oynamamış takım için kıyas olmadığı açıkça yazılır."""
+    v = benzer_kayitlar(maclar, ev, dep, ad, avrupa)
+    sat = [f"{takim} {'evinde' if ic else 'deplasmanda'} ({ad_}) "
+           + ", ".join(f"{r} {h:.0f}-{a:.0f}" + ("" if x is None else " ✔" if x else " ✘") for r, h, a, x in kayit)
+           for takim, ic, ad_, kayit in v]
+    if ev in ELO and dep in ELO and not avrupa:
+        for takim, ic, rakip in ((ev, True, dep), (dep, False, ev)):
+            if not any(x[0] == takim and x[1] == ic for x in v):
+                sat.append(f"{takim} bu sezon {'evinde' if ic else 'deplasmanda'} {rakip} seviyesinde bir rakiple "
+                           "oynamadı; bu kıyas yapılmadı.")
+    return sat
 
 
 def _poisson(k, l):
@@ -14142,7 +14158,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             k_ = olusan.get((mac_no(m), s[0]))
             if k_:
                 grup.setdefault(k_, []).append((s[8], s[9]))
-    carpan = {k_: max(0.95, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
+    carpan = {k_: max(0.75, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
               for k_, x in grup.items()}
     if any(c_ != 1.0 for c_ in carpan.values()):
         yeni2 = []
@@ -16364,7 +16380,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210350"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210356"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
