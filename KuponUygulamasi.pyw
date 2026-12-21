@@ -15353,6 +15353,14 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         n, t, e, don, edon = IDDAA_KARNE["genel"]
         print(f"İddaa karnesi: {n} sonuçlanan bahis; tutan %{100 * t / n:.1f} (piyasa %{100 * e / n:.1f} bekliyordu); "
               f"100 TL'den dönen {100 * don / n:.0f} TL (beklenen {100 * edon / n:.0f} TL)")
+        # tanı (21.12): piyasa ihtimali hangi dilimde, hangi türde, hangi ligde gerçeği tutturamıyor?
+        def _z(n, t, e):
+            return (t - e) / math.sqrt(max(1.0, e * (1 - e / n)))
+        for on_ in ("p:", "aile:", "lig:"):
+            v_ = [(k[len(on_):], x) for k, x in IDDAA_KARNE.items() if k.startswith(on_) and x[0] >= 60]
+            print(f"Piyasa kalibrasyonu ({on_.rstrip(':')}): " + "; ".join(
+                f"{a_} {n_}: tuttu %{100 * t_ / n_:.1f}, piyasa %{100 * e_ / n_:.1f} (z {_z(n_, t_, e_):+.1f})"
+                for a_, (n_, t_, e_, _, _) in sorted(v_, key=lambda z: -z[1][0])[:14]))
         # pazar × lig: kart pazarındaki gibi İddaa'nın bir ligi yanlış fiyatladığı yer var mı (gerçek dönüş beklenenden
         # anlamlı ölçüde yüksekse yazılır; çok sayıda grup bakıldığı için eşik sıkı: en az 100 bahis ve z >= 3)
         bulgu = []
@@ -16975,7 +16983,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211350"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211403"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
