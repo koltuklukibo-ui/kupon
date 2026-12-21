@@ -15089,6 +15089,8 @@ def en_az_kaybettirenler(havuz, detay, s_bul, adet=8):
         alt_ += alt_benzeri(s[0])
         if len(sec_) == adet:
             break
+    if not ARG_KLASOR_TEST():
+        print(f"En az kaybettiren listesi ({len(aday)} aday): " + ", ".join(f"{ad_} {o_:.2f}" for _, _, ad_, o_, _ in sec_))
     return sec_
 
 
@@ -16184,8 +16186,8 @@ def calistir(a):
         if not a.klasor:
             try:
                 _say = lambda h: dict(sorted(Counter(f"{_tur_adi(s)}-{_yon(s[0])}" for _, sec in h for s in sec).items()))
-                print("Çıkarma nedeni × yön (gol/yarı): " + "; ".join(
-                    f"{k[0]}… {k[1]}: {n}" for k, n in MANTIK_YON.most_common(40) if k[1].startswith(("gol-", "yarı-"))))
+                print("Çıkarma nedeni × yön: " + "; ".join(
+                    f"{k[0]}… {k[1]}: {n}" for k, n in MANTIK_YON.most_common(40)))
                 MANTIK_YON.clear()
                 print(f"Süzgeç aşamaları ({baslik}): adaylar {_say(bolum)} → mantık süzgecinden sonra {_say(bolum_k)}; "
                       f"çıkarılan nedenler {dict(sayac)}; çıkarılanların yönü "
@@ -16362,7 +16364,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210344"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210350"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
