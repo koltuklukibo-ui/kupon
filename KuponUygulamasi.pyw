@@ -8487,7 +8487,16 @@ def kupon_listesi(havuz, detay=None):
                 if not yd or yk:
                     return s
                 g = min(1.0, sum(3 if "olbg" in str(site).lower() else 1 for _, _, site in yd) / 3)
-                p2 = min(0.97, s[2] + arti * g)
+                # gerekçe türüne göre: hangi düşünce tarzı oranları geçiyor (21.12: "ev avantajı" 12'de 10, oranlar 6.5;
+                # "form" 12'de 8, oranlar 6.2); az veride genel üstünlüğe çekilir (80 tahminlik ön bilgi)
+                turler = {y.get("tur") for y in YORUMCU.get(mac_no(m)) or []
+                          if any(y["bahis"] == b_ and (y.get("site") or "") == site for b_, _, site in yd)}
+                tur_arti = []
+                for tr in turler:
+                    k_ = YORUMCU_KARNE.get("tur:" + str(tr))
+                    if k_ and k_[0] >= 5:
+                        tur_arti.append(max(0.0, ((k_[1] - k_[2]) + 80 * arti) / (k_[0] + 80)))
+                p2 = min(0.97, s[2] + (max(tur_arti) if tur_arti else arti) * g)
                 say_ += 1
                 return s[:2] + (p2,) + s[3:6] + (min(0.97, s[6] + p2 - s[2]),) + s[7:]
             havuz = [(m, [_y(m, s) for s in sec]) for m, sec in havuz]
@@ -17155,7 +17164,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211442"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211447"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
