@@ -2530,6 +2530,39 @@ def yorumcu_ustunlugu():
     return max(0.0, (t_ - e_) / n) * n / (n + 300), n, t_, e_
 
 
+SKOR_R_PIYASA = [False]  # skor kör nokta düzeltmesi piyasa (İddaa) ihtimaline de uygulansın mı (kayıtta sınanınca)
+
+
+def piyasa_skor_duzelt(havuz, detay):
+    """Skor modelinin kör noktaları İddaa'nın fiyatında da varsa (SKOR_R_PIYASA, kayıtlı bahislerde sınanır) oranlı gol
+    bahislerinin piyasa ihtimali de maç maç düzeltilir: düzeltilmiş / düzeltmesiz skor dağılımı oranı (0.85-1.20)."""
+    if not SKOR_R_PIYASA[0]:
+        return havuz, 0
+    yeni, say = [], 0
+    for m, sec in havuz:
+        l_ = piyasa_beklentisi(m) if m.get("oran") else None
+        if not l_:
+            yeni.append((m, sec))
+            continue
+        pay = yari_payi(detay, m)
+        D1, D0 = skor_dagilimi(l_[0], l_[1], pay), skor_dagilimi(l_[0], l_[1], pay, duz=False)
+        v = []
+        for s in sec:
+            k = bahis_kosulu(s[0]) if s[0] in SKOR_R and not s[7] and len(s) > 9 else None
+            if k and s[3] not in ("korner", "oyuncu", "kart", "takım"):
+                p0 = sum(q for c, q in D0.items() if k(*c))
+                if p0 > 0.02:
+                    r = max(0.85, min(1.2, sum(q for c, q in D1.items() if k(*c)) / p0))
+                    if abs(r - 1) >= 0.005:
+                        p2 = min(0.97, s[2] * r)
+                        s = s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:9] + (
+                            (min(0.97, s[9] * r) if s[9] else s[9]),) + s[10:]
+                        say += 1
+            v.append(s)
+        yeni.append((m, v))
+    return yeni, say
+
+
 IDDAA_AD_DUZ = {}  # bahis adı -> çarpan: piyasa ihtimaliyle bu bahis gerçekte ne kadar sık geldi (sınamada işe yararsa)
 
 
@@ -8558,6 +8591,13 @@ def kupon_listesi(havuz, detay=None):
 
     # kullanıcı isteği (20.12): çizginin dibindeki (beklenen 3.9 kartta 4.5 Alt) ve yazı-tura (%55 altı) bahis
     # hiçbir kupona girmez; yalnız 100+ sürpriz kupon bilerek uzun oran oynar
+    if detay is not None:
+        try:
+            havuz, n_sd = piyasa_skor_duzelt(havuz, detay)
+            if n_sd and not ARG_KLASOR_TEST():
+                print(f"Skor kör noktası piyasa ihtimaline uygulandı: {n_sd} bahis")
+        except Exception as h:
+            print(f"Piyasa skor düzeltmesi yapılamadı: {type(h).__name__}: {h}")
     tablo_ = piyasa_kalibrasyonu()
     if tablo_:  # piyasa ihtimalinin gerçek isabetine göre dilim düzeltmesi (21.12); modelli türlere dokunulmaz
         def _k(s):
@@ -15680,6 +15720,23 @@ def iddaa_deger(havuz, ham, klasor, simdi):
             if r_ and v[3] is not None and v[1]:
                 x_ = kn_["az" if r_ > 1 else "fazla"]
                 x_[0] += 1; x_[1] += v[3]; x_[2] += v[1]; x_[3] += v[1] * r_
+        # bağımsız sınama: çarpanlar yalnız arşivden (İddaa kaydını hiç görmedi); İddaa'nın fiyatına uygulanınca kayıtlı
+        # bahislerde log-kayıp azalıyorsa piyasa ihtimaline de uygulanır (SKOR_R_PIYASA)
+        l0_ = l1_ = 0.0
+        n_r = 0
+        for a, v in kayit.items():
+            r_ = SKOR_R.get(a.split("|", 4)[4])
+            if r_ and v[3] is not None and v[1]:
+                p0_ = min(0.97, max(0.03, v[1]))
+                p1_ = min(0.97, max(0.03, v[1] * r_))
+                l0_ -= math.log(p0_ if v[3] else 1 - p0_)
+                l1_ -= math.log(p1_ if v[3] else 1 - p1_)
+                n_r += 1
+        SKOR_R_PIYASA[0] = n_r >= 300 and l1_ < l0_
+        if n_r:
+            print(f"Skor kör noktası İddaa fiyatında ({n_r} sonuçlanan bahis, çarpanlar yalnız arşivden): log-kayıp kazancı "
+                  f"binde {1000 * (l0_ - l1_) / n_r:+.2f} → piyasa ihtimaline "
+                  + ("uygulanıyor" if SKOR_R_PIYASA[0] else "uygulanmıyor"))
         if kn_["az"][0] + kn_["fazla"][0]:
             print("İddaa'da skor modeli kör noktası (sonuçlanan bahis, tutan, İddaa ihtimaliyle beklenen, kör nokta "
                   "düzeltmesiyle beklenen): " + "; ".join(f"modelin {k_} gördüğü {x_[0]}: {x_[1]} / {x_[2]:.1f} / {x_[3]:.1f}"
@@ -17329,7 +17386,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211521"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211527"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
