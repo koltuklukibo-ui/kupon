@@ -12594,16 +12594,37 @@ def gunun_onerisi(kayit):
         v.append((P * O, P, O, b_, len(k[2]), deger_n))
     if not v:
         return ""
-    yuksek = [x for x in v if x[2] >= 3.0]
-    en = max(yuksek or v, key=lambda x: (round(x[0], 3), x[1]))
-    rahat_ = max((x for x in v if x[2] < 3.0 and x is not en), key=lambda x: x[1], default=None)
+    # kullanıcı hedefi (21.12): "en azından 17'de 5-6 tutsun". Dengeli kupon (2.5-3.5) varsa önerim odur (sınamada %33);
+    # yüksek oran isteyene en iyi 5+ kupon, daha sağlam isteyene rahat kupon ayrıca yazılır
+    dengeli_ = max((x for x in v if x[3].split(" · ")[-1].startswith("Dengeli")), key=lambda x: x[1], default=None)
+    yuksek = [x for x in v if x[2] >= 3.0 and x is not dengeli_]
+    en = dengeli_ or max(yuksek or v, key=lambda x: (round(x[0], 3), x[1]))
+    buyuk_ = max((x for x in v if x[2] >= 5.0 and x is not en), key=lambda x: (round(x[0], 3), x[1]), default=None) \
+        if dengeli_ else None
+    rahat_ = max((x for x in v if x[2] < 2.5 and x is not en), key=lambda x: x[1], default=None)
     e = html.escape
     ad = lambda b_: b_.split(" · ")[-1].split(":")[0].split(" (")[0]
     bolum = lambda b_: b_.split(" · ")[0]
     return ("<section class='oneri'><h2>Bugün önerim</h2><p><b>" + e(ad(en[3])) + "</b> <small>(" + e(bolum(en[3])) + ")</small>: "
-            f"toplam oran <b>{en[2]:.2f}</b>, {en[4]} maç; hesabıma göre 100 TL'den ortalama {100 * en[0]:.0f} TL döner." + (f" Bacaklarının {en[5]} tanesi oranından sık gelir." if en[5] else "")
-            + "</p>" + (f"<p><small>Daha sağlam istersen: <b>{e(ad(rahat_[3]))}</b>, oran {rahat_[2]:.2f}, 10 denemede "
-                        f"{10 * rahat_[1]:.0f} tutar.</small></p>" if rahat_ else "") + "</section>")
+            f"toplam oran <b>{en[2]:.2f}</b>, {en[4]} maç; tutma ihtimali %{100 * en[1]:.0f}, hesabıma göre 100 TL'den "
+            f"ortalama {100 * en[0]:.0f} TL döner." + (f" Bacaklarının {en[5]} tanesi oranından sık gelir." if en[5] else "")
+            + "</p>" + (f"<p><small>Yüksek oran istersen: <b>{e(ad(buyuk_[3]))}</b>, oran {buyuk_[2]:.2f}, tutma "
+                        f"%{100 * buyuk_[1]:.0f}.</small></p>" if buyuk_ else "")
+            + (f"<p><small>Daha sağlam istersen: <b>{e(ad(rahat_[3]))}</b>, oran {rahat_[2]:.2f}, 10 denemede "
+               f"{10 * rahat_[1]:.0f} tutar.</small></p>" if rahat_ else "") + SINAMA_KUTUSU + "</section>")
+
+
+# Kullanıcı isteği (21.12): "elle tutulur bir şey ver". 4 sezon, 20 lig, 24.939 maçın gerçek oranları ve sonuçlarıyla
+# her maç günü kuponlar yeniden kuruldu (Pinnacle ihtimali, İddaa fiyatı ≈ piyasa ortalaması × 0.93, günde 2 kupon).
+# Tahmin edilen ve gerçekleşen tutma neredeyse aynı çıktı; oran bandı tutma sıklığını belirliyor.
+SINAMA_KUTUSU = ("<details><summary><small>Hangi kupon ne sıklıkla tutar? (4 sezon, 20 lig, 24.939 maçla sınandı)"
+                 "</small></summary><p><small>Her maç günü kuponlar gerçek oranlar ve sonuçlarla yeniden kuruldu:"
+                 "</small></p><ul><li><small><b>1.5-2.3 oranlı 2 maç</b> (Rahat): 1.388 kuponun %60'ı tuttu, "
+                 "17'de 10.</small></li><li><small><b>2.5-3.5 oranlı 2-3 maç</b> (Dengeli): 1.198 kuponun %33'ü tuttu, "
+                 "17'de 5-6.</small></li><li><small><b>5-10 oranlı 2-3 maç</b> (Ana): 691 kuponun %16'sı tuttu, "
+                 "17'de 3.</small></li></ul><p><small>Aynı toplam oranda az maçlı kupon daha sık tutar; maç sonucu "
+                 "bacaklı 2'li kupon 5-10 bandında en iyisiydi (%16.6). Sistemin ihtimalleri sınamada gerçekleşenle "
+                 "örtüştü (ör. 5-10'da hesap %15.3, gerçek %15.8).</small></p></details>")
 
 
 def gunun_yorumu(havuz, ozet, kayit, detay):
@@ -17098,7 +17119,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211420"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211427"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
