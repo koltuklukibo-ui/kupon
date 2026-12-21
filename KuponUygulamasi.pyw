@@ -5297,6 +5297,7 @@ def model_sapmasi_ayikla(havuz, detay):
             yon = "Alt" if alt_benzeri(s[0]) else "Üst" if ust_benzeri(s[0]) else None
             if yon:
                 fark.setdefault((s[5], yon), []).append((s[8] - s[9], s[6] - s[9]))
+                fark.setdefault((m["Div"], s[5], yon), []).append((s[8] - s[9], s[6] - s[9]))
     for k, v in fark.items():
         if len(v) >= 8:
             MODEL_SAPMA[k] = (max(-0.10, min(0.10, sum(x for x, _ in v) / len(v))),
@@ -5313,7 +5314,7 @@ def model_sapmasi_ayikla(havuz, detay):
         v = []
         for s in sec:
             yon = "Alt" if alt_benzeri(s[0]) else "Üst" if ust_benzeri(s[0]) else None
-            d = MODEL_SAPMA.get((s[5], yon)) if yon else None
+            d = (MODEL_SAPMA.get((m["Div"], s[5], yon)) or MODEL_SAPMA.get((s[5], yon))) if yon else None
             if d and not s[7] and len(s) > 9:
                 s = s[:6] + (min(0.99, max(0.01, s[6] - d[1])), s[7], min(0.99, max(0.01, s[8] - d[0]))) + s[9:]
             v.append(s)
@@ -5321,8 +5322,9 @@ def model_sapmasi_ayikla(havuz, detay):
         detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
     ad_ = {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}
     print("Modelin bugünkü genel eğilimi (ayıklandı; model − oran, sezon − oran, puan): "
-          + (", ".join(f"{ad_.get(k[0], k[0])} {k[1]} {100 * a:+.1f}/{100 * b:+.1f} ({n})"
-                       for k, (a, b, n) in sorted(MODEL_SAPMA.items())) or "yeterli aday yok")
+          + (", ".join(f"{LIGLER.get(k[0], k[0]) + ' ' if len(k) == 3 else ''}{ad_.get(k[-2], k[-2])} {k[-1]} "
+                       f"{100 * a:+.1f}/{100 * b:+.1f} ({n})"
+                       for k, (a, b, n) in sorted(MODEL_SAPMA.items(), key=lambda x: (len(x[0]), str(x[0])))) or "yeterli aday yok")
           + f"; toplam gol beklentisi farkı {GOL_SAPMA[0]:+.2f}")
     return yeni
 
@@ -11870,6 +11872,7 @@ def mantik_suzgeci(havuz, detay):
         for s in sec:
             cikar, uyari = mantik_kontrolu(detay, m, s)
             if cikar:
+                MANTIK_YON[(uyari[0][:28], f"{_tur_adi(s)}-{_yon(s[0])}")] += 1
                 sayac["yz" if uyari[0].startswith("Yapay zeka") else "uyum" if uyari[0].startswith("Veriler")
                       else "mantik" if uyari[0].startswith("Mantık:")
                       else "senaryo" if uyari[0].startswith(("Senaryoya ters", "Senaryoyla çelişiyor", "Çelişki"))
@@ -11895,6 +11898,7 @@ def mantik_suzgeci(havuz, detay):
 
 
 CEZA = {}  # (maç, bahis) -> kupon seçiminde küçük öncelik cezası; gösterilen ihtimali değiştirmez
+MANTIK_YON = Counter()  # tanı: (çıkarma nedeninin başı, tür-yön) -> sayı
 UYARILI = set()  # (maç, bahis): mantık kontrolünde uyarı alanlar (100+ kupona hiç girmez)
 
 
@@ -15700,6 +15704,9 @@ def calistir(a):
         if not a.klasor:
             try:
                 _say = lambda h: dict(sorted(Counter(f"{_tur_adi(s)}-{_yon(s[0])}" for _, sec in h for s in sec).items()))
+                print("Çıkarma nedeni × yön (gol/yarı): " + "; ".join(
+                    f"{k[0]}… {k[1]}: {n}" for k, n in MANTIK_YON.most_common(40) if k[1].startswith(("gol-", "yarı-"))))
+                MANTIK_YON.clear()
                 print(f"Süzgeç aşamaları ({baslik}): adaylar {_say(bolum)} → mantık süzgecinden sonra {_say(bolum_k)}; "
                       f"çıkarılan nedenler {dict(sayac)}; çıkarılanların yönü "
                       + str(dict(Counter(f"{_tur_adi(s)}-{_yon(s[0])}" for m_, sec in bolum for s in sec
@@ -15875,7 +15882,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210250"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210255"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
