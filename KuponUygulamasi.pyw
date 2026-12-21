@@ -8804,6 +8804,26 @@ def _oyuncu_bul(ad_i, adaylar):
     return puan[0][1]
 
 
+def oyuncu_gol_p(m, o, lam, takim):
+    """Oyuncunun gol atma ihtimali. Tanı (21.12): João Pedro 15 maçın yalnız 6'sında ilk 11'deydi ama model 87 dakika
+    oynayacakmış gibi %41 diyordu. İlk 11 açıklanmadıysa ilk 11'e çıkma sıklığı hesaba katılır (yedekten girerse ~25
+    dakika); açıklandıysa ilk 11'de mi yedekte mi olduğuna göre hesaplanır."""
+    tam = min(0.8, 1 - math.exp(-lam * o["pay"] * o["sure"] / 90))
+    yedek = 1 - math.exp(-lam * o["pay"] * 25 / 90)
+    ilk11 = None
+    ik_ = (IDDAA_ILK11.get(mac_no(m)) or {}).get("ilk11")
+    if ik_:
+        yan = 0 if takim == m["HomeTeam"] else 1
+        adlar_ = {ad_anahtari(str(x)) for x in (ik_[yan] if yan < len(ik_) else [])}
+        if adlar_:
+            ilk11 = any(ad_anahtari(o.get("tam") or "") == a or ad_anahtari(o["ad"]) == a
+                        or ad_anahtari(o["ad"]) in a.split() for a in adlar_)
+    if ilk11 is None:
+        r = min(1.0, o["ilk"] / max(1, o["mac"]))
+        return r * tam + (1 - r) * yedek
+    return tam if ilk11 else yedek
+
+
 def oyuncu_iddaa(havuz, detay, simdi, klasor):
     """Premier Lig maçlarında İddaa'nın oyuncu gol oranlarını modelimizle karşılaştırır, kaydeder, sonuçlananları
     karneye işler. Model: oyuncunun bu sezonki xG payı × takımın bu maçtaki piyasa gol beklentisi × süresi
@@ -8828,14 +8848,14 @@ def oyuncu_iddaa(havuz, detay, simdi, klasor):
                 continue
             o, lam, takim = x
             hiz = lam * o["pay"] * o["sure"] / 90
-            p = min(0.8, 1 - math.exp(-hiz))
+            p = oyuncu_gol_p(m, o, lam, takim)
             p3 = hiz / sum(bek) * (1 - math.exp(-sum(bek)))
             o3 = g3.get(ad_i)
             OYUNCU_IDDAA[(mac_no(m), o.get("id"))] = {"o12": oran, "p": p, "o3": o3, "p3": p3}
             if oran <= 3.2 and not klasor:  # tanı: İddaa'nın favori gördüğü golcüler
                 print(f"Oyuncu gol tanısı: {o['ad']} ({takim}) İddaa {oran:.2f} (≈%{100 * 0.85 / oran:.0f}), model %{100 * p:.0f}; "
                       f"takımın beklenen golü {lam:.2f}, oyuncunun xG payı {o['pay']:.2f}, maç başı süre {o['sure']:.0f} dk, "
-                      f"bu sezon {o['xg']:.1f} xG, {o['gol']} gol, {o['mac']} maçın {o['ilk']}'inde ilk 11")
+                      f"bu sezon {o['xg']:.1f} xG, {o['gol']} gol, {o['mac']} maçın {o['ilk']}'{_bulunma(o['ilk'])} ilk 11")
             satir.append((p * oran, m, o, oran, p))
             if o3:
                 ilk_satir.append((p3 * o3, m, o, o3, p3))
@@ -8921,8 +8941,7 @@ def oyuncu_sekmesi(havuz, stats, detay):
         adaylar_ = []
         for takim, lam in zip((m["HomeTeam"], m["AwayTeam"]), beklenti):
             for o in detay.oyuncu_aday.get(takim, []):
-                sure = o["sure"] / 90
-                gol = min(0.8, 1 - math.exp(-lam * o["pay"] * sure))
+                gol = oyuncu_gol_p(m, o, lam, takim)
                 temel = f"{takim}, {o['mevki']}; {o['mac']} maçın {o['ilk']} tanesinde ilk 11."
                 if o["supheli"]:
                     temel += " Oynaması şüpheli."
@@ -8953,8 +8972,9 @@ def oyuncu_sekmesi(havuz, stats, detay):
     return ("<section><h2>Premier Lig oyuncu bahisleri</h2><p><small><b>Sınama (2026/27, 6-10. haftalar, "
             "ilk 11 başlayan 648 tahmin):</b> uygulama ortalama %11 dedi, %10'u gol attı; listede gösterilen ilk "
             "sıradakilerde %23 dedi, %24'ü attı. Sarı kart tahmini sınamayı geçemediği için kaldırıldı. Bu "
-            "bahisler sistemin kuponlarına girmez. Oyuncunun sahaya çıkacağı varsayılır. İddaa oranı değer "
-            "sınırının altındaysa oynama.</small></p>"
+            "bahisler sistemin kuponlarına girmez. İlk 11 açıklanmadıysa oyuncunun bu sezon ilk 11'e çıkma sıklığı "
+            "hesaba katılır, açıklandıysa ilk 11'de mi yedekte mi olduğu. İddaa oranı bizim adil oranımızın "
+            "altındaysa oynama.</small></p>"
             + (f"<p><small><b>İddaa oranıyla karne:</b> {OYUNCU_KARNE['n']} sonuçlanan oyuncu; model %"
                f"{100 * OYUNCU_KARNE['p']:.0f} dedi, %{100 * OYUNCU_KARNE['isabet']:.0f}'i gol attı; İddaa oranıyla 100 TL'den "
                f"{100 * OYUNCU_KARNE['don']:.0f}. Modelin değerli dediği {OYUNCU_KARNE['deg_n']} bahiste "
@@ -16104,6 +16124,45 @@ def mac_arsivi_kaydet(havuz, detay, ham, kayit, simdi, klasor):
           f"{sum(1 for x in bugun_.values() if x.get('canli_defter'))}")
 
 
+def tutarlilik_denetimi(kayit, detay):
+    """Kullanıcı isteği (21.12): "sistemin içinde hata, eksik, anlam karmaşası var mı bak". Her çalışmada kuponlardaki
+    her bacak sayfanın başka yerlerinde söylenenle karşılaştırılır: kendi görüşüm "oynamam" mı diyor, oran hareketleri
+    "oynanmaz" mı diyor, mantık kontrolüne mi takılıyor, çizgiye mi yakın, aynı maçta başka kupondaki bahisle ters mi."""
+    sorun = Counter()
+    ornek = {}
+    gorulen = {}
+    for baslik, k in kayit:
+        for m, s in (k[2] if k else []):
+            a_ = (mac_no(m), s[0])
+            neden = []
+            try:
+                if benim_gorusum(detay, m, s)[0] == "kotu":
+                    neden.append(("görüşüm 'oynamam'", f"görüşüm 'oynamam' diyor"))
+            except Exception:
+                pass
+            if a_ in HAREKET_KOTU:
+                neden.append(("oran hareketi 'oynanmaz'", "oran hareketi 'oynanmaz'"))
+            try:
+                if mantik_kontrolu(detay, m, s)[0]:
+                    neden.append(("mantık kontrolüne takılan", "mantık kontrolüne takılıyor"))
+                if not esikten_uzak(detay, m, s):
+                    neden.append(("çizgiye yakın", "çizgiye yakın"))
+            except Exception:
+                pass
+            for b_, (bas2, ad2) in gorulen.items():
+                if b_[0] == mac_no(m) and ad2 != s[0] and celisir(detay, m, s[0], ad2):
+                    neden.append(("başka kupondaki bahisle ters", f"'{bas2}' kuponundaki {ad2} ile ters"))
+            gorulen[(mac_no(m), baslik, s[0])] = (baslik.split(":")[0].split("(")[0].strip(), s[0])
+            for k_, n_ in neden:
+                sorun[k_] += 1
+                ornek.setdefault(k_, f"{n_}: {baslik.split(':')[0].split('(')[0].strip()} · {m['HomeTeam']} - {m['AwayTeam']} · {s[0]}")
+    toplam = sum(len(k[2]) for _, k in kayit if k)
+    print(f"Tutarlılık denetimi: kuponlardaki {toplam} bacakta " + (", ".join(f"{k} {n}" for k, n in sorun.items())
+                                                                     or "çelişki yok")
+          + ("; örnekler: " + " | ".join(ornek.values()) if ornek else ""))
+    return sorun
+
+
 def calistir(a):
     kurulum = ""
     if not a.oto and not a.acma:
@@ -16650,6 +16709,10 @@ def calistir(a):
     if not a.klasor:
         print(f"Mantık denetimi: kuponlardaki {sum(len(k_[2]) for _, k_ in kayit if k_)} bahsin {len(denetim_)} "
               "tanesi senaryosuyla çelişiyor ya da gerekçesiz")
+        try:
+            tutarlilik_denetimi(kayit, detay)
+        except Exception as h:
+            print(f"Tutarlılık denetimi yapılamadı: {type(h).__name__}: {h}")
         print(f"İddaa'da geride kalan oran: {len(GEC_KALAN)} bahis")
         kart_bacak = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else []) if s_[0].startswith("Toplam kart")]
         # tanı: her kuponun İddaa oranlarıyla beklenen dönüşü (en iyi ihtimal: maça yakın keskin oran, yoksa piyasa)
@@ -16768,7 +16831,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211119"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211254"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
