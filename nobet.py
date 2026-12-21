@@ -36,7 +36,7 @@ ADLAR = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "", "2_60": "İl
 SECENEK = {"0": "X", "1 ve 0": "1X", "0 ve 2": "X2", "1 ve 2": "12"}
 SKOR = "https://statisticsv2.iddaa.com/live-results?sportId=1"
 FIRSAT_KOD = {"1_1", "2_92", "2_101", "2_603", "2_604", "2_48"}  # maç sonu skoruyla (ve korner sayısıyla) sonuçlanabilenler
-FIRSAT_ESIK = 0.165  # bildirim: 5 oranlı kuponun tutma ihtimali en az bu (İddaa'nın ortalama fiyatıyla 2 bacak ~%13)
+FIRSAT_ESIK = 0.155  # bildirim: 5 oranlı kuponun tutma ihtimali en az bu (İddaa'nın ortalama fiyatıyla 2 bacak ~%13)
 
 
 def _sonuc(kod, sov, n, h, a, k):
