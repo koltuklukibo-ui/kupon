@@ -2576,6 +2576,17 @@ def takip(kayit, ham, sezon, klasor, simdi):
                 v_[0] += 1
                 v_[1] += d_
                 v_[2] += math.prod(b.get("p") or 0 for b in k_["maclar"])
+            for hedef_ in ("Ana kupon", "İkinci kupon", "Yüksek oranlı kupon", "Değer kuponu", "Rahat kupon"):
+                sat_ = []
+                for an_, k_ in sorted(gecmis.items(), key=lambda z: z[0]):
+                    if hedef_ not in an_ or durum(k_) is None:
+                        continue
+                    sat_.append(f"{an_.split(' | ')[0][:10]} {k_['oran']:.1f} {'✔' if durum(k_) else '✘'} ["
+                                + ", ".join(f"{b.get('lig')} {b['ad']} {b.get('oran', 0):.2f} p{100 * (b.get('p') or 0):.0f} "
+                                            f"{'✔' if b.get('sonuc') else '✘' if b.get('sonuc') is False else '?'}"
+                                            for b in k_["maclar"]) + "]")
+                if sat_:
+                    print(f"Geçmiş {hedef_}: " + " || ".join(sat_[-20:]))
             if tur_:
                 print("Kupon türüne göre: " + "; ".join(f"{a_} {t_}/{n_} (beklenen {e_:.1f})"
                                                         for a_, (n_, t_, e_) in sorted(tur_.items(), key=lambda z: -z[1][0])))
@@ -16860,7 +16871,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211305"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211315"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
