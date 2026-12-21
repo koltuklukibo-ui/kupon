@@ -11865,6 +11865,15 @@ def mantik_kontrolu(detay, m, s):
         cikar = True
         uyari.insert(0, f"Maça yakın keskin oran ({keskin_adi(m, s[0])}) bu bahse sabahkinden düşük ihtimal veriyor "
                         f"(%{100 * kp:.0f}, sabah %{100 * p0_:.0f}); kuponlara alınmadı.")
+    elif s[3] in ("korner", "oyuncu", "kart") and len(s) > 9 and s[9] and abs(s[8] - s[9]) > 0.15:
+        # ihtimali modelimiz + İddaa oranının ortalaması olan bahis: ikisi çok ayrıysa biri bir şey biliyordur
+        cikar = True
+        uyari.insert(0, f"İddaa'nın güncel oranları bu bahse daha düşük ihtimal veriyor (İddaa %{100 * s[9]:.0f}, "
+                        f"modelimiz %{100 * s[8]:.0f}): fark çok büyük, biri bir şey biliyor olabilir; kuponlara alınmadı."
+                        if s[9] < s[8] else f"Modelimiz bu bahsi İddaa'dan çok daha zor buluyor (%{100 * s[8]:.0f}, İddaa "
+                        f"%{100 * s[9]:.0f}); kuponlara alınmadı.")
+    elif s[3] in ("korner", "oyuncu", "kart") and len(s) > 9 and s[9]:
+        pass  # İddaa oranı bu bahsin ihtimalinin yarısı zaten: “İddaa daha düşük diyor” kuralı burada anlamsız
     elif ip is not None and ip <= s[2] - (0.08 if s[7] else 0.04) and not (kp is not None and abs(kp - s[2]) <= 0.02):
         # İddaa piyasayı ±2 puan içinde izler; 4+ puan düşükse oranlarımız eskimiş ya da yeni bir haber gelmiştir
         cikar = True
@@ -14030,7 +14039,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
     varsayılır ve modelle ortalaması alınır."""
     OYUNCU_EK.clear()
     OYUNCU_REF.clear()
-    yeni = []
+    yeni, olusan = [], {}
     for m, sec in havuz:
         mn, v = mac_no(m), list(sec)
         ay_ = IDDAA_AYR.get(mn) or {}
@@ -14123,7 +14132,37 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             OYUNCU_REF[(mn, ad)] = [tv["kod"], tv["eid"], p_["id"], {"sut": "totalShots", "isut": "shotsOnTarget",
                                                                      "sari": "yellowCards"}[alan], n]
             OYUNCU_EK[kod] += 1
+            olusan[(mn, ad)] = kod
         yeni.append((m, v))
+    # İddaa oyuncu pazarında yalnız "olur" oranı var; payı bilinmiyor. %12 varsayımı yerine: bugünkü bütün oyuncu
+    # seçeneklerinde modelin ortalaması ile oranların ortalaması eşitlenir (pay ölçülür; göreli fark kalır)
+    grup = {}
+    for m, v in yeni:
+        for s in v:
+            k_ = olusan.get((mac_no(m), s[0]))
+            if k_:
+                grup.setdefault(k_, []).append((s[8], s[9]))
+    carpan = {k_: max(0.95, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
+              for k_, x in grup.items()}
+    if any(c_ != 1.0 for c_ in carpan.values()):
+        yeni2 = []
+        for m, v in yeni:
+            v2 = []
+            for s in v:
+                k_ = olusan.get((mac_no(m), s[0]))
+                if k_ and carpan[k_] != 1.0:
+                    pi2 = min(0.97, s[9] * carpan[k_])
+                    pr2 = (s[8] + pi2) / 2
+                    neden2 = re.sub(r"İddaa oranının gösterdiği yaklaşık %\d+", f"İddaa oranının gösterdiği yaklaşık "
+                                    f"%{100 * pi2:.0f} (oyuncu pazarının bugünkü payı ölçülerek)", s[4])
+                    s = (s[0], s[1], pr2, s[3], neden2, s[5], pr2, s[7], s[8], pi2)
+                    IDDAA_P[(mac_no(m), s[0])] = pi2
+                v2.append(s)
+            yeni2.append((m, v2))
+        yeni = yeni2
+    if carpan:
+        print("Oyuncu pazarı pay ölçümü (model ortalaması / %88 varsayımlı oran ortalaması): "
+              + ", ".join(f"{k_} x{c_:.2f} ({len(grup[k_])})" for k_, c_ in carpan.items()))
     if OYUNCU_EK:
         print("Oyuncu pazarları (İddaa ayrıntısından; ilk 11 açıklandıysa ilk 11'dekiler, açıklanmadıysa düzenli oyuncular): " + ", ".join(
             f"{IDDAA_PAZAR_ADLARI.get(k, k)} {n}" for k, n in OYUNCU_EK.most_common()))
@@ -16323,7 +16362,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612210339"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612210344"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
