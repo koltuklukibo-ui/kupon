@@ -1329,6 +1329,33 @@ def arindir(oranlar):
 # 2.5 dışındaki alt/üst, karşılıklı gol, handikap, İY/MS gibi pazarlarda modelin piyasaya uzaklığı %7 azaldı.
 DC_RHO = -0.05
 
+# Skor modelinin kör noktaları (21.12; 20 lig, 5 sezon, 31.390 maç). Model (Poisson + düşük skor düzeltmesi) maç
+# sonucu ve 2.5 alt/üst kapanış oranlarına uydurulunca gerçekte: 2-2, 3-3 gibi gollü beraberlikler ve geri dönüşler
+# (İY 1 / MS 2) daha sık; 4-0, 4-1 gibi farklı galibiyetler ve 0-0 daha seyrek. Bu çarpanlar uydurmanın içine ve skor
+# dağılımına konunca, ilk 3 sezonda öğrenilip son 2 sezonda (9.197 maç, görmediği veri) sınandığında 143 seçeneğin
+# 125'inde isabet arttı: KG Var model %52.4 → %54.0 (gerçek %54.6), Handikap (0:1) 1 %23.8 → %21.9 (gerçek %21.3),
+# Deplasman 0.5 Üst %68.8 → %69.9 (gerçek %70.4), 4.5 Alt %84.7 → %85.0 (gerçek %86.0). Çarpanlar 5 sezonun tamamından
+# (her hücre 200 maçlık ön bilgiyle 1'e çekilerek). İddaa'nın gol pazarları da aynı modelle fiyatlanıyor (2_699'da
+# ilişki 0.999): düzeltilmiş ihtimal, İddaa'nın sistemli yanıldığı yeri gösterir. SKOR_F1: maç sonu skoru (4'ten büyük
+# skorlar sonuca göre), SKOR_F2: ilk yarı sonucu / maç sonucu.
+SKOR_F1 = {('diğer', '1'): 0.829, ('diğer', '2'): 0.865, ('diğer', 'X'): 1.204, (0, 0): 0.94, (0, 1): 1.02, (0, 2): 0.962, (0, 3): 1.037, (0, 4): 0.945, (1, 0): 1.08, (1, 1): 1.015, (1, 2): 1.055, (1, 3): 0.952, (1, 4): 0.897, (2, 0): 0.913, (2, 1): 1.088, (2, 2): 1.168, (2, 3): 1.012, (2, 4): 0.759, (3, 0): 0.961, (3, 1): 0.969, (3, 2): 1.101, (3, 3): 1.167, (3, 4): 1.036, (4, 0): 0.881, (4, 1): 0.838, (4, 2): 0.959, (4, 3): 1.043, (4, 4): 1.124}
+SKOR_F2 = {('1', '1'): 0.987, ('1', '2'): 1.3, ('1', 'X'): 1.078, ('2', '1'): 1.177, ('2', '2'): 0.958, ('2', 'X'): 1.052, ('X', '1'): 0.97, ('X', '2'): 0.989, ('X', 'X'): 0.984}
+
+
+def _harf(p, q):
+    return "1" if p > q else "X" if p == q else "2"
+
+
+def skor_carpani(h, a, x=None, y=None):
+    f = SKOR_F1.get((h, a) if h <= 4 and a <= 4 else ("diğer", _harf(h, a)), 1.0)
+    return f * SKOR_F2.get((_harf(x, y), _harf(h, a)), 1.0) if x is not None else f
+
+
+_SKOR_F1M = [[skor_carpani(i, j) for j in range(16)] for i in range(16)]
+# seçenek başına 5 sezon ortalaması: düzeltilmiş / düzeltmesiz model ihtimali (İddaa fiyatı da aynı yanlılığı taşıyor mu
+# sınaması için; yalnız %2'den çok kayanlar)
+SKOR_R = {'Ev sahibi 0.5 Alt': 0.952, 'Ev sahibi 2.5 Üst': 0.96, 'Deplasman 0.5 Üst': 1.021, 'Deplasman 0.5 Alt': 0.955, 'Deplasman 1.5 Üst': 1.025, 'Deplasman 2.5 Üst': 0.969, 'Maç sonucu 1 ve 1.5 Üst': 0.97, 'Maç sonucu 2 ve 1.5 Üst': 0.979, 'Çifte şans 1X ve 2.5 Üst': 1.028, 'Çifte şans X2 ve 1.5 Üst': 1.028, 'Çifte şans X2 ve 2.5 Üst': 1.044, 'Karşılıklı gol Var ve 2.5 Üst': 1.039, 'Maç sonucu 1 ve Karşılıklı gol Yok': 0.965, 'Maç sonucu X ve Karşılıklı gol Var': 1.094, 'Maç sonucu X ve Karşılıklı gol Yok': 0.924, 'Maç sonucu 2 ve Karşılıklı gol Yok': 0.965, 'Ev sahibi gol yemeden kazanır': 0.965, 'Deplasman gol yemeden kazanır': 0.965, 'Ev sahibi iki yarıdan birini kazanır': 1.024, 'Deplasman iki yarıdan birini kazanır': 1.031, 'Maç sonucu X': 1.042, '0.5 Alt': 0.924, '4.5 Üst': 0.957, '5.5 Üst': 0.937, 'Karşılıklı gol Var': 1.039, 'Karşılıklı gol Yok': 0.959, 'Toplam gol Tek': 1.024, 'Toplam gol Çift': 0.977, 'İlk yarı Toplam gol Tek': 1.023, 'İkinci yarı sonucu 2': 1.022, 'İkinci yarı 0.5 Alt': 0.974, 'Handikap (0:3) 1': 0.856, 'Handikap (0:3) X': 0.914, 'Handikap (0:2) 1': 0.891, 'Handikap (0:2) X': 0.927, 'Handikap (0:2) 2': 1.028, 'Handikap (0:1) 1': 0.911, 'Handikap (0:1) X': 1.08, 'Handikap (1:0) X': 1.032, 'Handikap (1:0) 2': 0.924, 'Handikap (2:0) X': 0.921, 'Handikap (2:0) 2': 0.928, 'Handikap (3:0) X': 0.956, 'Handikap (3:0) 2': 0.874, 'İlk yarı/Maç sonucu 1/1': 0.964, 'İlk yarı/Maç sonucu 1/X': 1.156, 'İlk yarı/Maç sonucu 1/2': 1.31, 'İlk yarı/Maç sonucu 2/1': 1.235, 'İlk yarı/Maç sonucu 2/X': 1.128, 'İlk yarı/Maç sonucu 2/2': 0.943}
+
 
 def dc_carpani(i, j, l1, l2, rho=DC_RHO):
     if i == 0 and j == 0:
@@ -1389,7 +1416,7 @@ def piyasa_beklentisi(m, taze=True):
         top = 0.0
         for i, x in enumerate(pois[a]):
             for j, y in enumerate(pois[b]):
-                q = x * y * (dc_carpani(i, j, l1, l2) if i < 2 and j < 2 else 1.0)
+                q = x * y * (dc_carpani(i, j, l1, l2) if i < 2 and j < 2 else 1.0) * _SKOR_F1M[i][j]
                 top += q
                 t["1" if i > j else "X" if i == j else "2"] += q
                 if i + j > 2:
@@ -1700,10 +1727,11 @@ def beklenen_goller(st, detay, m):
 _SKOR_DAG = {}
 
 
-def skor_dagilimi(l1, l2, pay):
+def skor_dagilimi(l1, l2, pay, duz=True):
     """{(maç sonu ev, dep, ilk yarı ev, dep): olasılık}; iki yarı ayrı Poisson, maç sonu 0-0, 1-0, 0-1, 1-1 için
-    düşük skor düzeltmesi (DC_RHO)."""
-    anahtar_ = (round(l1, 4), round(l2, 4), round(pay, 4))
+    düşük skor düzeltmesi (DC_RHO), sonra skor modelinin kör nokta çarpanları (SKOR_F1/F2; duz=False ise yok: eski
+    kör nokta sınamaları düzeltmesiz modele göre ölçüldü)."""
+    anahtar_ = (round(l1, 4), round(l2, 4), round(pay, 4), duz)
     if anahtar_ in _SKOR_DAG:
         return dict(_SKOR_DAG[anahtar_])
 
@@ -1723,6 +1751,10 @@ def skor_dagilimi(l1, l2, pay):
         for anahtar in r:
             if anahtar[0] < 2 and anahtar[1] < 2:
                 r[anahtar] *= dc_carpani(anahtar[0], anahtar[1], l1, l2)
+        top = sum(r.values())
+        r = {a_: v / top for a_, v in r.items()}
+    if duz:
+        r = {a_: v * skor_carpani(*a_) for a_, v in r.items()}
         top = sum(r.values())
         r = {a_: v / top for a_, v in r.items()}
     if len(_SKOR_DAG) < 20000:
@@ -5512,6 +5544,27 @@ def ust_benzeri(ad):
 
 MODEL_SAPMA = {}  # (kategori, yön) -> bugünkü adaylarda modelin (ve sezonun) piyasadan ortalama farkı: ayıklanır
 GOL_SAPMA = [0.0]  # bugünkü maçlarda rakip gücü modelinin toplam gol beklentisi − oranların gol beklentisi (ortalama)
+
+
+def skor_duzeltme_tani(havuz, detay):
+    """Bugünkü maçlarda skor modeli kör nokta düzeltmesinin (SKOR_F1/F2) seçeneklere ortalama etkisi (puan)."""
+    adlar = ("Karşılıklı gol Var", "Deplasman 0.5 Üst", "Maç sonucu X", "2.5 Üst", "4.5 Alt", "Handikap (0:1) 1",
+             "Handikap (0:1) X", "İkinci yarı 0.5 Üst")
+    fark, n = dict.fromkeys(adlar, 0.0), 0
+    for m, _ in havuz:
+        l_ = piyasa_beklentisi(m) if m.get("oran") else None
+        if not l_:
+            continue
+        pay = yari_payi(detay, m)
+        D1, D0 = skor_dagilimi(l_[0], l_[1], pay), skor_dagilimi(l_[0], l_[1], pay, duz=False)
+        n += 1
+        for ad in adlar:
+            k = bahis_kosulu(ad)
+            if k:
+                fark[ad] += sum(q for c, q in D1.items() if k(*c)) - sum(q for c, q in D0.items() if k(*c))
+    if n:
+        print(f"Skor modeli kör nokta düzeltmesi ({n} maç; 31.390 maçta öğrenildi, görmediği 9.197 maçta 143 seçeneğin "
+              "125'inde isabeti artırdı), bugün ortalama: " + ", ".join(f"{ad} {100 * v / n:+.1f}" for ad, v in fark.items()))
 
 
 def model_sapmasi_ayikla(havuz, detay):
@@ -13126,7 +13179,7 @@ def tam_skor_tani(havuz, ps_):
             l_ = None
         if not l_:
             continue
-        D = skor_dagilimi(l_[0], l_[1], 0.445)
+        D = skor_dagilimi(l_[0], l_[1], 0.445, duz=False)  # kör nokta çarpanları (duz) düzeltmesiz modele göre ölçüldü
         top = sum(D.values()) or 1
         n_ += 1
         for a_, o in ay_.items():
@@ -15199,7 +15252,8 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
                 o_ = h_.get(an_)
                 if o_:
                     p_ = sum(q for sk, q in D.items() if f_(*sk)) / top_
-                    kor.setdefault(ad_, []).append((p_, o_, oran_, m))
+                    # D artık kör nokta çarpanlarıyla düzeltilmiş (SKOR_F1/F2): eski seçenek çarpanı ikinci kez uygulanmaz
+                    kor.setdefault(ad_, []).append((p_, o_, 1.0, m))
             o699 = {ad_: h_.get(f"2_699||{ad_}") for ad_ in ("1 ve Var", "1 ve Yok", "0 ve Var", "0 ve Yok", "2 ve Var", "2 ve Yok")}
             if all(o699.values()):
                 t699.append((D, o699, m))
@@ -15525,6 +15579,21 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
+    try:
+        # İddaa'nın gol pazarı fiyatı da skor modelimizin eski kör noktalarını taşıyor mu: modelin fazla gördüğü (R < 1)
+        # ve az gördüğü (R > 1) seçeneklerde İddaa'nın payı ayıklanmış ihtimali gerçeğe göre nasıl?
+        kn_ = {"fazla": [0, 0, 0.0, 0.0], "az": [0, 0, 0.0, 0.0]}
+        for a, v in kayit.items():
+            r_ = SKOR_R.get(a.split("|", 4)[4])
+            if r_ and v[3] is not None and v[1]:
+                x_ = kn_["az" if r_ > 1 else "fazla"]
+                x_[0] += 1; x_[1] += v[3]; x_[2] += v[1]; x_[3] += v[1] * r_
+        if kn_["az"][0] + kn_["fazla"][0]:
+            print("İddaa'da skor modeli kör noktası (sonuçlanan bahis, tutan, İddaa ihtimaliyle beklenen, kör nokta "
+                  "düzeltmesiyle beklenen): " + "; ".join(f"modelin {k_} gördüğü {x_[0]}: {x_[1]} / {x_[2]:.1f} / {x_[3]:.1f}"
+                                                          for k_, x_ in kn_.items()))
+    except Exception as h:
+        print(f"İddaa kör nokta sınaması yapılamadı: {type(h).__name__}: {h}")
     try:
         kupon_geriye_sinama(kayit)
     except Exception as h:
@@ -16899,6 +16968,10 @@ def calistir(a):
         havuz = model_sapmasi_ayikla(havuz, detay)
     except Exception as h:
         print(f"Model eğilimi ayıklanamadı: {type(h).__name__}: {h}")
+    try:
+        skor_duzeltme_tani(havuz, detay)
+    except Exception as h:
+        print(f"Skor düzeltmesi tanısı yapılamadı: {type(h).__name__}: {h}")
     kapanis_guncelle(havuz, a.klasor, simdi)
     if not a.klasor or os.environ.get("KUPON_YZ_TEST"):
         # yalnız ücretsiz yapay zeka (Gemini); ücretli yol kullanıcının isteğiyle kullanılmıyor
@@ -17164,7 +17237,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211447"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612211508"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
