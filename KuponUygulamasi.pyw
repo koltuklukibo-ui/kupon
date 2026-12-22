@@ -2937,6 +2937,62 @@ def sonuc_deposu_kur(ham, sezon, klasor, simdi):
         f"{ad} {n}/{a_}/{d / n:+.2f}" + (f" [{'; '.join(o_)}]" if o_ else "") for ad, (n, a_, d, o_) in kiyas.items()))
 
 
+AKTAR_PEM = """-----BEGIN CERTIFICATE-----
+MIIEDTCCAnWgAwIBAgIUWnYvusPOkMErx5ezu9hH7ctGGwowDQYJKoZIhvcNAQEL
+BQAwFjEUMBIGA1UEAwwLa3Vwb24tYWt0YXIwHhcNMjYxMjIyMTIxMTEwWhcNMjcw
+MjIwMTIxMTEwWjAWMRQwEgYDVQQDDAtrdXBvbi1ha3RhcjCCAaIwDQYJKoZIhvcN
+AQEBBQADggGPADCCAYoCggGBAJyGHBw7N/yyCWcECCfCHaezvxPtIsl32fTZT2S3
+eQKirbkELsSEmey6ncGIDAhNUBHg3ILAsiAYngb74aF9FsWXrlyQjoG/hJdrWCW5
+fbqePRiRvcM7NqypZUnroXjqmsjILvitNRsMJ2OfIZxMYozClPapjLXFZqfHZ+/g
+xPnFjfRvVOCn6Tx/auy73QvnA43zAAFhbBKPr/23teSUAZoY/0dq5y9fR4g4x8uY
+3/1Q0MySoJCFkMALhlA6mfR1SDliiL/I9pYzKjAvMH4jVMlkbmjT7oDTO2WXXriN
+fiWxwrbC8p6se9g9zgS49Y3KWgCZuY1IcUBorGW3vwxz0eQ2fPO88Y6tiL4c5Kht
+pRN58RkIWmtb1jeYoPHxw2ysojkQebQ0E8LFzRiN1vMSIMIoXyo5Ui6+0/pzeylL
+mzC/60Cn/dGLw49ATPA0HOAB/F34IBJ5VZw8Ngwgr5y34HbJaiYgeQqEeldJjLuP
+uY0PhzxyL8FJ55kGsKqDsV9BrQIDAQABo1MwUTAdBgNVHQ4EFgQUWuoahJl+ljTW
+qt+79KypJ3qE9SMwHwYDVR0jBBgwFoAUWuoahJl+ljTWqt+79KypJ3qE9SMwDwYD
+VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEARDqS8Jv5nvQ0R4c0dx1Y
+KbHBVr4LTs48+vkQlmC4JAGmik3BmAWyW8nrGd+CYBGnYLD1fmP+Bidtwh32qhzF
+OX1Pzn1/wsbrXzOaCUea4It1BiLeUGWRqftRk2w1B9FoprBX9SnjoqTWOD7/JQ1M
+WV50VVm9qrG6vWL0Wso8bIRmTSw8mQR+fAkfDyM3orP0vHAW9iHRznrKZTKH+Are
+ipgkOjo3v+JbtipgAL66G9cXnghWTA9gBq2pOvfJNlzD8opnwWi4KVX4zdoPS0fG
+cyiurX0hS3IqRZaDqIR+Ruy9WttqDFSHJI5zMOLdB/k1iZ2DycLKys97IA2bit9m
+qvOpry+9Y82Hg+Tc/U5aCqXB/zP7yOtxQOuvRp1nOShuJ/ZUW3MGy4o1O+5JVf6b
+tWtrDT6MK16DclMWldUlLNJhKDOD0Bo2gRfsGoFbHqFq7iQ8eNAxVHylhyatnOX9
+7cXuqi4dxRYm5kNNhR0M65iBAfNtl5utWgjsiWi5VGsR
+-----END CERTIFICATE-----"""  # yalnız açık anahtar (şifreler, açamaz)
+
+
+def kayitlari_aktar(klasor, surum="1"):
+    """Çözümleme için oran/sonuç kayıtlarını (kişisel veri ya da anahtar YOK) günlüğe şifreli yazar; her sürüm
+    bir kez. Özel anahtar yalnız çözümleme makinesinde."""
+    if klasor or os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    isaret, pem = veri_klasoru() / f"aktarildi_{surum}.txt", veri_klasoru() / "aktar.pem"
+    if isaret.exists():
+        return
+    pem.write_text(AKTAR_PEM + "\n", encoding="utf-8")
+    import base64
+    import gzip
+    import subprocess
+    paket = {}
+    for ad in ("iddaa_kayit", "keskin_kayit", "hareket_kayit", "model_pazar", "yorumcu", "kart_kayit_v2", "devre_tamam", "gecmis"):
+        try:
+            paket[ad] = json.loads((veri_klasoru() / f"{ad}.json").read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    ham_ = gzip.compress(json.dumps(paket, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)
+    s = subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(pem)], input=ham_, capture_output=True, timeout=60)
+    if s.returncode:
+        print("Aktarım şifrelenemedi")
+        return
+    b = base64.b64encode(s.stdout).decode()
+    for i in range(0, len(b), 4000):
+        print(f"AKT{i // 4000:05d} {b[i:i + 4000]}")
+    isaret.write_text("1", encoding="utf-8")
+    print(f"Aktarım: {len(paket)} kayıt dosyası, {len(ham_) // 1024} KB (şifreli)")
+
+
 def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
     """Geçmiş kuponları okur, günün kuponlarını ekler (ilk hali değişmez), sonuçlanan bahislerin sonucunu ve
     yatanların nedenini yazar, kaydeder. Dönüş: geçmiş sözlüğü ya da None."""
@@ -3114,6 +3170,10 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "tersine aktı. <b>Ek şart:</b> asıl beklenti doğru çıktı ama bahsin ek şartı (ilk yarı, fark, "
                  "ikinci parça) tutmadı. <b>Kıl payı:</b> kart, korner ya da şut çizgisi 1 farkla kaçtı.</p></details>"
                  "</div>")
+    try:
+        kayitlari_aktar(klasor)
+    except Exception as h:
+        print(f"Aktarım yapılamadı: {type(h).__name__}")
     if not klasor and os.environ.get("KUPON_DOKUM") == "1":  # geçici tanı (22.12): karne denetimi
         try:
             for an_, k_ in sorted(gecmis.items()):
@@ -17746,7 +17806,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220425"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221211"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
