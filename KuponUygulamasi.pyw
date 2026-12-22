@@ -2444,7 +2444,11 @@ def aile_duzeltmesi_ogren(gecmis, simdi):
     for k, (n, t_, bek) in grup.items():
         if n >= 10:
             ort = bek / n
-            AILE_DUZELTME[k] = (max(0.6, min(1.15, (t_ + 5 * ort) / (bek + 5 * ort))), n, t_, bek)
+            c = max(0.6, min(1.15, (t_ + 10 * ort) / (bek + 10 * ort)))
+            # 22.12: bir haftalık şans ihtimali şişirmesin; yukarı düzeltme ancak fark tesadüf sınırını aşınca (z >= 1.64)
+            if c > 1 and (t_ - bek) / math.sqrt(max(bek * (1 - ort), 1e-9)) < 1.64:
+                c = 1.0
+            AILE_DUZELTME[k] = (c, n, t_, bek)
     ad_ = {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}
     if AILE_DUZELTME:
         print("Bahis türü düzeltmesi (kupon bacaklarının gerçek tutması / seçerken verilen ihtimal, son 60 gün): " + ", ".join(
@@ -2884,7 +2888,15 @@ def takip(kayit, ham, sezon, klasor, simdi):
         v = [b["sonuc"] for b in k["maclar"]]
         return False if False in v else True if all(x is True for x in v) else None
 
-    bitmis = [durum(k) for k in gecmis.values() if durum(k) is not None]
+    def adil(k):
+        """Karnede sayılan sonuç: yalnız bütün bacaklarının sonucu belli kupon. 22.12 denetimi: bir bacağı yatan kupon
+        hemen "tutmadı" sayılıyor, bir bacağının sonucu bulunamayan ama gerisi tutan kupon hiç sayılmıyordu; karne
+        olduğundan kötü çıkıyordu (5+ oranda 43'te 2 görünüyordu, gerçekte 56'da 7)."""
+        return None if any(b["sonuc"] is None for b in k["maclar"]) else durum(k)
+
+    bitmis = [adil(k) for k in gecmis.values() if adil(k) is not None]
+    bes_ = [(k, adil(k)) for k in gecmis.values() if adil(k) is not None and k["oran"] >= 4.9]
+    alt_ = [(k, adil(k)) for k in gecmis.values() if adil(k) is not None and k["oran"] < 4.9]
     isaret_ = {True: "✅", False: "❌", None: "⏳"}
     e = html.escape
     satirlar = ""
@@ -2898,7 +2910,9 @@ def takip(kayit, ham, sezon, klasor, simdi):
                          + "</li>" for b in k["maclar"])
         satirlar += (f"<details><summary>{isaret_[durum(k)]} {date.fromisoformat(gun):%d.%m} · {e(baslik)} · "
                      f"oran {k['oran']:.2f}</summary><ul>{maclar}</ul></details>")
-    ozet = (f"<p>Sonuçlanan {len(bitmis)} kupondan <b>{sum(bitmis)}</b> tanesi tuttu.</p>" if bitmis
+    ozet = (f"<p>Sonuçlanan {len(bitmis)} kupondan <b>{sum(bitmis)}</b> tanesi tuttu. 5 oranın altındakiler: "
+            f"<b>{sum(d for _, d in alt_)}/{len(alt_)}</b>; 5 ve üstü oranlılar: <b>{sum(d for _, d in bes_)}/{len(bes_)}</b>. "
+            "Yalnız bütün maçlarının sonucu belli olan kuponlar sayılır.</p>" if bitmis
             else "<p>Henüz sonuçlanan kupon yok.</p>")
     kap = [c for b in tekil_bacaklar(gecmis, simdi) if (c := clv(b)) is not None]
     if kap:
@@ -2938,7 +2952,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "tersine aktı. <b>Ek şart:</b> asıl beklenti doğru çıktı ama bahsin ek şartı (ilk yarı, fark, "
                  "ikinci parça) tutmadı. <b>Kıl payı:</b> kart, korner ya da şut çizgisi 1 farkla kaçtı.</p></details>"
                  "</div>")
-    if not klasor and os.environ.get("KUPON_DOKUM", "1") == "1":  # geçici tanı (22.12): karne denetimi
+    if not klasor and os.environ.get("KUPON_DOKUM") == "1":  # geçici tanı (22.12): karne denetimi
         try:
             for an_, k_ in sorted(gecmis.items()):
                 print("KDOK " + json.dumps([an_, k_["oran"], [[b["lig"], b["tarih"], b["ev"], b["dep"], b["ad"], b["oran"],
@@ -2954,7 +2968,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
             print(f"Karne dökümü yapılamadı: {type(h).__name__}: {h}")
     if not klasor:  # günlüğe karne özeti (yalnız bilgi; seçimi değiştirmez)
         try:
-            kup = [(k, durum(k)) for k in gecmis.values() if durum(k) is not None]
+            kup = [(k, adil(k)) for k in gecmis.values() if adil(k) is not None]
             bek = [math.prod(b.get("p") or 0 for b in k["maclar"]) for k, _ in kup]
             print(f"Kupon karnesi: sonuçlanan {len(kup)} kupon, tutan {sum(d for _, d in kup)}"
                   + (f", ihtimallere göre beklenen {sum(bek):.1f}" if bek and all(bek) else "")
@@ -2963,7 +2977,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                       for a, lo, hi in (("<2", 0, 2), ("2-5", 2, 5), ("5-10", 5, 10), ("10+", 10, 1e9))))
             tur_ = {}
             for an_, k_ in gecmis.items():
-                d_ = durum(k_)
+                d_ = adil(k_)
                 if d_ is None:
                     continue
                 b_ = an_.split(" | ", 1)[-1].split(" · ")[-1].split(":")[0].split(" (")[0]
@@ -14634,6 +14648,7 @@ MODEL_AGIRLIK = {}  # bahis türü (korner, kart, oyuncu, takım) -> modelimizin
 MODEL_KARNE = {}
 
 
+MODEL_KANIT = set()  # en az 100 sonuçta İddaa'dan anlamlı isabetli (maç bazında z >= 1.64) model türleri
 MODEL_KALIBRE = {}  # tür -> gerçekte tutan / söylenen ihtimal (model_pazar_karnesi; az veride 1'e çekilir)
 
 
@@ -14654,7 +14669,11 @@ def harman(tur, pm, pi):
     w = MODEL_AGIRLIK.get(tur, 0.35)
     # 22.12: oyuncu bahislerinin 95'inden %19'u tuttu; model %24, İddaa %33 diyordu. Ağırlık ayarı bunu düzeltemez
     # (ikisi de iyimser): türün gerçek tutma oranı / söylenen ihtimal çarpanı (MODEL_KALIBRE)
-    return min(0.97, (w * pm + (1 - w) * pi) * MODEL_KALIBRE.get(tur, 1.0))
+    p = min(0.97, (w * pm + (1 - w) * pi) * MODEL_KALIBRE.get(tur, 1.0))
+    # 22.12: kart bacaklarına %67 dedik, %47'si tuttu; kart bacağı olan 18 yüksek oranlı kupondan 5'i yalnız kart
+    # yüzünden yattı. Bu türlerde model İddaa'dan isabetli olduğunu kendi sonuçlarıyla göstermeden (MODEL_KANIT)
+    # İddaa'nın verdiği ihtimalin üstüne çıkamaz: modelin "fırsat" dediği şey çoğunlukla kendi yanılgısı
+    return p if tur in MODEL_KANIT else min(p, pi)
 
 
 def _model_kayit_dosyasi():
@@ -14668,6 +14687,7 @@ def model_pazar_karnesi(ham, simdi):
     MODEL_AGIRLIK.clear()
     MODEL_KARNE.clear()
     MODEL_KALIBRE.clear()
+    MODEL_KANIT.clear()
     try:
         kayit = json.loads(_model_kayit_dosyasi().read_text(encoding="utf-8"))
     except Exception:
@@ -14697,15 +14717,18 @@ def model_pazar_karnesi(ham, simdi):
         _model_kayit_dosyasi().write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
-    farklar = {}
-    for v in kayit.values():
+    farklar, kume_ = {}, {}
+    for a_, v in kayit.items():
         if v[4] is None:
             continue
         farklar.setdefault(v[5], []).append((v[3] - v[4]) ** 2 - (v[2] - v[4]) ** 2)
+        kume_.setdefault(v[5], []).append((a_.rsplit("|", 1)[0], farklar[v[5]][-1]))
         n, t_, bm, bi, don, pm_, pi_ = MODEL_KARNE.get(v[5], (0, 0, 0.0, 0.0, 0.0, 0.0, 0.0))
         MODEL_KARNE[v[5]] = (n + 1, t_ + v[4], bm + (v[2] - v[4]) ** 2, bi + (v[3] - v[4]) ** 2, don + v[0] * v[4],
                              pm_ + v[2], pi_ + v[3])
     for tur, f_ in farklar.items():
+        if len(f_) >= 100 and kumeli_z(kume_[tur]) >= 1.64:
+            MODEL_KANIT.add(tur)
         if len(f_) >= 100:
             # Brier farkı anlamlıysa: model İddaa'dan isabetliyse ağırlık 0.5'in üstüne, değilse altına (0.2-0.8);
             # z = ortalama fark / standart hata (tesadüfi farkla ağırlık oynamasın)
@@ -17542,7 +17565,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220344"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220350"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
