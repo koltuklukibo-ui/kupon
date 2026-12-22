@@ -207,12 +207,32 @@ def ozet(k):
                     s.get("event_type"), s.get("situation"), int(bool(s.get("is_inside_box")))] for p, s in su], "pl": pl}
 
 
+def yari_ozet(k):
+    """[oyuncu, yan, {ilk yarı}, {ikinci yarı}]"""
+    ev, o = k["mac"]["home_team"]["id"], []
+    for p in (k.get("halves") or {}).get("players") or []:
+        y = {}
+        for d in p.get("periods") or []:
+            s = {}
+            for g in d.get("stats") or []:
+                for ad, v in (g.get("stats") or {}).items():
+                    x = _deger(v)
+                    if x is not None and ad not in s:
+                        s[ad] = x
+            y[d.get("period")] = s
+        o.append([p["player"]["id"], int(p.get("team_id") == ev), y.get("FirstHalf") or {}, y.get("SecondHalf") or {}])
+    return o
+
+
 def aktar():
     """Özetleri ve aynı iki sezonun sonuç + kapanış oranı dosyalarını (football-data.co.uk) günlüğe ŞİFRELİ yazar."""
     import base64
     import re
     import subprocess
-    M = [ozet(json.loads(gzip.decompress(f.read_bytes()))) for f in sorted((KLASOR / "mac").glob("*.json.gz"))]
+    M, yalniz_yari = [], os.environ.get("YALNIZ_YARI") == "1"
+    for f in sorted((KLASOR / "mac").glob("*.json.gz")):
+        k = json.loads(gzip.decompress(f.read_bytes()))
+        M.append({"i": k["mac"]["id"], "pl": [], "y": yari_ozet(k)} if yalniz_yari else ozet(k))
     anahtarlar = {}
     for m in M:
         for p in m["pl"]:
@@ -221,6 +241,9 @@ def aktar():
     for m in M:
         for p in m["pl"]:
             p[4] = {anahtarlar[a]: v for a, v in p[4].items()}
+        for p in m.get("y") or []:
+            for j in (2, 3):
+                p[j] = {anahtarlar.setdefault(a, len(anahtarlar)): v for a, v in p[j].items()}
     csvler = {}
     for z in ("2526", "2627"):
         for l in LIG:

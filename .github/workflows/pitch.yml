@@ -5,6 +5,9 @@ on:
       is:
         description: "indir"
         default: "indir"
+      yari:
+        description: "aktar için: 1 = yalnız yarı yarı veri"
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -25,6 +28,7 @@ jobs:
         env:
           PITCH_ANAHTAR: ${{ secrets.PITCH_ANAHTAR }}
           IS: ${{ inputs.is || 'indir' }}
+          YALNIZ_YARI: ${{ inputs.yari || '' }}
         run: python3 pitch.py "$IS"
       - name: Kaydı sakla
         if: always()
