@@ -399,6 +399,41 @@ def kaydet(durum):
     (KLASOR / "nobet_durum.json").write_text(json.dumps(durum, ensure_ascii=False), encoding="utf-8")
 
 
+def bulten_dokumu(durum, surum, gelecek, eslesme):
+    """Çözümleme (sürüm başına bir kez): başlamamış maçların bütün İddaa seçenekleri ve Pinnacle adil ihtimalleri, şifreli.
+    Aynı sonucun hangi adla en ucuza satıldığını bulmak için; kişisel veri ya da anahtar içermez."""
+    if durum.get("dokum") == surum:
+        return
+    import base64
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+
+    def al(e):
+        try:
+            d_ = u.iddaa_ayrinti(e.get("i")) or {}
+            time.sleep(0.3)
+            v = [[f"{p_.get('t')}_{p_.get('st')}", str(p_.get("sov") or ""), p_.get("mbc") or 1,
+                  [[o.get("n"), o.get("odd")] for o in p_.get("o") or []]] for p_ in d_.get("m") or [] if p_.get("s", 1) == 1]
+        except Exception:
+            v = None
+        pe = eslesme.get(e.get("i"))
+        P = {"|".join(map(str, k)): round(x, 4) for k, x in pinn_olasiliklari(*pe).items() if x} if pe else {}
+        return {"i": e.get("i"), "ad": f"{e.get('hn')} - {e.get('an')}", "d": e.get("d"), "ci": e.get("ci"), "m": v, "P": P}
+    with ThreadPoolExecutor(3) as ex:
+        paket = list(ex.map(al, gelecek))
+    ham_ = gzip.compress(json.dumps(paket, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)
+    pem = KLASOR / "aktar.pem"
+    pem.write_text(u.AKTAR_PEM + "\n", encoding="utf-8")
+    s = subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(pem)], input=ham_, capture_output=True, timeout=60)
+    if s.returncode:
+        return print("Bülten dökümü şifrelenemedi")
+    b = base64.b64encode(s.stdout).decode()
+    for i in range(0, len(b), 4000):
+        print(f"AKT{i // 4000:05d} {b[i:i + 4000]}")
+    durum["dokum"] = surum
+    print(f"Bülten dökümü: {len(paket)} maç, {sum(bool(x['m']) for x in paket)} ayrıntılı, {len(ham_) // 1024} KB")
+
+
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
@@ -502,6 +537,10 @@ def main():
     durum.setdefault("ozet", []).append([ts, len(gelecek), len(eslesme), len(satirlar), round(q(0.5), 4), round(q(0.9), 4),
                                          round(q(0.99), 4), round(getiriler[-1], 4), sum(g >= YAKIN for g in getiriler),
                                          sum(g >= 1 for g in getiriler), sum(g >= ESIK for g in getiriler)])
+    try:
+        bulten_dokumu(durum, "1", gelecek, eslesme)
+    except Exception as h:
+        print(f"Bülten dökümü yapılamadı: {type(h).__name__}: {h}")
     try:
         firsat_isle(durum, satirlar, simdi, ts)
     except Exception as h:
