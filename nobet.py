@@ -621,8 +621,13 @@ def main():
                                          round(q(0.99), 4), round(getiriler[-1], 4), sum(g >= YAKIN for g in getiriler),
                                          sum(g >= 1 for g in getiriler), sum(g >= ESIK for g in getiriler)])
     try:
-        firsat_isle(durum, satirlar + turev, simdi, ts)
-        genis_yaz(durum, satirlar + turev, simdi, len(eslesme))
+        # kupa maçları genel kuponlara girmez (kullanıcı isteği 22.12: kadroları genelde farklı); yalnız canlıda
+        ligler = u.iddaa_ligleri()
+        kupa = {e.get("i") for e in gelecek if u.kupa_mi(ligler.get(str(e.get("ci")), ""))}
+        lig_ = [x for x in satirlar + turev if x[4].get("i") not in kupa]
+        print(f"Kupa maçları kuponlara alınmadı: {len(kupa & set(eslesme))} maç" + ("" if ligler else " (yarışma listesi yok)"))
+        firsat_isle(durum, lig_, simdi, ts)
+        genis_yaz(durum, lig_, simdi, len(set(eslesme) - kupa))
     except Exception as h:
         print(f"Fırsat kuponu kurulamadı: {type(h).__name__}: {h}")
     # bildirim
@@ -666,6 +671,21 @@ def main():
                 gonderilen[k] = [round(g, 4), ts]
                 durum["uyarilar"].append(kayit)
         print("Uyarı: " + " | ".join(t for _, _, t, _ in yeni[:5]))
+    if durum.get("kadro_tani") != 1:  # bir kez: canlı nöbetin kadro okuyucusunu gerçek veriyle dene
+        durum["kadro_tani"] = 1
+        try:
+            L_ = SourceFileLoader("canli_tani", str(KOK / "canli.py"))
+            c_ = module_from_spec(spec_from_loader("canli_tani", L_))
+            os.environ["CANLI_KLASOR"] = "/tmp/canli_tani"
+            os.makedirs("/tmp/canli_tani", exist_ok=True)
+            L_.exec_module(c_)
+            c_.oyuncu_deposu()
+            for e in (c_.al(f"{c_.SITE}/live-events-for-widget?sportId=1").get("data") or []) + sorted(gelecek, key=lambda z: z.get("d") or 0)[:12]:
+                k_ = c_.kadro_oku(str(e.get("i")), str(e.get("mpi") or ""))
+                if k_:
+                    print("Kadro tanısı: " + c_.kadro_yazisi(k_, e.get("hn"), e.get("an")) + f" [{k_[0]['kulup']} / {k_[1]['kulup']}]")
+        except Exception as h:
+            print(f"Kadro tanısı yapılamadı: {type(h).__name__}: {h}")
     try:
         populer_kiyas(durum, pazar_no, satirlar, ts)
     except Exception as h:

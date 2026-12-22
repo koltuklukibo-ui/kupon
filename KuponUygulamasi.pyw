@@ -11149,19 +11149,30 @@ def canli_html(simdi):
         f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
         f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):%H:%M} · dk {o['dk']}, "
         f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(o['ad'][0].upper() + o['ad'][1:])} · İddaa <b>{o['oran']:.2f}</b> "
-        f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small></li>" for o in bugun[:40])
+        f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small>"
+        + (f"<br><small>{e(o['kadro'])}</small>" if o.get("kadro") else "") + "</li>" for o in bugun[:60])
+    srp = [k for k in d.get("surpriz") or [] if k.get("gun") == gun]
+    srp_b = [k for k in d.get("surpriz") or [] if k.get("sonuc") in (True, False)]
+    srp_ = ("<div class='karne'><p><b>Canlı sürpriz kuponlar (100+ oran)</b>" + (f" · biten {len(srp_b)}, tutan {sum(k['sonuc'] is True for k in srp_b)} "
+            f"(hesap {sum(k['p'] for k in srp_b):.2f} bekliyordu)" if srp_b else "") + "</p><ul class='ms-liste'>" + "".join(
+            f"<li><span class='cip'>{isaret[k.get('sonuc')]}</span> <b>Oran {k['oran']:.0f}</b> <small>{datetime.fromtimestamp(k['t'], TR):%H:%M} · tutma "
+            f"%{100 * k['p']:.1f} (hesap), %{100 * k['iddaa_p']:.1f} (İddaa)</small><br>" + "<br>".join(
+                f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}" for b in k["b"])
+            + "</li>" for k in reversed(srp)) + "</ul></div>") if srp or srp_b else ""
     k_ = d.get("karne") or {}
     karne_ = "".join(f"<li>{e(a)}: {n} öneri, <b>{t_}</b> tuttu (hesap {x:.1f} bekliyordu), 100 TL'den {100 * dn / n:.0f} TL</li>"
                      for a, (n, t_, x, dn) in k_.items() if n)
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
-            "bakar. Her maç için maç öncesi güç, skor, dakika ve kırmızı kartlarla kalan sürenin skor ihtimallerini hesaplar. "
+            "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
+            "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse telefona gerekçeli bildirim gönderir. 3.00 ve üstü oranlar "
             "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
             + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz canlı öneri yok.</p>")
+            + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
             + canli_olcum_html(d.get("olcum_karne") or {})
@@ -13768,6 +13779,28 @@ def iddaa_bulteni(klasor):
 
 
 _BULTEN = {}
+_IDDAA_LIG = {}
+
+
+def iddaa_ligleri():
+    """{yarışma no: ad} (İddaa'nın herkese açık yarışma listesi); alınamazsa boş."""
+    if not _IDDAA_LIG:
+        try:
+            istek = urllib.request.Request(f"{IDDAA_SITE}/competitions", headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+            with urllib.request.urlopen(istek, timeout=20) as r:
+                for x in json.loads(r.read()).get("data") or []:
+                    if str(x.get("si")) == "1":
+                        _IDDAA_LIG[str(x.get("i"))] = str(x.get("n") or "")
+        except Exception as h:
+            print(f"İddaa yarışma listesi alınamadı: {type(h).__name__}")
+    return _IDDAA_LIG
+
+
+def kupa_mi(ad):
+    """Ulusal kupa mı (Türkiye Kupası, FA Cup, Süper Kupa...)? Avrupa kupaları ve milli takım turnuvaları değil. Kullanıcı isteği
+    (22.12): kupa maçları yalnız canlıda, kadro kalitesiyle; genel kuponlara girmez (kadrolar genelde farklı oluyor)."""
+    return bool(re.search(r"kupa|\bcup\b|pokal|copa|coppa", ad, re.I)) and not re.search(
+        r"uefa|dünya|uluslar|asya|afrika|avrupa|concacaf|altın kupa|libertadores|sudamericana|copa america|caf|afc", ad, re.I)
 
 
 def _benzerlik(a, b):
@@ -18350,7 +18383,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221527"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221539"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
