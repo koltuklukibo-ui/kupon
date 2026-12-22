@@ -6079,6 +6079,8 @@ def model_sapmasi_ayikla(havuz, detay):
 
 def onayli(s):
     """Üç kontrol: oran, model ve sezon geçmişi aynı yönde mi?"""
+    if (s[0], s[1], round(s[2], 6)) in FIYATLI_ONAY:
+        return True  # fiyatli_adaylar'da aynı üç kontrolden ve bütün çelişki kurallarından geçti
     if s[7]:  # kart, korner, şut: yalnızca geçmiş var
         return s[2] >= 0.55
     model, piyasa = s[8], s[9]
@@ -9105,8 +9107,7 @@ def kupon_listesi(havuz, detay=None):
         var_ = {mac_no(m) for m, _ in havuz}
         ek_, ek_mac = {}, {}
         for m, v_ in fiyatli_adaylar([x for x in tam if not kural_ or mac_no(x[0]) in var_], detay, 0.28, P_GENEL, 1.5, 4.0, 0.86, 2):
-            if v_ := [s for s in v_ if onayli(s)]:
-                ek_[mac_no(m)], ek_mac[mac_no(m)] = v_, m
+            ek_[mac_no(m)], ek_mac[mac_no(m)] = v_, m
         if ek_:
             ana_havuz = [(m, list(sec) + [s for s in ek_.get(mac_no(m), []) if s[0] not in {x[0] for x in sec}])
                          for m, sec in havuz] + [(ek_mac[n_], v_) for n_, v_ in ek_.items() if n_ not in var_]
@@ -9116,7 +9117,13 @@ def kupon_listesi(havuz, detay=None):
     # Kullanıcı hedefi (21.12): "en azından 17'de 5-6 tutsun". İddaa'nın payıyla 5 oranlı kuponun tavanı ~%14-20;
     # 17'de 5-6 (%30-35) ancak 2.5-3.5 oranlı, 2-3 bacaklı kuponla gerçekçi: dengeli kupon bunun için
     eski_, ana = en_iyi_yapi(bos(havuz)), en_iyi_yapi(bos(ana_havuz))
-    ana = kaydet(max((k_ for k_ in (ana, eski_) if k_), key=lambda k_: k_[0], default=None))  # hangisi daha sık tutarsa
+    ana = max((k_ for k_ in (ana, eski_) if k_), key=lambda k_: k_[0], default=None)  # hangisi daha sık tutarsa
+    if ana and math.exp(ana[0]) < 0.14 and detay is not None:
+        # iyi günde 2 maçlı 5 oran %15-17 tutar; altı zorlama kupondur (maçı az, fiyatı kötü gün): gösterilmez
+        if not ARG_KLASOR_TEST():
+            print(f"Ana kupon zayıf bulundu, gösterilmedi: {len(ana[2])} maç, oran {ana[1]:.2f}, tutma %{100 * math.exp(ana[0]):.1f}")
+        ana = None
+    ana = kaydet(ana)
     if ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon yapısı: {len(ana[2])} maç, oran {ana[1]:.2f}, tutma %{100 * math.exp(ana[0]):.1f}"
               + (f" (eski süzgeçle {len(eski_[2])} maç, oran {eski_[1]:.2f}, %{100 * math.exp(eski_[0]):.1f})" if eski_ else " (eski süzgeçle kurulamıyordu)"))
@@ -9273,28 +9280,35 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
     10.879 sonuçlanan bahiste piyasa ihtimali isabetli, bizim fazladan iyimserliğimiz değil. Burada gerekçe fiyattır
     (ihtimal × İddaa oranı); maçın okunuşuyla, form/tablo verisiyle, oran hareketiyle ya da yorumcularla çelişen bahis yine
     alınmaz. Döner: [(maç, [seçenekler, ihtimali gerçekçi, oranı İddaa'nın])]."""
-    yeni = []
+    yeni, devre_ = [], {}
     for m, sec in maclar:
+        if detay is not None and m["Div"] not in devre_:  # devre skoru gelmeyen ligde devre bahsinin sonucu doğrulanamaz
+            r_ = (detay.tum.get(m["Div"]) or [])[-60:]
+            devre_[m["Div"]] = bool(r_) and sum(sayi(r.get("HTHG")) is not None for r in r_) >= 0.7 * len(r_)
         kaynak = detay.secenekler.get((m["Div"], m["HomeTeam"], m["AwayTeam"])) if detay is not None else None
         v = []
         for s in kaynak or sec:
             x, k_ = IDDAA.get((mac_no(m), s[0])), (mac_no(m), s[0])
             if not x or (x[1] or 1) > mbs or not o_alt <= x[0] <= o_ust or s[5] not in (0, 1, 2) or k_ in HAREKET_KOTU:
                 continue
-            if s[3] in ("korner", "oyuncu", "kart", "takım"):
+            if s[3] in ("korner", "oyuncu", "kart", "takım") or s[5] == KATEGORI_YARI and detay is not None and not devre_[m["Div"]]:
                 continue
             p = gercekci_p(s)
             if not p_alt <= p < p_ust or not deger <= p * x[0] <= 1.03:  # 1.03 üstü çoğunlukla bizim hatamızdır
                 continue
             s2 = (s[0], x[0], p) + tuple(s[3:])
             if detay is not None:
-                yd, yk = yorumcu_uyumu(detay, m, s2)
-                if len(yk) > len(yd) or not esikten_uzak(detay, m, s2, p_min=p_alt):
+                if not esikten_uzak(detay, m, s2, p_min=p_alt) or not s[7] and not (s[8] >= s[9] - 0.03 and s[6] >= s[9] - 0.05):
                     continue
                 FIYATLI.add(k_)
-                if gerekcesiz_bahis(detay, m, s2):
+                try:
+                    takildi = mantik_kontrolu(detay, m, s2)[0]  # kuponların bütün çelişki kuralları (senaryo, form, haber, yorumcu)
+                except Exception:
+                    takildi = True
+                if takildi:
                     FIYATLI.discard(k_)
                     continue
+                FIYATLI_ONAY.add((s2[0], s2[1], round(s2[2], 6)))
             v.append(s2)
         if v:
             yeni.append((m, v))
@@ -12743,6 +12757,7 @@ def _sonuc_yonleri(ad):
     return yon
 
 
+FIYATLI_ONAY = set()  # (bahis, oran, ihtimal): onayli() için (maç bilgisi olmadan)
 FIYATLI = set()  # (maç no, bahis): fiyatı iyi olduğu için alınan, ihtimali yarının altındaki bahisler (fiyatli_adaylar)
 
 
@@ -17305,7 +17320,7 @@ def tutarlilik_denetimi(kayit, detay):
             try:
                 if mantik_kontrolu(detay, m, s)[0]:
                     neden.append(("mantık kontrolüne takılan", "mantık kontrolüne takılıyor"))
-                if not esikten_uzak(detay, m, s):
+                if not esikten_uzak(detay, m, s, **({"p_min": 0.12} if a_ in FIYATLI else {})):
                     neden.append(("çizgiye yakın", "çizgiye yakın"))
             except Exception:
                 pass
@@ -18004,7 +18019,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221254"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221259"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
