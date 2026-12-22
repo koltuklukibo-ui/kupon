@@ -9048,6 +9048,14 @@ def kupon_listesi(havuz, detay=None):
                   f"{yari_once - sum(1 for m, sec in havuz for s in sec if s[5] == KATEGORI_YARI)} tanesi devre skoru "
                   f"verisi olmayan ligde (sonucu doğrulanamaz); kupona alınmadı. Devre verisi olmayan ligler: "
                   + (", ".join(sorted(LIGLER.get(l, l) for l, v in devre_var.items() if not v)) or "yok"))
+    if detay is not None:
+        # 22.12 (kullanıcının yakaladığı uyarı): bahis süzgeçten %50'nin hemen üstünde geçip ihtimali sonradan güncellenince
+        # yarının altına düşebiliyordu; sıkı denetim o zaman ancak kupon kurulduktan sonra yakalıyordu
+        n_once = sum(len(sec) for _, sec in havuz)
+        havuz = [(m, v) for m, sec in havuz if (v := [s for s in sec if s[2] >= 0.5 or not gerekcesiz_bahis(detay, m, s)])]
+        n_cik = n_once - sum(len(sec) for _, sec in havuz)
+        if n_cik and not ARG_KLASOR_TEST():
+            print(f"Mantık süzgeci (güncel ihtimalle ikinci kez): {n_cik} bahis çıkarıldı")
     tam = havuz
     if detay is not None:
         havuz = [(m, v) for m, sec in tam if (v := [s for s in sec if esikten_uzak(detay, m, s)])]
@@ -9093,24 +9101,12 @@ def kupon_listesi(havuz, detay=None):
     # 1.476 günde %16.9 (2 maç) tuttu.
     ana_havuz = havuz
     if detay is not None:
-        ek_, ek_mac = {}, {}
         kural_ = any(k_ in DERS_KURAL for k_ in ("rotasyon", "motivasyon"))
         var_ = {mac_no(m) for m, _ in havuz}
-        for m, sec in tam:
-            if kural_ and mac_no(m) not in var_:
-                continue
-            for s in sec:
-                x = IDDAA.get((mac_no(m), s[0]))
-                if not x or s[5] not in (0, 1, 2) or (mac_no(m), s[0]) in HAREKET_KOTU:
-                    continue
-                p_ = gercekci_p(s)
-                if not (0.28 <= p_ < P_GENEL and 0.86 <= p_ * x[0] <= 1.03):
-                    continue
-                yd, yk = yorumcu_uyumu(detay, m, s)
-                if len(yk) > len(yd) or not onayli(s) or not esikten_uzak(detay, m, s, p_min=0.28):
-                    continue
-                ek_.setdefault(mac_no(m), []).append((s[0], x[0], p_) + tuple(s[3:]))
-                ek_mac[mac_no(m)] = m
+        ek_, ek_mac = {}, {}
+        for m, v_ in fiyatli_adaylar([x for x in tam if not kural_ or mac_no(x[0]) in var_], detay, 0.28, P_GENEL, 1.5, 4.0, 0.86, 2):
+            if v_ := [s for s in v_ if onayli(s)]:
+                ek_[mac_no(m)], ek_mac[mac_no(m)] = v_, m
         if ek_:
             ana_havuz = [(m, list(sec) + [s for s in ek_.get(mac_no(m), []) if s[0] not in {x[0] for x in sec}])
                          for m, sec in havuz] + [(ek_mac[n_], v_) for n_, v_ in ek_.items() if n_ not in var_]
@@ -9271,6 +9267,40 @@ def gercekci_p(s):
     return s[2]
 
 
+def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
+    """İhtimali yarının altında ama fiyatı iyi bahisler, maçın bütün seçeneklerinden. 22.12 denetimi: eski “yüksek oran
+    kanıtı” kuralı bu bahisleri ancak modelimiz piyasadan 3-15 puan iyimserse alıyor, %25'in altını hiç almıyordu; oysa
+    10.879 sonuçlanan bahiste piyasa ihtimali isabetli, bizim fazladan iyimserliğimiz değil. Burada gerekçe fiyattır
+    (ihtimal × İddaa oranı); maçın okunuşuyla, form/tablo verisiyle, oran hareketiyle ya da yorumcularla çelişen bahis yine
+    alınmaz. Döner: [(maç, [seçenekler, ihtimali gerçekçi, oranı İddaa'nın])]."""
+    yeni = []
+    for m, sec in maclar:
+        kaynak = detay.secenekler.get((m["Div"], m["HomeTeam"], m["AwayTeam"])) if detay is not None else None
+        v = []
+        for s in kaynak or sec:
+            x, k_ = IDDAA.get((mac_no(m), s[0])), (mac_no(m), s[0])
+            if not x or (x[1] or 1) > mbs or not o_alt <= x[0] <= o_ust or s[5] not in (0, 1, 2) or k_ in HAREKET_KOTU:
+                continue
+            if s[3] in ("korner", "oyuncu", "kart", "takım"):
+                continue
+            p = gercekci_p(s)
+            if not p_alt <= p < p_ust or not deger <= p * x[0] <= 1.03:  # 1.03 üstü çoğunlukla bizim hatamızdır
+                continue
+            s2 = (s[0], x[0], p) + tuple(s[3:])
+            if detay is not None:
+                yd, yk = yorumcu_uyumu(detay, m, s2)
+                if len(yk) > len(yd) or not esikten_uzak(detay, m, s2, p_min=p_alt):
+                    continue
+                FIYATLI.add(k_)
+                if gerekcesiz_bahis(detay, m, s2):
+                    FIYATLI.discard(k_)
+                    continue
+            v.append(s2)
+        if v:
+            yeni.append((m, v))
+    return yeni
+
+
 def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
     """Kullanıcı isteği (22.12): "5 oranlı kuponları tutturmak için". 5 orana 3-4 maç birleştirerek çıkmak İddaa'nın
     payını 3-4 kez ödemek demek: gerçek 5+ kuponlarımız 56'da 7 (%12.5) tuttu. Aynı orana tek maçta, tek bahisle
@@ -9279,25 +9309,9 @@ def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
     ihtimaller %18.3 diyordu). Aday: tek başına oynanabilen (MBS 1), gerçek İddaa oranı olan gol/taraf bahisleri;
     oranı yükselen ya da yorumcuların ters olduğu bahis alınmaz. Döner: tutma ihtimaline göre sıralı [(p, oran, m, s)]."""
     v = []
-    for m, sec in tam:
-        en = None
-        for s in sec:
-            x = IDDAA.get((mac_no(m), s[0]))
-            if not x or (x[1] or 1) > 1 or not alt <= x[0] <= ust or s[5] not in (0, 1, 2):
-                continue
-            if s[3] in ("korner", "oyuncu", "kart", "takım") or (mac_no(m), s[0]) in HAREKET_KOTU:
-                continue
-            p = gercekci_p(s)
-            if not 0.84 <= p * x[0] <= 1.03:  # 1.03 üstü "fırsat" bu oranlarda çoğunlukla bizim hatamızdır
-                continue
-            if detay is not None:
-                yd, yk = yorumcu_uyumu(detay, m, s)
-                if len(yk) > len(yd):
-                    continue
-            if en is None or p > en[0]:
-                en = (p, x[0], m, (s[0], x[0], p) + tuple(s[3:]))
-        if en:
-            v.append(en)
+    for m, sec in fiyatli_adaylar(tam, detay, 0.12, 0.30, alt, ust, 0.84, 1):
+        s = max(sec, key=lambda s_: s_[2])
+        v.append((s[2], s[1], m, s))
     return sorted(v, key=lambda z: -z[0])
 
 
@@ -12729,6 +12743,9 @@ def _sonuc_yonleri(ad):
     return yon
 
 
+FIYATLI = set()  # (maç no, bahis): fiyatı iyi olduğu için alınan, ihtimali yarının altındaki bahisler (fiyatli_adaylar)
+
+
 def gerekcesiz_bahis(detay, m, s):
     """Kupona alınmaması gereken bahis için açıklama, yoksa None: yazı-tura bahsi (tek/çift gol), maçın senaryosuna
     ters bahis ya da yarıdan az tutup takımların verisiyle desteklenmeyen (yalnız oranı yükseltecek) bahis."""
@@ -12752,6 +12769,8 @@ def gerekcesiz_bahis(detay, m, s):
     ters = senaryo_karsiti(detay, m, s)
     if ters:
         return ters
+    if (mac_no(m), s[0]) in FIYATLI:
+        return None  # gerekçesi fiyatı: ihtimal × İddaa oranı ortalamanın belirgin üstünde ve maçın okunuşuyla çelişmiyor
     gecer, neden = yuksek_oran_kaniti(detay, m, s)
     if gecer:
         return None
@@ -17985,7 +18004,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221246"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221254"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
