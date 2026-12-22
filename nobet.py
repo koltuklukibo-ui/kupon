@@ -29,7 +29,9 @@ KLASOR = Path(os.environ.get("NOBET_KLASOR") or (Path.home() / "KuponNobet"))
 ESIK = 1.03         # bildirim eşiği: İddaa oranı × Pinnacle adil ihtimali
 YAKIN = 0.97        # günlükte "yakın" sayılanlar
 PINN_GUNLUK = 60    # nöbetin günlük PinnWire isteği sınırı (ana çalışma ayrıca ~20 kullanır; ücretsiz sınır 100)
-PINN_TAZE = 9 * 60  # bu kadar saniyeden yeni tahta yeniden istenmez
+PINN_TAZE = 4 * 60  # bu kadar saniyeden yeni tahta yeniden istenmez
+PINN_DUZ = 20       # isteklerin bu kadarı güne eşit yayılır, kalanı maçların ilk 11 saatlerine
+TUR_ARASI = 270     # bir çalışmada turlar arası (sn)
 ADLAR = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "", "2_60": "İlk yarı", "2_88": "İlk yarı sonucu",
          "2_77": "İlk yarı çifte şans", "2_36": "İkinci yarı sonucu", "2_603": "Ev sahibi", "2_604": "Deplasman",
          "2_722": "İlk yarı ev sahibi", "2_723": "İlk yarı deplasman", "2_48": "Korner", "2_49": "İlk yarı korner",
@@ -384,7 +386,50 @@ def pinn_olasiliklari(e, korner=None):
     return P
 
 
-def pinn_tahtasi(durum, simdi):
+def pinn_sirasi(durum, simdi, gelecek):
+    """22.12 (kullanıcı: "geç güncellediğine bak"): günde 60 Pinnacle isteği 15 dakikada bire eşit bölünüyordu. Oranlar ise en çok ilk
+    11'lerin açıklandığı, maça 80-15 dakika kala oynuyor ve İddaa birkaç dakika geriden geliyor. 20 istek güne eşit, 40'ı o
+    dakikalardaki maç sayısına göre dağıtılır (yoğun saatte 5 dakikada bir). Döner: şimdi istek sırası mı."""
+    tr = simdi.astimezone(u.TR)
+    bas = tr.replace(hour=9, minute=0, second=0, microsecond=0).timestamp()
+    dilim = [bas + 300 * i for i in range(12 * 15)]
+    zaman = [x for x in (e.get("d") or 0 for e in gelecek) if bas < x < bas + 17 * 3600]
+    gecmis_ = durum.setdefault("gun_mac", {})  # başlamış maçlar bültenden düşer; günün toplamı kaymasın diye saatleri saklanır
+    gun = tr.date().isoformat()
+    if gecmis_.get("gun") != gun:
+        gecmis_.clear()
+        gecmis_.update(gun=gun, d={})
+    gecmis_["d"].update({str(e.get("i")): e.get("d") for e in gelecek if (e.get("d") or 0) in zaman})
+    zaman = list(gecmis_["d"].values())
+    yogun = [sum(15 * 60 <= x - s <= 80 * 60 for x in zaman) for s in dilim]
+    simdiki = simdi.timestamp()
+    duz = min(1.0, max(0.0, (simdiki - bas) / (15 * 3600)))
+    pay = sum(y for s, y in zip(dilim, yogun) if s <= simdiki) / max(1, sum(yogun))
+    hak = 1 + PINN_DUZ * duz + (PINN_GUNLUK - PINN_DUZ) * (pay if sum(yogun) else duz)
+    kul = durum.get("pinn_istek", 0) if durum.get("pinn_gun") == simdi.date().isoformat() else 0
+    return kul < hak, f"kullanılan {kul}, bu saate kadar hak {hak:.1f}"
+
+
+def gecikme_olc(durum, satirlar, ts):
+    """Pinnacle bir ihtimali 2.5+ puan artırdığında İddaa'nın oranı o anda hâlâ eski mi, eskiyse ne kadar değerli? (iki taze tahta arası)"""
+    once, yeni = durum.get("onceki_p") or {}, {}
+    kay = durum.setdefault("gecikme", [])
+    for g, p, odd, mbs, ie, kod, sov, n in satirlar:
+        if kod not in ("1_1", "2_101", "2_92", "2_603", "2_604"):
+            continue
+        k = f"{ie.get('i')}|{kod}|{sov}|{n}"
+        yeni[k] = [round(p, 4), odd]
+        e = (once.get("v") or {}).get(k)
+        if e and p - e[0] >= 0.025 and ts - once.get("t", 0) <= 45 * 60:
+            kay.append([ts, k, e[0], round(p, 4), e[1], odd, round((ie.get("d") or ts) - ts), round(g, 3)])
+    durum["onceki_p"], durum["gecikme"] = {"t": ts, "v": yeni}, kay[-800:]
+    if kay:
+        ayni = [x for x in kay if x[5] >= x[4]]
+        print(f"Gecikme: Pinnacle'ın 2.5+ puan artırdığı {len(kay)} seçenek; o anda İddaa'nın hâlâ düşürmediği {len(ayni)}"
+              + (f", bunlarda 100 TL'den ortalama {100 * sum(x[7] for x in ayni) / len(ayni):.0f} TL, en iyi {100 * max(x[7] for x in ayni):.0f}" if ayni else ""))
+
+
+def pinn_tahtasi(durum, simdi, gelecek=()):
     """PinnWire'dan bütün maç öncesi futbol maçlarının Pinnacle oranları (tek istek); yeni alınmışsa önbellek."""
     dosya = KLASOR / "pinn_tahta.json"
     yas = simdi.timestamp() - durum.get("pinn_an", 0)
@@ -397,6 +442,9 @@ def pinn_tahtasi(durum, simdi):
         durum["pinn_gun"], durum["pinn_istek"] = simdi.date().isoformat(), 0
     if durum["pinn_istek"] >= PINN_GUNLUK:
         return None, f"günlük nöbet sınırı doldu ({PINN_GUNLUK})"
+    sira, not_ = pinn_sirasi(durum, simdi, gelecek)
+    if not sira:
+        return None, f"istek sırası değil: {not_}"
     istek = urllib.request.Request(u.PINN_SITE, headers={"x-api-key": anahtar, "User-Agent": "kupon-nobet/1.0",
                                                          "Accept-Encoding": "gzip"})
     durum["pinn_istek"] += 1
@@ -604,7 +652,12 @@ def main():
     if kral:  # iki fiyat: "odd" iddaa.com ve iddaa bayisindeki Kral Oran (sitede görünen), "wodd" düşük olan
         print(f"Kral Oran farkı: {len(kral)} seçenekte ortalama %{100 * (statistics.mean(kral) - 1):.1f}; Kral Oran işareti olmayan "
               f"maç {sum(1 for e in iddaa if not e.get('kOdd'))}")
-    veri, nereden = pinn_tahtasi(durum, simdi)
+    gelecek = [e for e in iddaa if (e.get("d") or 0) > simdi.timestamp() + 300]
+    try:
+        tazelik(durum, gelecek, round(simdi.timestamp()))
+    except Exception as h:
+        print(f"Tazelik ölçülemedi: {type(h).__name__}: {h}")
+    veri, nereden = pinn_tahtasi(durum, simdi, gelecek)
     print(f"PinnWire bugün nöbetten {durum.get('pinn_istek', 0)} istek (sınır {PINN_GUNLUK}); anahtar "
           f"{'var' if os.environ.get('PINN_ANAHTAR', '').strip() else 'yok'}")
     if not veri:
@@ -617,11 +670,6 @@ def main():
         durum["yapi"] = 1
         print("Pinnacle olay alanları: " + ", ".join(sorted(e0.keys())) + " | num_0: "
               + ", ".join(sorted(((e0.get("periods") or {}).get("num_0") or {}).keys())))
-    gelecek = [e for e in iddaa if (e.get("d") or 0) > simdi.timestamp() + 300]
-    try:
-        tazelik(durum, gelecek, round(simdi.timestamp()))
-    except Exception as h:
-        print(f"Tazelik ölçülemedi: {type(h).__name__}: {h}")
     eslesme, red = esle(gelecek, olaylar, simdi)
     by_id = {e.get("i"): e for e in gelecek}
     satirlar, turev = [], []  # (getiri, ihtimal, oran, mbs, iddaa maçı, kod, çizgi, seçenek)
@@ -663,6 +711,10 @@ def main():
         print(f"Oran nöbeti: İddaa'da {len(gelecek)} başlamamış maç, Pinnacle'da {len(olaylar)} maç ({nereden}); "
               f"eşleşen {len(eslesme)}, kıyaslanabilen seçenek yok")
         return kaydet(durum)
+    try:
+        gecikme_olc(durum, satirlar, ts)
+    except Exception as h:
+        print(f"Gecikme ölçülemedi: {type(h).__name__}: {h}")
     getiriler = sorted(x[0] for x in satirlar)
     q = lambda a: getiriler[min(len(getiriler) - 1, int(a * len(getiriler)))]
     print(f"Oran nöbeti: İddaa'da {len(gelecek)} başlamamış maç, Pinnacle'da {len(olaylar)} maç ({nereden}); eşleşen "
@@ -767,4 +819,20 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    basla = time.time()
+    for tur_ in range(3):  # iş 14 dakika sürüyor: bekleyerek geçen sürede de İddaa'ya bakılır
+        if tur_:
+            kalan = basla + tur_ * TUR_ARASI - time.time()
+            if basla + tur_ * TUR_ARASI > basla + 11 * 60 or os.environ.get("NOBET_TEK_TUR"):
+                break
+            time.sleep(max(0, kalan))
+            u._BULTEN.clear()
+            print(f"--- tur {tur_ + 1}")
+        try:
+            main()
+        except Exception as h:
+            if not tur_:
+                raise
+            print(f"Tur yarım kaldı: {type(h).__name__}: {h}")
+        if not 6 <= datetime.now(timezone.utc).hour <= 20:
+            break

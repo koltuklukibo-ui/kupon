@@ -50,7 +50,7 @@ try{var k=localStorage.getItem('kupon_sifre'); if(k) dene(k,true)}catch(e){}
 </script></html>"""
 
 
-DENETIM = "1"  # değişince sayfanın bir kopyası günlüğe ŞİFRELİ yazılır (yalnız geliştirme ortamındaki anahtar açar)
+DENETIM = "2"  # değişince sayfanın bir kopyası günlüğe ŞİFRELİ yazılır (yalnız geliştirme ortamındaki anahtar açar)
 
 
 def denetim_kopyasi(sayfa, klasor):

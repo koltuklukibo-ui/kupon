@@ -37,6 +37,11 @@ FPL_AD = {"Coventry City": "Coventry",
 MIN_MAC = 6
 TR = timezone(timedelta(hours=3))
 UYARILAR = []
+def bas_harf(s):
+    """İlk harfi Türkçe kuralla büyütür (iki -> İki, ilk -> İlk)."""
+    return ("İ" if s[:1] == "i" else s[:1].upper()) + s[1:]
+
+
 DENETIM = Counter()  # veri tutarlılık denetiminde atılan/temizlenen kayıtlar
 TEKRARLAR = set()
 
@@ -80,7 +85,28 @@ def sonuclar(lig, sezon, klasor, deneme):
                       "HC1": x.get("home_corners_1h"), "AC1": x.get("away_corners_1h"),
                       "HY": x.get("home_yellow"), "AY": x.get("away_yellow"),
                       "HR": x.get("home_red"), "AR": x.get("away_red")})
+        sahte_sifir_temizle(cikti[-1], lig)
     return takma_adlari_birlestir(lig, cikti)
+
+
+SAHTE_SIFIR = Counter()
+
+
+def sahte_sifir_temizle(r, lig):
+    """22.12 site denetimi: İskoçya Championship'te "maç başına 3 şut, 0.9 isabetli şut, 1.4 gol" yazıyordu. Kaynak, istatistiği
+    tutulmayan maça şut, isabetli şut, korner ve faul için 0-0 yazıyor (o ligde 94 maçın 53'ü, National League'de 25, Yunanistan'da
+    4); ortalamalar ve korner/şut hesabı yarıya düşüyordu. İki takımın da hiç şut çekmediği maç olmaz: o alanlar boş sayılır."""
+    bos = lambda a, b: sayi(r.get(a)) == 0 and sayi(r.get(b)) == 0
+    if bos("HS", "AS"):
+        sil = ("HS", "AS", "HST", "AST", "HC", "AC", "HC1", "AC1", "HF", "AF")
+    else:
+        sil = sum(((a, b) for a, b in (("HST", "AST"), ("HC", "AC"), ("HF", "AF")) if bos(a, b)), ())
+        if "HC" in sil:
+            sil += ("HC1", "AC1")
+    if sil:
+        SAHTE_SIFIR[lig] += 1
+        for k in sil:
+            r[k] = None
 
 
 FIKSTUR_ADLARI = set()  # oranı yayımlanmış maçlardaki takım adları: aynı takımın iki adı varsa bunlar tercih edilir
@@ -2975,6 +3001,8 @@ def sonuc_deposu_kur(ham, sezon, klasor, simdi):
                         z[3].append(f"{r['HomeTeam']}-{r['AwayTeam']} biz {b1:.0f}-{b2:.0f} İddaa {i1}-{i2}")
     print(f"Sonuç deposu: kayıtlarda {len(bekleyen)} maç bekliyordu; ek yüklenen lig {len(eklenen)}; "
           + ", ".join(f"{k} {n}" for k, n in say.items()) + f"; saklanan {len(bulunan)}")
+    if SAHTE_SIFIR:
+        print("İstatistiği tutulmamış maçlar (0-0 yazılmış, boş sayıldı): " + ", ".join(f"{LIGLER.get(l_, l_)} {n}" for l_, n in SAHTE_SIFIR.most_common()))
     print("Kaynak denetimi (son 3 gün; maç, birebir aynı, toplam fark ort.): " + "; ".join(
         f"{ad} {n}/{a_}/{d / n:+.2f}" + (f" [{'; '.join(o_)}]" if o_ else "") for ad, (n, a_, d, o_) in kiyas.items()))
 
@@ -3652,7 +3680,7 @@ def hareket_sekmesi(havuz, simdi):
     for _, m, satirlar, (fark, ad_en, ref, now) in sat[:8]:
         io_ = IDDAA.get((mac_no(m), ad_en), (None,))[0]
         yon = "arttı" if fark > 0 else "düştü"
-        cumle = (f"{e(ad_en)} ihtimali %{100 * ref:.0f} → %{100 * now:.0f}: {100 * abs(fark):.0f} puan {yon} "
+        cumle = (f"{e(ad_en)} ihtimali %{100 * ref:.0f} → %{100 * now:.0f}: {max(1, abs(round(100 * now) - round(100 * ref)))} puan {yon} "
                  f"(oranı {'düşüyor' if fark > 0 else 'yükseliyor'}).")
         if io_:
             cumle += f" İddaa {io_:.2f} veriyor: 100 TL'den ortalama {100 * now * io_:.0f} TL."
@@ -6225,7 +6253,10 @@ def secim_nedeni(detay, m, s):
         satir.append(f"{isaret_(s[2] >= 0.55)} Sezon istatistiği: %{s[2] * 100:.0f} (gerçek oran verisi yok).")
     elif len(s) > 9:
         satir.append(f"Oranların gösterdiği ihtimal %{s[9] * 100:.0f}.")
-        satir.append(f"{isaret_(s[8] >= s[9] - 0.03)} Model: %{s[8] * 100:.0f}.")
+        ham_ = re.search(r"Modelin ihtimali %(\d+)", str(s[4]))
+        ek_ = (f" (ham hesap %{ham_[1]}; modelin bugün bütün maçlarda gösterdiği ortak sapma ayıklanınca %{s[8] * 100:.0f})"
+               if ham_ and abs(int(ham_[1]) - 100 * s[8]) >= 3 else "")
+        satir.append(f"{isaret_(s[8] >= s[9] - 0.03)} Model: %{s[8] * 100:.0f}{ek_}.")
         satir.append(f"{isaret_(s[6] >= s[9] - 0.05)} Sezon geçmişiyle düzeltilmiş ihtimal: %{s[6] * 100:.0f}.")
     if (len(s) > 9 or s[7]) and s[3] != "türev" and not onayli(s):
         satir.append("DİKKAT: bu seçim kontrollerin hepsinden geçmedi; oran hedefi için alındı.")
@@ -6473,7 +6504,7 @@ def benzer_rakipler(maclar, ev, dep, ad, avrupa=False):
         for takim, ic, rakip in ((ev, True, dep), (dep, False, ev)):
             if not any(x[0] == takim and x[1] == ic for x in v):
                 sat.append(f"{takim} bu sezon {'evinde' if ic else 'deplasmanda'} {rakip} seviyesinde bir rakiple "
-                           "oynamadı; bu kıyas yapılmadı.")
+                           "oynamadı, bu kıyas yapılmadı")
     return sat
 
 
@@ -8034,6 +8065,8 @@ def benim_gorusum(detay, m, s):
     ev, dep, ad = m["HomeTeam"], m["AwayTeam"], s[0]
     o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
     p = gercekci_p(s)  # kuponları kuran hesapla aynı ihtimal (tutarlılık denetimi 21.12)
+    if abs(p - s[2]) < 0.02:  # 22.12: aynı kutuda "%54" ve "%53" yan yana yazıyordu; küçük farkta kuponda yazan sayı kullanılır
+        p = s[2]
     deger = p * o
     tipik = iddaa_tipik_deger()
     if deger >= 1.02:
@@ -8140,7 +8173,7 @@ def bacak_ayrinti(detay, m, s):
     sade = sade_gerekce(detay, m, s)
     metin = (f"<div class='rozetler'>{rozet}{''.join(cip)}</div>"
              + f"<div class='neden sade'><b>Neden bu bahis?</b>"
-             + (f" <span class='tercih'>{e(dil[0].upper() + dil[1:])}.</span>" if dil else "")
+             + (f" <span class='tercih'>{e(bas_harf(dil))}.</span>" if dil else "")
              + f"<ul>{''.join(f'<li>{e(x)}</li>' for x in sade)}</ul></div>" + gorus_kutusu(detay, m, s))
     haber_ = onemli_istihbarat(m, 2)
     if haber_:
@@ -8552,7 +8585,7 @@ KENDI_BETIK = """
     r.appendChild(el('b',s[0])); r.appendChild(el('span',' · oran '+(s[4]?'≈':'')+s[1].toFixed(2)+' · tutma %'+(100*s[2]).toFixed(0)));
     r.appendChild(el('br')); r.appendChild(el('small',s[3])); r.appendChild(el('br'));
     if(s[6]) r.insertBefore(el('span',' · İddaa '+s[6].toFixed(2)),r.childNodes[2]);
-    if(s[7]){var u=el('span',' · ⚠ gerekçesiz: sistem bunu seçmez'); u.style.color='var(--kotu)'; r.insertBefore(u,r.childNodes[2])}
+    if(s[7]){var u=el('span',' · ⚠ sistem bunu seçmez'); u.style.color='var(--kotu)'; r.insertBefore(u,r.childNodes[2])}
     var b=el('button','Ekle'); b.onclick=function(){ekle(k,{ad:s[0],oran:s[1],p:s[2],tah:!!s[4],iddaa:s[6]?String(s[6]):''})};
     r.appendChild(b); d.appendChild(r);
    });
@@ -8627,6 +8660,7 @@ function digerAc(ac){var d=document.getElementById('diger'); if(!d)return; d.hid
 function temaDegis(){var h=document.documentElement, y=h.dataset.tema==='koyu'?'':'koyu'; if(y)h.dataset.tema=y; else delete h.dataset.tema;
  try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#EFE6D4';
  var cs=document.querySelector("meta[name='color-scheme']"); if(cs)cs.content=y?'dark':'only light'}
+addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.classList.contains('bacaklar')||t.closest('.kaydir,.bacaklar')||/auto|scroll/.test(getComputedStyle(t.parentElement).overflowX))return;var d=document.createElement('div');d.className='kaydir';t.parentNode.insertBefore(d,t);d.appendChild(t)})});
 function yaziBoyu(){var h=document.documentElement, y=String(((+(h.dataset.yazi||0))+1)%3); if(y!=='0')h.dataset.yazi=y; else delete h.dataset.yazi;
  try{localStorage.setItem('yazi',y==='0'?'':y)}catch(e){}}
 // kuponu kopyala ya da telefonda paylaş (WhatsApp vb.)
@@ -11264,7 +11298,7 @@ def canli_html(simdi):
     satir = "".join(
         f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
         f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):%H:%M} · dk {o['dk']}, "
-        f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(o['ad'][0].upper() + o['ad'][1:])} · İddaa <b>{o['oran']:.2f}</b> "
+        f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(bas_harf(o['ad']))} · İddaa <b>{o['oran']:.2f}</b> "
         f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small>"
         + (f"<br><small>{e(o['kadro'])}</small>" if o.get("kadro") else "") + "</li>" for o in bugun[:60])
     srp = [k for k in d.get("surpriz") or [] if k.get("gun") == gun]
@@ -11312,7 +11346,7 @@ def canli_olcum_html(k):
     sira = ("-5'ten az", "-5/-2", "-2/+2", "+2/+5", "+5/+10", "+10 üstü", "hesaba göre kârlı")
     satir = "".join(f"<tr><td>{html.escape(a)}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{y[3]:.0f}</td>"
                     f"<td>{100 * y[4] / y[0]:.0f} TL</td></tr>" for a in sira for y in [(k.get("fark") or {}).get(a)] if y and y[0])
-    bas_ = "".join(f"<tr><td>{html.escape(a[0].upper() + a[1:])}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{100 * y[4] / y[0]:.0f} TL</td></tr>"
+    bas_ = "".join(f"<tr><td>{html.escape(bas_harf(a))}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{100 * y[4] / y[0]:.0f} TL</td></tr>"
                    for a in ("favori az baskılı", "favori beklendiği gibi", "favori çok baskılı") for y in [(k.get("baski") or {}).get(a)] if y and y[0])
     bas_ = ("<div class='karne'><p><b>Favorinin baskısı veriye yansıyor mu?</b></p><p><small>Favori, gücüne göre beklenenden az ya da çok bastırıyorsa "
             "kazanması ve sıradaki golü atması İddaa'nın canlı oranının dediği kadar mı oluyor? “Tuttu” İddaa'nınkinden belirgin farklı çıkarsa "
@@ -11538,6 +11572,8 @@ h3+p{margin-top:2px}
 section p{margin:6px 0}
 small{color:var(--soluk);font-size:13px}
 table{width:100%;border-collapse:collapse;margin-top:10px}
+.kaydir{overflow-x:auto;max-width:100%}
+.bacaklar td{overflow-wrap:anywhere}
 th{font-weight:500;font-size:12px;color:var(--soluk);text-align:left}
 td,th{padding:10px 6px;border-bottom:1px solid var(--cizgi);text-align:left;vertical-align:top}
 select,input{font:inherit;font-size:16px;padding:10px 14px;border-radius:12px;border:1px solid var(--cizgi);background:var(--yuzey2);color:inherit;margin:4px 8px 4px 0;max-width:100%}
@@ -13853,8 +13889,9 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
                     f"{ozet['iddaa dışı bahis']} bahis (ikinci yarı golü, sarı kart gibi)"
                     + (f" ve bültende bulunamayan {ozet['iddaa dışı maç']} maç" if ozet["iddaa dışı maç"] else "")
                     + " kuponlara girmedi.")
-    yazi.append("Kuponlarda oranı tahmini (≈) olan en fazla 1 bahis var; o bahsi İddaa'da bulamazsan ya da oranı "
-                "değer sınırının altındaysa kuponu oynama.")
+    if any(s_[7] and (mac_no(m_), s_[0]) not in IDDAA for _, k_ in kayit for m_, s_ in (k_[2] if k_ else [])):
+        yazi.append("Kuponlarda oranı tahmini (≈) olan en fazla 1 bahis var; o bahsi İddaa'da bulamazsan ya da oranı "
+                    "değer sınırının altındaysa kuponu oynama.")
     tek = next((k for b, k in kayit if b.endswith("Az kayıplı: tek maç") and k), None)
     en_az = "-"
     if tek:
@@ -13867,7 +13904,7 @@ def gunun_yorumu(havuz, ozet, kayit, detay):
     sayilar = ((str(len(havuz)), "maç incelendi"), (pay_, "bahis şirketinin ortalama payı"),
                (en_az, "en az riskli seçimin riski"))
     return ("<section class='tabela'><h2>Günün yorumu</h2><div class='tabela-sayi'>"
-            + "".join(f"<div><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in sayilar)
+            + "".join(f"<div><b>{e(a)}</b><span>{e(b)}</span></div>" for a, b in sayilar if a != "-")
             + "</div><ul>" + "".join(f"<li>{e(x)}</li>" for x in yazi) + "</ul></section>")
 
 
@@ -17326,7 +17363,7 @@ def en_az_kaybettirenler(havuz, detay, s_bul, adet=8):
         gordum.add(a_)
         try:
             if detay is not None and (mantik_kontrolu(detay, m, s)[0] or not esikten_uzak(detay, m, s)
-                                      or not ters_dusmez(detay, m, s[0])):
+                                      or not ters_dusmez(detay, m, s[0]) or gerekcesiz_bahis(detay, m, s)):
                 continue
         except Exception:
             continue
@@ -18849,7 +18886,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612222009"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612222018"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
