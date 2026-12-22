@@ -2578,14 +2578,14 @@ def iddaa_ad_kalibrasyonu(kayit, K=30.0):
             continue
         g_ = tarih(a.split("|")[0])
         if g_:
-            sat.append((g_, a.split("|", 4)[4], min(0.97, max(0.03, kalibre_p(v[1], tablo))), v[3]))
+            sat.append((g_, a.split("|", 4)[4], min(0.97, max(0.03, kalibre_p(v[1], tablo))), v[3], a.rsplit("|", 1)[0]))
     if len(sat) < 400:
         return {}, None
     sat.sort(key=lambda z: z[0])
 
     def ogren(v):
         d = {}
-        for _, ad, p, y in v:
+        for _, ad, p, y, _m in v:
             x = d.setdefault(ad, [0, 0, 0.0])
             x[0] += 1; x[1] += y; x[2] += p
         return {ad: max(0.85, min(1.15, (t_ + K) / (e_ + K))) for ad, (n, t_, e_) in d.items() if n >= 15}
@@ -2599,9 +2599,8 @@ def iddaa_ad_kalibrasyonu(kayit, K=30.0):
     def ll(p, y):
         p = min(0.97, max(0.03, p))
         return -math.log(p if y else 1 - p)
-    l0 = sum(ll(p, y) for _, _, p, y in te)
-    l1 = sum(ll(p * c.get(ad, 1.0), y) for _, ad, p, y in te)
-    return ogren(sat), (len(eg), len(te), 1000 * (l0 - l1) / len(te), sum(ad in c for _, ad, _, _ in te))
+    frk = [(m_, ll(p, y) - ll(p * c.get(ad, 1.0), y)) for _, ad, p, y, m_ in te]
+    return ogren(sat), (len(eg), len(te), 1000 * sum(d for _, d in frk) / len(te), sum(z[1] in c for z in te), kumeli_z(frk))
 
 
 def piyasa_kalibrasyonu():
@@ -8631,16 +8630,9 @@ def kupon_listesi(havuz, detay=None):
                 if not yd or yk:
                     return s
                 g = min(1.0, sum(3 if "olbg" in str(site).lower() else 1 for _, _, site in yd) / 3)
-                # gerekçe türüne göre: hangi düşünce tarzı oranları geçiyor (21.12: "ev avantajı" 12'de 10, oranlar 6.5;
-                # "form" 12'de 8, oranlar 6.2); az veride genel üstünlüğe çekilir (80 tahminlik ön bilgi)
-                turler = {y.get("tur") for y in YORUMCU.get(mac_no(m)) or []
-                          if any(y["bahis"] == b_ and (y.get("site") or "") == site for b_, _, site in yd)}
-                tur_arti = []
-                for tr in turler:
-                    k_ = YORUMCU_KARNE.get("tur:" + str(tr))
-                    if k_ and k_[0] >= 5:
-                        tur_arti.append(max(0.0, ((k_[1] - k_[2]) + 80 * arti) / (k_[0] + 80)))
-                p2 = min(0.97, s[2] + (max(tur_arti) if tur_arti else arti) * g)
+                # 22.12 denetimi: gerekçe türüne göre ek prim kaldırıldı (12 tahminlik türlerden en iyisini seçmek tesadüfü
+                # ödüllendiriyordu); yalnız bütün tahminlerin genel üstünlüğü kullanılır
+                p2 = min(0.97, s[2] + arti * g)
                 say_ += 1
                 return s[:2] + (p2,) + s[3:6] + (min(0.97, s[6] + p2 - s[2]),) + s[7:]
             havuz = [(m, [_y(m, s) for s in sec]) for m, sec in havuz]
@@ -14505,13 +14497,27 @@ MODEL_AGIRLIK = {}  # bahis türü (korner, kart, oyuncu, takım) -> modelimizin
 MODEL_KARNE = {}
 
 
+MODEL_KALIBRE = {}  # tür -> gerçekte tutan / söylenen ihtimal (model_pazar_karnesi; az veride 1'e çekilir)
+
+
+def kumeli_z(farklar):
+    """[(maç, fark)] -> ortalama farkın z değeri; aynı maçın bahisleri birbirine bağlı olduğundan maç başına toplanır."""
+    k = {}
+    for m, d in farklar:
+        k[m] = k.get(m, 0.0) + d
+    kare = math.sqrt(sum(v * v for v in k.values()))
+    return sum(k.values()) / kare if kare else 0.0
+
+
 def harman(tur, pm, pi):
     """Modelimiz ile İddaa'nın fiyatının ağırlıklı ortalaması. Ağırlık, bu türdeki geçmiş bahislerin gerçek sonuçlarından
     öğrenilir (model_pazar_karnesi): model İddaa'dan isabetliyse artar, değilse azalır; veri azken model %35."""
     # karnesi olmayan türde modele %35 güvenilir (21.12: kart verisine dayanan modelimiz iyimser çıkmıştı; İddaa'nın
     # kendi fiyatı kanıtlanmamış modelden daha sağlam başlangıçtır); karne 100 bahse ulaşınca ağırlığı sonuçlar belirler
     w = MODEL_AGIRLIK.get(tur, 0.35)
-    return w * pm + (1 - w) * pi
+    # 22.12: oyuncu bahislerinin 95'inden %19'u tuttu; model %24, İddaa %33 diyordu. Ağırlık ayarı bunu düzeltemez
+    # (ikisi de iyimser): türün gerçek tutma oranı / söylenen ihtimal çarpanı (MODEL_KALIBRE)
+    return min(0.97, (w * pm + (1 - w) * pi) * MODEL_KALIBRE.get(tur, 1.0))
 
 
 def _model_kayit_dosyasi():
@@ -14524,6 +14530,7 @@ def model_pazar_karnesi(ham, simdi):
     ayarlanır. Kullanıcı isteği (21.12): "mantıklı olanı seç", "ders alsın"."""
     MODEL_AGIRLIK.clear()
     MODEL_KARNE.clear()
+    MODEL_KALIBRE.clear()
     try:
         kayit = json.loads(_model_kayit_dosyasi().read_text(encoding="utf-8"))
     except Exception:
@@ -14568,6 +14575,15 @@ def model_pazar_karnesi(ham, simdi):
             ort = statistics.mean(f_)
             se = statistics.pstdev(f_) / math.sqrt(len(f_)) or 1e-9
             MODEL_AGIRLIK[tur] = 0.35 + 0.1 * max(-1.5, min(4.5, ort / se))
+    for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items():
+        if n >= 30:
+            w = MODEL_AGIRLIK.get(tur, 0.35)
+            bek = w * pm_ + (1 - w) * pi_
+            on = 20 * bek / n  # 20 bahislik ön bilgi: az veride çarpan 1'e yakın kalır
+            MODEL_KALIBRE[tur] = max(0.5, min(1.05, (t_ + on) / (bek + on)))
+    if MODEL_KALIBRE:
+        print("Model pazarları ihtimal düzeltmesi (gerçek tutma / söylenen): "
+              + ", ".join(f"{k_} x{c_:.2f}" for k_, c_ in MODEL_KALIBRE.items()))
     if MODEL_KARNE:
         print("Model pazarları karnesi (sonuçlanan; tuttu, model ort., İddaa ort., 100 TL'den, model ağırlığı): " + "; ".join(
             f"{tur} {n}: %{100 * t_ / n:.0f}, model %{100 * pm_ / n:.0f}, İddaa %{100 * pi_ / n:.0f}, {100 * don / n:.0f} TL, "
@@ -15699,13 +15715,13 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         IDDAA_AD_DUZ.clear()
         c_, sin_ = iddaa_ad_kalibrasyonu(kayit)
         if sin_:
-            n_e, n_t, kaz_, kap_ = sin_
-            if kaz_ > 0:
+            n_e, n_t, kaz_, kap_, z_a = sin_
+            if z_a >= 1.64:
                 IDDAA_AD_DUZ.update(c_)
             dus_ = sorted(c_.items(), key=lambda z: z[1])
             print(f"İddaa bahis adı kalibrasyonu: eski {n_e} bahiste öğrenildi, sonraki {n_t} bahiste ({kap_} tanesi öğrenilen "
                   f"adlardan) sınandı: log-kayıp kazancı binde {kaz_:+.2f} → "
-                  + ("uygulanıyor" if kaz_ > 0 else "uygulanmıyor (sınamada işe yaramadı)")
+                  + ("uygulanıyor" if z_a >= 1.64 else f"uygulanmıyor (sınamada kanıtlanmadı, z {z_a:+.1f})")
                   + f"; {len(c_)} bahis adı; gerçekte oranından sık gelenler: "
                   + ", ".join(f"{a_} x{v_:.2f}" for a_, v_ in dus_[::-1][:8]) + "; seyrek gelenler: "
                   + ", ".join(f"{a_} x{v_:.2f}" for a_, v_ in dus_[:8]))
@@ -15723,7 +15739,7 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         # bağımsız sınama: çarpanlar yalnız arşivden (İddaa kaydını hiç görmedi); İddaa'nın fiyatına uygulanınca kayıtlı
         # bahislerde log-kayıp azalıyorsa piyasa ihtimaline de uygulanır (SKOR_R_PIYASA)
         l0_ = l1_ = 0.0
-        n_r = 0
+        n_r, frk_ = 0, []
         for a, v in kayit.items():
             r_ = SKOR_R.get(a.split("|", 4)[4])
             if r_ and v[3] is not None and v[1]:
@@ -15731,11 +15747,14 @@ def iddaa_deger(havuz, ham, klasor, simdi):
                 p1_ = min(0.97, max(0.03, v[1] * r_))
                 l0_ -= math.log(p0_ if v[3] else 1 - p0_)
                 l1_ -= math.log(p1_ if v[3] else 1 - p1_)
+                frk_.append((a.rsplit("|", 1)[0], math.log((p1_ if v[3] else 1 - p1_) / (p0_ if v[3] else 1 - p0_))))
                 n_r += 1
-        SKOR_R_PIYASA[0] = n_r >= 300 and l1_ < l0_
+        # 22.12 denetimi: kazancın artı olması yetmez, tesadüf olmadığı da görülmeli (maç bazında z >= 1.64)
+        z_r = kumeli_z(frk_)
+        SKOR_R_PIYASA[0] = n_r >= 300 and z_r >= 1.64
         if n_r:
             print(f"Skor kör noktası İddaa fiyatında ({n_r} sonuçlanan bahis, çarpanlar yalnız arşivden): log-kayıp kazancı "
-                  f"binde {1000 * (l0_ - l1_) / n_r:+.2f} → piyasa ihtimaline "
+                  f"binde {1000 * (l0_ - l1_) / n_r:+.2f} (z {z_r:+.1f}, gereken +1.64) → piyasa ihtimaline "
                   + ("uygulanıyor" if SKOR_R_PIYASA[0] else "uygulanmıyor"))
         if kn_["az"][0] + kn_["fazla"][0]:
             print("İddaa'da skor modeli kör noktası (sonuçlanan bahis, tutan, İddaa ihtimaliyle beklenen, kör nokta "
@@ -17386,7 +17405,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612211631"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220235"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

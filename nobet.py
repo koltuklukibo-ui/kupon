@@ -85,8 +85,8 @@ def firsat_kuponu(satirlar, simdi, alt=4.8, ust=7.5):
     return en, len(aday)
 
 
-def firsat_isle(durum, satirlar, simdi, ts):
-    t0 = simdi.timestamp()
+def firsat_sonuclandir(durum, t0):
+    """Açık fırsat kuponlarını İddaa'nın canlı sonuç servisinden sonuçlandırır (gece de: servis yalnız o günü tutar)."""
     liste = durum.setdefault("firsat", [])
     # sonuçlandır: maçı bitmiş olması gereken açık bacaklar varsa İddaa'nın canlı sonuç servisinden
     acik = [b for k_ in liste for b in k_["b"] if b.get("s") is None and b["bas"] < t0 - 110 * 60]
@@ -122,6 +122,17 @@ def firsat_isle(durum, satirlar, simdi, ts):
             k_["sonuc"] = ("bilinmiyor" if any(b["s"] == "bilinmiyor" or b["s"] is None for b in k_["b"]) and
                            not any(b["s"] is False for b in k_["b"]) else all(b["s"] is True for b in k_["b"]))
     durum["firsat"] = liste = [k_ for k_ in liste if k_["an"] > t0 - 120 * 86400]
+    if acik:
+        print("Fırsat kuponu sonuçları: " + " || ".join(
+            f"{k_['gun']} {k_.get('tur', '5')} oran {k_['oran']} "
+            + ("tuttu" if k_["sonuc"] is True else "tutmadı" if k_["sonuc"] is False else "bekliyor" if k_.get("sonuc") is None else "bilinmiyor")
+            + " [" + ", ".join(f"{b['mac']} {b['ad']} {b.get('skor', '?')}" for b in k_["b"]) + "]" for k_ in liste[-8:]))
+
+
+def firsat_isle(durum, satirlar, simdi, ts):
+    t0 = simdi.timestamp()
+    firsat_sonuclandir(durum, t0)
+    liste = durum["firsat"]
     for tur_, alt_, ust_, esik_, gunluk_ in FIRSAT_TURLER:
         try:
             _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunluk_)
@@ -385,6 +396,13 @@ def main():
     simdi = datetime.now(timezone.utc)
     if not 6 <= simdi.hour <= 20 and not os.environ.get("NOBET_HER_SAAT"):
         print("Oran nöbeti: gece (Türkiye saatiyle 00:00-09:00) kontrol yapılmaz; zincir sürüyor")
+        try:
+            durum = json.loads((KLASOR / "nobet_durum.json").read_text(encoding="utf-8"))
+            if any(k_.get("sonuc") is None for k_ in durum.get("firsat") or []):
+                firsat_sonuclandir(durum, simdi.timestamp())
+                kaydet(durum)
+        except Exception as h:
+            print(f"Gece sonuçlandırması yapılamadı: {type(h).__name__}: {h}")
         return
     try:
         durum = json.loads((KLASOR / "nobet_durum.json").read_text(encoding="utf-8"))
