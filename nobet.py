@@ -514,6 +514,69 @@ def kaydet(durum):
     (KLASOR / "nobet_durum.json").write_text(json.dumps(durum, ensure_ascii=False), encoding="utf-8")
 
 
+DERIN_EN_COK = 14  # her turda ayrıntısı (özel bahisler, şut, korner...) okunan en çok maç
+
+
+def _anlik(e):
+    """Maçın şu anki oranları: ana ihtimaller (1, 2, 2.5 üst) ve pazar -> oran listesi."""
+    m, ana = {}, [None, None, None]
+    for p_ in e.get("m") or []:
+        kod, sov = f"{p_.get('t')}_{p_.get('st')}", str(p_.get("sov") or "")
+        o_ = [o.get("odd") or 0 for o in p_.get("o") or []]
+        if len(o_) < 2:
+            continue
+        m[f"{kod}|{sov}"] = o_
+        if min(o_) > 1.0 and (kod == "1_1" and len(o_) == 3 or kod == "2_101" and sov == "2.5"):
+            q = [1 / x for x in o_]
+            if kod == "1_1":
+                ana[0], ana[1] = round(q[0] / sum(q), 4), round(q[2] / sum(q), 4)
+            else:
+                ana[2] = round(q[1] / sum(q), 4)
+    return ana, m
+
+
+def tazelik(durum, gelecek, ts):
+    """Kullanıcı isteği (22.12): "geç güncellediğine bak". Ana oranlar (maç sonucu ya da 2.5 üst) 1.5+ puan oynadığında hangi bahis
+    türü aynı anda oynuyor, hangisi yerinde sayıyor? Inter - Lazio'da ana oranlar gün içinde %4-5 değişti, özel bahisler hiç
+    kıpırdamadı. Geç kalan tür, haber çıkınca kısa süre ucuza oynanabilen türdür."""
+    onceki, yeni = durum.get("anlik") or {}, {}
+    say = durum.setdefault("taze", {})
+    derin = sorted((e for e in gelecek if (e.get("d") or 0) < ts + 30 * 3600), key=lambda e: -(e.get("oc") or 0))[:DERIN_EN_COK]
+    n_derin = 0
+    ayrinti = {}
+    for e in derin:
+        if (e.get("oc") or 0) < 150:
+            continue
+        try:
+            ayrinti[e.get("i")] = u.iddaa_ayrinti(e.get("i"))
+            n_derin += 1
+        except Exception:
+            pass
+    oynayan = 0
+    for e in gelecek:
+        i = str(e.get("i"))
+        ana, m = _anlik(ayrinti.get(e.get("i")) or e)
+        eski = onceki.get(i)
+        dal = [i, ana, m, ts]
+        if eski and None not in ana[:2] and None not in eski[0][:2]:
+            fark = max(abs(a - b) for a, b in zip(ana, eski[0]) if a is not None and b is not None)
+            if fark < 0.015:
+                # ana oran yerinde: karşılaştırma noktası eskisi kalır (küçük adımlar birikince de yakalansın); yeni görülen pazarlar eklenir
+                yeni[i] = [eski[0], {**{k: v for k, v in m.items() if k not in eski[1]}, **{k: v for k, v in eski[1].items() if k in m or not ayrinti.get(e.get("i"))}}, eski[2]]
+                continue
+            oynayan += 1
+            for k, v in m.items():
+                if k in eski[1] and len(eski[1][k]) == len(v):
+                    s = say.setdefault(k.split("|")[0], [0, 0])
+                    s[0] += 1
+                    s[1] += eski[1][k] == v
+        yeni[i] = [dal[1], dal[2], ts]
+    durum["anlik"] = yeni
+    if say:
+        print(f"Tazelik: bu turda ana oranı oynayan {oynayan} maç, ayrıntısı okunan {n_derin}; ana oran oynadığı halde AYNI kalan pazarlar (aynı/toplam): "
+              + ", ".join(f"{k} {b}/{a}" for k, (a, b) in sorted(say.items(), key=lambda z: -z[1][1] / max(1, z[1][0])) if a >= 3)[:1800])
+
+
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
@@ -555,6 +618,10 @@ def main():
         print("Pinnacle olay alanları: " + ", ".join(sorted(e0.keys())) + " | num_0: "
               + ", ".join(sorted(((e0.get("periods") or {}).get("num_0") or {}).keys())))
     gelecek = [e for e in iddaa if (e.get("d") or 0) > simdi.timestamp() + 300]
+    try:
+        tazelik(durum, gelecek, round(simdi.timestamp()))
+    except Exception as h:
+        print(f"Tazelik ölçülemedi: {type(h).__name__}: {h}")
     eslesme, red = esle(gelecek, olaylar, simdi)
     by_id = {e.get("i"): e for e in gelecek}
     satirlar, turev = [], []  # (getiri, ihtimal, oran, mbs, iddaa maçı, kod, çizgi, seçenek)

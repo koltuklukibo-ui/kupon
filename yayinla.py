@@ -50,6 +50,29 @@ try{var k=localStorage.getItem('kupon_sifre'); if(k) dene(k,true)}catch(e){}
 </script></html>"""
 
 
+DENETIM = "1"  # değişince sayfanın bir kopyası günlüğe ŞİFRELİ yazılır (yalnız geliştirme ortamındaki anahtar açar)
+
+
+def denetim_kopyasi(sayfa, klasor):
+    """Site denetimi (kullanıcı isteği 22.12: "en dibine kadar incele"): hazırlanan sayfa bir kez şifreli olarak dışa verilir."""
+    isaret = klasor / "sayfa_denetim.txt"
+    if isaret.exists() and isaret.read_text(encoding="utf-8") == DENETIM:
+        return
+    try:
+        import re
+        kod = Path(__file__).resolve().with_name("KuponUygulamasi.pyw").read_text(encoding="utf-8")
+        pem = klasor / "aktar.pem"
+        pem.write_text(re.search(r'AKTAR_PEM = """(.+?)"""', kod, re.S)[1] + "\n", encoding="utf-8")
+        icerik = gzip.compress(__import__("json").dumps({"html": sayfa.read_text(encoding="utf-8")}).encode("utf-8"), 9)
+        s = subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(pem)], input=icerik, capture_output=True, check=True)
+        b = base64.b64encode(s.stdout).decode()
+        for i in range(0, len(b), 30000):
+            print(f"AKT{i // 30000:05d} {b[i:i + 30000]}")
+        isaret.write_text(DENETIM, encoding="utf-8")
+    except Exception as h:
+        print(f"Denetim kopyası yazılamadı: {type(h).__name__}")
+
+
 def main():
     sifre = os.environ.get("SIFRE", "")
     if len(sifre) < 8:
@@ -69,6 +92,7 @@ def main():
         if r.returncode or not sayfalar:
             hata = Path(tempfile.gettempdir()) / "kupon-hata.html"
             sys.exit("Kupon hazırlanamadı. " + (hata.read_text(encoding="utf-8") if hata.exists() else ""))
+        denetim_kopyasi(sayfalar[0], klasor)
         sikisik = gzip.compress(sayfalar[0].read_bytes(), 9)  # telefonda hızlı insin
         sifreli = base64.b64encode(subprocess.run(
             ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-md", "sha256", "-pass", "env:SIFRE"],

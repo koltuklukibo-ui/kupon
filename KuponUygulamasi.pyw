@@ -3555,6 +3555,28 @@ def nobet_kutusu(simdi):
               "olduğuna bak. Ayrıntı ve karne: Oran hareketleri sekmesi.</small></p></section>")
 
 
+def paket_html(paket):
+    """Kullanıcı isteği (22.12): "5 oranlı kombineleri geliştir". Arşivde 70 yoğun günde aynı bütçeyle: tek 5 oranlı kupon
+    günlerin %16'sında, maçları ayrı 3 kupon %44'ünde, 4 kupon %50'sinde kârla bitti; ortalama dönüş aynı (100 TL'den ~77). Yani
+    bölmek kaybı azaltmaz, tutan günü çoğaltır. Üst üste boş gün: tek kuponda en çok 19, üçte 6. paket: [(p, oran, ad)]."""
+    if len(paket) < 2:
+        return ""
+    paket = paket[:4]
+    n, en_az_bir = len(paket), 1 - math.prod(1 - p for p, _, _ in paket)
+    if min(o for _, o, _ in paket) <= n:  # bir kupon tutunca bütçe geri gelmeli
+        return ""
+    ort = sum(p * o for p, o, _ in paket) / n
+    tl = 100 * n
+    print(f"Bölünmüş paket: {n} kupon, en az biri %{100 * en_az_bir:.0f}, tek başına en iyisi %{100 * max(p for p, _, _ in paket):.0f}")
+    return (f"<section><h2>5 oranı böl: {n} ayrı kupon</h2><p>Tek 5'lik yerine <b>aynı parayı</b> maçları birbirinden farklı {n} kupona böl. "
+            f"En az birinin tutma ihtimali <b>%{100 * en_az_bir:.0f}</b>; en iyisini tek başına oynasan %{100 * max(p for p, _, _ in paket):.0f}.</p>"
+            "<ul class='ms-liste'>" + "".join(f"<li>{html.escape(ad)} · oran <b>{o:.2f}</b> · tutma %{100 * p:.0f} · örnek 100 TL</li>" for p, o, ad in paket)
+            + f"</ul><p><small>Örnek: toplam {tl} TL ayırdıysan her kupona 100 TL. Biri tutarsa yaklaşık "
+              f"{100 * min(o for _, o, _ in paket):.0f}-{100 * max(o for _, o, _ in paket):.0f} TL döner, günü kârla kapatırsın. "
+              "Geçmişte 70 yoğun günde denendi: tek kupon günlerin %16'sında, 3'e bölünmüş hali %44'ünde kârla bitti. Ortalama dönüş "
+              f"değişmiyor (100 TL'den yaklaşık {100 * ort:.0f} TL); bu yüzden parayı artırma, yalnız böl.</small></p></section>")
+
+
 def genis_kupon_html(simdi, kayit=()):
     """Geniş havuz (22.12): sayfanın kendi kuponları yalnız ayrıntılı verisi olan liglerden kurulur (hafta içi 5-6 maç); oysa
     İddaa'da Pinnacle'la doğrulanabilen 70+ maç var. Oran nöbeti 15 dakikada bir bu maçlardan en sık tutacak 5 ve 3 oranlı
@@ -3572,6 +3594,11 @@ def genis_kupon_html(simdi, kayit=()):
                 bizde.setdefault(IDDAA_OLAY[mac_no(m)][0], set()).add(s[0])
     # 22.12: geniş havuz yalnız fiyata bakıyor; aynı sayfanın "oranı kötüye gidiyor, oynanmaz" dediği bahis burada önerilebiliyordu
     kotu_ = {(IDDAA_OLAY[mn_][0], ad_) for mn_, ad_ in HAREKET_KOTU if IDDAA_OLAY.get(mn_)}
+    paket, paket_mac = [], set()
+    for ad_, k_ in kayit:  # sayfanın kendi 5 oranlı ana kuponu da paketin bir parçası olabilir
+        if k_ and "Ana kupon" in ad_ and 4.8 <= k_[1] <= 7.5 and math.exp(k_[0]) >= 0.14 and not paket:
+            paket.append((math.exp(k_[0]), k_[1], "Ana kupon"))
+            paket_mac |= {IDDAA_OLAY[mac_no(m)][0] for m, _ in k_[2] if IDDAA_OLAY.get(mac_no(m))}
     kart, say = [], 0
     for tur_, baslik, en_cok in (("5", "Geniş havuz: 5 oranlı kombine", 3), ("3", "Geniş havuz: 2.5-3.5 oran", 2)):
         v = [k for k in (g.get("k") or {}).get(tur_) or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
@@ -3579,6 +3606,9 @@ def genis_kupon_html(simdi, kayit=()):
         for i, k in enumerate(v[:en_cok]):
             say += 1
             p = k["p"]
+            if tur_ == "5" and not {b["i"] for b in k["b"]} & paket_mac:
+                paket.append((p, k["oran"], f"{baslik}{f' ({i + 1})' if i else ''}"))
+                paket_mac |= {b["i"] for b in k["b"]}
             satir = "".join(
                 f"<tr><td>{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M}</td><td>{e(b['mac'])}</td><td class='ad'><b>{e(b['ad'])}</b>"
                 f"<br><small>tutma %{100 * b['p']:.0f}{'' if b.get('tur') == 'pinnacle' else ' (skor hesabı ve İddaa ortalaması)'}</small></td>"
@@ -3604,7 +3634,7 @@ def genis_kupon_html(simdi, kayit=()):
             f"{g.get('mac', 0)} maçından kuruldu ({datetime.fromtimestamp(g['an'], TR):%H:%M} oranlarıyla). Tek ölçü fiyat: gerçek "
             "ihtimaline göre en az pahalı bahisler birleştirildi. Sakatlık, haber ve yorum süzgeci bu maçlarda yok; oynamadan önce "
             "İddaa'daki oranın aynı olduğuna bak." + (f" Telefona gönderilenlerin karnesi: {karne}." if karne else "")
-            + "</small></p></section>" + "".join(kart))
+            + "</small></p></section>" + paket_html(paket) + "".join(kart))
 
 
 def hareket_sekmesi(havuz, simdi):
@@ -18819,7 +18849,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221955"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612222009"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
