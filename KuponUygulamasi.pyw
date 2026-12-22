@@ -2046,7 +2046,46 @@ def bahis_sonucu(ad, r):
     for isim, kosul in TUREV + [(i, k) for _, _, liste in BAHISLER for i, _, k in liste]:
         if isim == ad:
             return kosul(h, a, x, y)
-    return None
+    g_ = genel_kosul(ad)
+    return g_(h, a, x, y) if g_ else None
+
+
+_GENEL_KOSUL = {}
+
+
+def genel_kosul(ad):
+    """Listemizde olmayan ama adı açık gol bahislerinin tutma koşulu (22.12 denetimi: "Maç sonucu X ve 1.5 Üst" gibi 60 ad
+    sonuçlandırılamıyordu). Döner: koşul(h, a, x, y) ya da None; devre skoru gerekip yoksa sonuç None."""
+    if ad in _GENEL_KOSUL:
+        return _GENEL_KOSUL[ad]
+
+    def tek(b):
+        m_ = re.fullmatch(r"Maç sonucu (1|X|2)", b)
+        if m_:
+            return lambda h, a, x, y, s=m_[1]: (h > a) if s == "1" else (h == a) if s == "X" else (h < a)
+        m_ = re.fullmatch(r"(İlk yarı )?(Ev sahibi |Deplasman )?(\d+\.5) (Alt|Üst)", b)
+        if m_:
+            iy, kim, c, ust = bool(m_[1]), m_[2], float(m_[3]), m_[4] == "Üst"
+
+            def f(h, a, x, y):
+                u, v = (x, y) if iy else (h, a)
+                if u is None or v is None:
+                    return None
+                return ((u if kim == "Ev sahibi " else v if kim == "Deplasman " else u + v) > c) == ust
+            return f
+        m_ = re.fullmatch(r"Karşılıklı gol (Var|Yok)", b)
+        if m_:
+            return lambda h, a, x, y, var=m_[1] == "Var": (h > 0 and a > 0) == var
+        return (lambda h, a, x, y: h + a >= 6) if b == "Toplam gol 6 ve üzeri" else None
+    v = [tek(ad)] if tek(ad) else [tek(b) for b in ad.split(" ve ")]
+    if not v or None in v:
+        _GENEL_KOSUL[ad] = None
+    else:
+        def hepsi(h, a, x, y):
+            z = [k(h, a, x, y) for k in v]
+            return None if None in z else all(z)
+        _GENEL_KOSUL[ad] = hepsi
+    return _GENEL_KOSUL[ad]
 
 
 def korner_sonucu(ad, r):
@@ -2447,9 +2486,9 @@ def aile_duzeltmesi_ogren(gecmis, simdi):
             c = max(0.6, min(1.15, (t_ + 10 * ort) / (bek + 10 * ort)))
             # 22.12: bir haftalık şans ihtimali şişirmesin; yukarı düzeltme ancak fark tesadüf sınırını aşınca (z >= 1.64)
             # ve o zaman bile 100 bahislik ön bilgiyle, en çok x1.08 (sistem tek bahis türüne takılmasın)
-            if c > 1:
-                c = (min(1.08, (t_ + 100 * ort) / (bek + 100 * ort))
-                     if (t_ - bek) / math.sqrt(max(bek * (1 - ort), 1e-9)) >= 1.64 else 1.0)
+            # 22.12 (ikinci denetim): yukarı düzeltme bütünüyle kalktı. 50 yarı bacağı 37 tuttu diye bütün yarı bahisleri %4-6
+            # şişiriliyordu; oysa 5.065 sonuçlanan yarı bahsinde piyasa ihtimali birebir doğru (%37.7, piyasa %37.8)
+            c = min(1.0, c)
             AILE_DUZELTME[k] = (c, n, t_, bek)
     ad_ = {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}
     if AILE_DUZELTME:
@@ -2620,7 +2659,8 @@ def piyasa_kalibrasyonu():
         x = IDDAA_KARNE.get("p:" + d)
         if x and x[0] >= 60:
             n, t_, e_ = x[:3]
-            v.append((o_, (t_ + 30 * e_ / n) / (e_ + 30 * e_ / n)))
+            # 22.12: aynı maçın 50 bahsi birbirine bağlı; 30 bahislik ön bilgi çok azdı (%80+ dilimi 151 bahisle x1.04 oluyordu)
+            v.append((o_, (t_ + 600 * e_ / n) / (e_ + 600 * e_ / n)))
     return sorted(v)
 
 
@@ -3633,7 +3673,7 @@ def hareket_sekmesi(havuz, simdi):
 def bahis_kosulu(ad):
     """Bahsin skora bağlı tutma koşulu; kart, korner, şut için None."""
     return next((k for isim, k in TUREV + [(i, k) for _, _, liste in BAHISLER for i, _, k in liste]
-                 if isim == ad), None)
+                 if isim == ad), None) or genel_kosul(ad)
 
 
 def gecmis_destegi(detay, m, s):
@@ -6127,13 +6167,15 @@ def secim_nedeni(detay, m, s):
 
 
 def sadelestir(secenekler):
-    """Her tür ve oran aralığı için en yüksek ihtimalli seçenek yeterli."""
+    """Her tür ve oran aralığı için en yüksek ihtimalli ve (22.12) fiyatı en iyi (ihtimal × oran) seçenek yeterli: yalnız
+    ihtimale bakınca 2.00 oranlı %42'lik bahis 2.15 oranlı %41'liği eliyordu, oysa 5 orana ikincisiyle daha kolay çıkılır."""
     en = {}
     for s in secenekler:
-        k = (s[5], round(math.log(s[1]) * 12))
-        if k not in en or s[2] > en[k][2]:
-            en[k] = s
-    return list(en.values())
+        a = round(math.log(s[1]) * 12)
+        for k, x in (((s[5], a, 0), s[2]), ((s[5], a, 1), s[2] * s[1])):
+            if k not in en or x > en[k][0]:
+                en[k] = (x, s)
+    return list({id(s): s for _, s in en.values()}.values())
 
 
 def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None):
@@ -6146,12 +6188,12 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
         if k and len(k[2]) >= min(min_mac, len(havuz)):
             return k
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
-    Aynı türden en fazla 2 (büyük kuponda 3) bahis; 3+ maçta mümkünse bir kart bahsi."""
+    Aynı türden en fazla 2 (büyük kuponda 3) bahis."""
     sinir = 2 if max_mac <= 6 else 3
     tah_sinir = 1 if ust <= 60 else 2  # oranı tahmini (İddaa'da farklı olabilecek) bahis sayısı sınırı
     min_mac = max(2, min(min_mac, len(havuz)))  # maçın az olduğu günlerde kupon boş kalmasın
-    # hız için en umutlu 16 maç
-    havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:16]
+    # hız için en umutlu 16 maç (2-3 maçlı kuponda 30)
+    havuz = sorted(havuz, key=lambda a: -max(s[1] * s[2] for s in a[1]))[:30 if max_mac <= 3 else 16]
     durum = {(0, 0, (0, 0, 0, 0, 0, 0)): (0.0, 1.0, [])}
     for m, secenekler in havuz:
         uygun = sadelestir([s for s in secenekler if oran_min <= s[1] <= oran_max and s[2] >= p_min
@@ -6185,8 +6227,8 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
     # koşulları — hakem tutumu, hava, veri hatası — bacakları birlikte etkiler); uyan yoksa sınırsız
     lig_sinirli = [x for x in sonuc if max(Counter(m["Div"] for m, _ in x[1][2]).values(), default=0) <= 2]
     sonuc = lig_sinirli or sonuc  # İddaa MBS: bahis en az o kadar maçlı kuponda oynanır
-    if max_mac >= 3:
-        sonuc = [x for x in sonuc if x[0][KART]] or sonuc
+    # 22.12 denetimi: 3+ maçlı kuponda kart bahsi varsa kartsız birleşimler (daha sık tutsalar bile) eleniyordu. Karnede kartlı
+    # 18 tane 5+ kuponun 2'si tuttu, 7'sinde öbür bacakların hepsi tutmuştu. Artık kart bahsi ancak kuponu güçlendiriyorsa girer
     if not sonuc:
         return None
     _, oran, sec = max((v for _, v in sonuc), key=lambda v: v[0])
@@ -8953,32 +8995,55 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=1):
     return en
 
 
-ES_ISIM = {"Çifte şans X2": "Handikap (0:1) 2", "Çifte şans 1X": "Handikap (1:0) 1", "1.5 Alt": "Toplam gol 0-1"}
-ES_ISIM.update({b_: a_ for a_, b_ in list(ES_ISIM.items())})
+# 22.12: 114 maçlık bültenin bütün seçenekleri (maç başına 150+) olası bütün skorlarla karşılaştırıldı; kupona girebilen ve
+# birebir aynı skorlarda tutan adlar (ortalama / en çok oran farkı): X2 %2.9/11, 1X %2.0/6, 1.5 Alt %3.0/8, X ve KG Var %1.8/15.
+# Başka hiçbir bahis birden çok seçenekle daha ucuza kurulamıyor (kazanç %1'in altında) ve açık arbitraj yok (en düşük 1.16).
+ES_GRUP = (("Çifte şans X2", "Handikap (0:1) 2"), ("Çifte şans 1X", "Handikap (1:0) 1"), ("1.5 Alt", "Toplam gol 0-1"),
+           ("Maç sonucu X ve Karşılıklı gol Var", "Maç sonucu X ve 1.5 Üst"), ("Maç sonucu X ve 2.5 Alt", "Maç sonucu X ve 3.5 Alt"),
+           ("Maç sonucu X ve 2.5 Üst", "Maç sonucu X ve 3.5 Üst"), ("5.5 Üst", "Toplam gol 6 ve üzeri"),
+           ("Maç sonucu X ve Karşılıklı gol Yok", "Maç sonucu X ve 1.5 Alt", "0.5 Alt"))
+ES_ISIM = {a_: tuple(b_ for b_ in g_ if b_ != a_) for g_ in ES_GRUP for a_ in g_}
 ES_SAYAC = [0]
 
 
+def iddaa_oran_bul(mn, ad):
+    """Bahsin İddaa oranı ve MBS'si: eşlenmiş seçeneklerde yoksa bültenin ve maç ayrıntısının ham oranlarından."""
+    x = IDDAA.get((mn, ad))
+    if x:
+        return x
+    k_ = _iddaa_secenek(ad)
+    if not k_:
+        return None
+    sov = _sov(k_[1]) if k_[1] else ""
+    ay_ = IDDAA_AYR.get(mn) or {}
+    o = ay_.get(f"{k_[0]}|{sov}|{k_[2]}")
+    return (o, ay_.get(f"{k_[0]}|{sov}|MBS", 1) or 1) if o and o > 1.01 else None
+
+
 def es_isim(k):
-    """22.12: İddaa aynı sonucu farklı isimle farklı oranla satıyor ("Çifte şans X2" = "Handikap (0:1) 2": 132 maçın 117'sinde
-    oran farklı, 20'sinde %3'ten çok, en çok %9; "1.5 Alt" = "Toplam gol 0-1"; "Çifte şans 1X" = "Handikap (1:0) 1").
-    Kupondaki bahis, tutması birebir aynı olan yüksek oranlı isimle değiştirilir; ihtimal değişmez, oran artar."""
+    """22.12: İddaa aynı sonucu farklı isimle farklı oranla satıyor (ES_GRUP). Kupondaki bahis, tutması birebir aynı olan en
+    yüksek oranlı isimle değiştirilir; ihtimal değişmez, oran artar."""
     if not k:
         return k
     yeni, oran = [], k[1]
     for m, s in k[2]:
-        x, y = IDDAA.get((mac_no(m), s[0])), IDDAA.get((mac_no(m), ES_ISIM.get(s[0], "")))
-        if x and y and y[0] >= x[0] + 0.01 and (y[1] or 1) <= max(x[1] or 1, len(k[2])) and abs(s[1] - x[0]) < 0.005:
-            es = ES_ISIM[s[0]]
-            s2 = (es, y[0]) + tuple(s[2:4]) + ((s[4] or "") + f" İddaa'da bu bahis “{s[0]}” adıyla {x[0]:.2f}, birebir aynı sonuç “{es}” "
-                                               f"adıyla {y[0]:.2f}: yüksek oranlısı seçildi.",) + tuple(s[5:])
-            oran = oran / s[1] * y[0]
-            for kume_ in (FIYATLI,):
-                if (mac_no(m), s[0]) in kume_:
-                    kume_.add((mac_no(m), es))
-            if (s[0], s[1], round(s[2], 6)) in FIYATLI_ONAY:
-                FIYATLI_ONAY.add((es, y[0], round(s[2], 6)))
-            ES_SAYAC[0] += 1
-            s = s2
+        mn = mac_no(m)
+        x = IDDAA.get((mn, s[0]))
+        if x and abs(s[1] - x[0]) < 0.005:
+            aday = [(y[0], es, y) for es in ES_ISIM.get(s[0], ()) for y in [iddaa_oran_bul(mn, es)]
+                    if y and y[0] >= x[0] + 0.01 and (y[1] or 1) <= max(x[1] or 1, len(k[2]))]
+            if aday:
+                _, es, y = max(aday)
+                IDDAA.setdefault((mn, es), y)
+                s2 = (es, y[0]) + tuple(s[2:4]) + ((s[4] or "") + f" İddaa'da bu bahis “{s[0]}” adıyla {x[0]:.2f}, birebir aynı sonuç "
+                                                   f"“{es}” adıyla {y[0]:.2f}: yüksek oranlısı seçildi.",) + tuple(s[5:])
+                oran = oran / s[1] * y[0]
+                if (mn, s[0]) in FIYATLI:
+                    FIYATLI.add((mn, es))
+                if (s[0], s[1], round(s[2], 6)) in FIYATLI_ONAY:
+                    FIYATLI_ONAY.add((es, y[0], round(s[2], 6)))
+                ES_SAYAC[0] += 1
+                s = s2
         yeni.append((m, s))
     return (k[0], oran, yeni) + tuple(k[3:])
 
@@ -9120,9 +9185,6 @@ def kupon_listesi(havuz, detay=None):
         kullanilan = {m["HomeTeam"] for m, *_ in k[2]} if k else set()
         return [a for a in havuz if a[0]["HomeTeam"] not in kullanilan]
 
-    # önce rahat kupon (kullanıcı isteği: "düşük oran olsun, gönül rahatlığıyla oynayayım"): en sağlam bahisler onun
-    rahat = kaydet(rahat_kupon(havuz, detay))
-    deger_ = kaydet(degerli_kupon(uyumlu(bos(havuz)), detay))
     # 5+ oranlı kuponlarda her bahis tek başına tutmaya daha yakın (%55+) ve en fazla 5 maç: 5 orana az maçla ulaşmak
     # için tutması zor bahis eklenmez, çok maçla da ulaşılmaz
     # 5-10 oranlı kuponlar: maç sayısı günün seçeneklerine göre en sık tutacak şekilde seçilir (genelde 3)
@@ -9160,7 +9222,11 @@ def kupon_listesi(havuz, detay=None):
     if ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon yapısı: {len(ana[2])} maç, oran {ana[1]:.2f}, tutma %{100 * math.exp(ana[0]):.1f}"
               + (f" (eski süzgeçle {len(eski_[2])} maç, oran {eski_[1]:.2f}, %{100 * math.exp(eski_[0]):.1f})" if eski_ else " (eski süzgeçle kurulamıyordu)"))
-    dengeli = kaydet(en_iyi_yapi(bos(ana_havuz), 2.5, 3.5))
+    # 22.12: rahat ve değer kuponu ana kupondan önce kurulup maçları alıyordu; 5 oranlı kombine kalan maçlara kalıyordu.
+    # Artık ilk seçim hakkı ana kuponun, sonra rahat kupon (kullanıcı isteği 20.12: "gönül rahatlığıyla oynayayım")
+    rahat = kaydet(rahat_kupon(uyumlu(bos(havuz)), detay))
+    deger_ = kaydet(degerli_kupon(uyumlu(bos(havuz)), detay))
+    dengeli = kaydet(en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5))
     # Yorumcu kuponu (21.12): kayıtlarımızda oranları geçen tek bilgi kaynağı maç önü yorumcuları (216 tahminde 120
     # tuttu, oranlar 110 bekliyordu). Yalnız yorumcuların desteklediği, karşı yorumu olmayan bahislerden 2-3 bacak.
     yorumcu_k = None
@@ -14407,7 +14473,10 @@ def taze_oranlar(havuz, detay):
 
 HAREKET_DUZ = {}  # (maç no, bahis) -> (bayat ihtimal, güncel ihtimal): İddaa'nın oran hareketiyle güncellenenler
 HAREKET_DUZ_DURUM = {"acik": True, "n": 0, "mac": 0, "z": 0.0}
-HAREKET_KATSAYI = 0.95
+# 22.12 (ikinci ölçüm): yavaş oran değiştiren şirketlerde hareketin bir kısmı kapanışta bile eksik kalıyor (31 bin maç, piyasa
+# ortalaması: maç sonucunda +0.20 ±0.08, 2.5 alt/üstte +0.34 ±0.11, 5 sezonun 5'inde artı; hızlı şirketlerde sıfır). İddaa
+# yavaş taraftan (oranını ötekilerin 2/3'ü kadar oynatıyor; kendi kayıtlarında +1.3 ±1.0): katsayı 0.95 -> 1.2
+HAREKET_KATSAYI = 1.2
 
 
 def _lojit(p):
@@ -18103,7 +18172,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221348"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221442"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
