@@ -2739,6 +2739,47 @@ def iddaa_sonucu_tamamla(gun, ev, dep, r):
     return yeni
 
 
+ESPN_DEVRE_LIG = {"E0": "eng.1", "E1": "eng.2", "E2": "eng.3", "E3": "eng.4", "E4": "eng.5", "SP1": "esp.1", "SP2": "esp.2",
+                  "I1": "ita.1", "I2": "ita.2", "D1": "ger.1", "D2": "ger.2", "F1": "fra.1", "F2": "fra.2", "T1": "tur.1",
+                  "N1": "ned.1", "N2": "ned.2", "P1": "por.1", "B1": "bel.1", "G1": "gre.1", "SC0": "sco.1", "JP": "jpn.1",
+                  "UCL": "uefa.champions", "UEL": "uefa.europa", "UECL": "uefa.europa.conf"}
+_ESPN_GUN = {}
+
+
+def espn_sonucu_tamamla(lig, gun, ev, dep, r):
+    """Devre skorunu ESPN'in gol dakikalarından tamamlar (İddaa servisi yalnız son birkaç günü tutuyor). Gollerin
+    toplamı maç sonucuna eşit çıkmazsa (eksik ya da hatalı kayıt) kullanılmaz."""
+    kod = ESPN_DEVRE_LIG.get(lig)
+    fh, fa = sayi((r or {}).get("FTHG")), sayi((r or {}).get("FTAG"))
+    if not kod or fh is None or fa is None:
+        return None
+    for g_ in (gun, gun - timedelta(days=1), gun + timedelta(days=1)):
+        a_ = (kod, g_)
+        if a_ not in _ESPN_GUN:
+            _ESPN_GUN[a_] = (_espn_al(kod, f"scoreboard?dates={g_:%Y%m%d}") or {}).get("events") or []
+        for e in _ESPN_GUN[a_]:
+            y = (e.get("competitions") or [{}])[0]
+            kim = {k.get("homeAway"): k for k in y.get("competitors") or []}
+            if len(kim) != 2 or (sayi(kim["home"].get("score")), sayi(kim["away"].get("score"))) != (fh, fa):
+                continue
+            ad = lambda k: (kim[k].get("team") or {}).get("displayName") or ""
+            b1, b2 = _benzerlik(ad("home"), ev), _benzerlik(ad("away"), dep)
+            if not (max(b1, b2) >= 0.8 or min(b1, b2) >= 0.45):
+                continue
+            kid = {str((kim[k].get("team") or {}).get("id")): k for k in kim}
+            tum, devre = Counter(), Counter()
+            for d in y.get("details") or []:
+                if d.get("scoringPlay") and not d.get("shootout"):
+                    k = kid.get(str((d.get("team") or {}).get("id")))
+                    dk = re.match(r"(\d+)", str((d.get("clock") or {}).get("displayValue") or ""))
+                    if k and dk:
+                        tum[k] += 1
+                        devre[k] += int(dk[1]) <= 45
+            if (tum["home"], tum["away"]) == (fh, fa):
+                return dict(r, HTHG=devre["home"], HTAG=devre["away"])
+    return None
+
+
 def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
     """Geçmiş kuponları okur, günün kuponlarını ekler (ilk hali değişmez), sonuçlanan bahislerin sonucunu ve
     yatanların nedenini yazar, kaydeder. Dönüş: geçmiş sözlüğü ya da None."""
@@ -2797,6 +2838,9 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
                 try:
                     r2 = iddaa_sonucu_tamamla(gun, b["ev"], b["dep"], r)
                     x = bahis_sonucu(b["ad"], r2) if r2 else None
+                    if x is None and r and "korner" not in b["ad"].lower() and gun < simdi.date():
+                        r2 = espn_sonucu_tamamla(b["lig"], gun, b["ev"], b["dep"], r)
+                        x = bahis_sonucu(b["ad"], r2) if r2 else None
                 except Exception as h:
                     print(f"İddaa'dan sonuç tamamlanamadı: {type(h).__name__}: {h}")
                     continue
@@ -2812,7 +2856,7 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
                     except Exception:
                         b["neden"] = None
         if say_ or kalan_:
-            print(f"Eksik sonuçlar İddaa'dan tamamlandı: {say_} bacak; hâlâ bilinmeyen {len(kalan_)}: " + ", ".join(kalan_[:12]))
+            print(f"Eksik sonuçlar İddaa ve ESPN'den tamamlandı: {say_} bacak; hâlâ bilinmeyen {len(kalan_)}: " + ", ".join(kalan_[:12]))
         try:
             ders_cikar(gecmis, simdi)
         except Exception as h:
@@ -17498,7 +17542,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220337"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220344"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
