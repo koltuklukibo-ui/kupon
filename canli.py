@@ -188,22 +188,24 @@ def ad_kodlari(ad):
 
 
 def oyuncu_deposu():
-    """Açık veri setinden (Transfermarkt, CC0; haftada bir) oyuncuların piyasa değeri: {"kulup": {no: [ad, en değerli 11 toplamı]},
-    "oyuncu": {kod: [[kulüp no, değer (100 bin avro)]]}}. İndirilemezse eskisiyle, o da yoksa boş devam eder."""
+    """Açık veri setinden (Transfermarkt, CC0) oyuncuların piyasa değeri: {"kulup": {no: [ad, en değerli 14 oyuncunun değerleri]},
+    "oyuncu": {kod: [[kulüp no, değer (100 bin avro)]]}}. Veri seti Haziran 2026'dan beri yenilenmedi: yaz transferlerini kulüp eşlemesi
+    (kadronun çoğunluğu) ve tek adaylı ad eşlemesi karşılar. İndirilemezse eskisiyle, o da yoksa boş devam eder."""
     if _DEPO:
         return _DEPO
     try:
         d = json.loads(OYUNCU.read_text(encoding="utf-8"))
     except Exception:
         d = {}
-    if not d or time.time() - d.get("t", 0) > 7 * 86400:
+    if not d.get("kulup") or time.time() - d.get("t", 0) > 7 * 86400:
         try:
             istek = urllib.request.Request(u.TM_VERI + "players.csv.gz", headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
             with urllib.request.urlopen(istek, timeout=180) as r:
                 ham = r.read()
-            yil = datetime.now(TR).year - (0 if datetime.now(TR).month >= 7 else 1)
             kulup, oyuncu = {}, {}
-            for x in csv.DictReader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(ham)), encoding="utf-8", errors="replace")):
+            satir = list(csv.DictReader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(ham)), encoding="utf-8", errors="replace")))
+            yil = max((int(x["last_season"]) for x in satir if (x.get("last_season") or "").isdigit()), default=0)
+            for x in satir:
                 try:
                     if int(x.get("last_season") or 0) < yil or not x.get("market_value_in_eur"):
                         continue
@@ -214,7 +216,7 @@ def oyuncu_deposu():
                 kulup.setdefault(no, [x.get("current_club_name") or "", []])[1].append(v)
                 for k in ad_kodlari(x.get("name")):
                     oyuncu.setdefault(k, []).append([no, v])
-            d = {"t": time.time(), "kulup": {a_: [ad, sum(sorted(v)[-11:])] for a_, (ad, v) in kulup.items() if len(v) >= 14}, "oyuncu": oyuncu}
+            d = {"t": time.time(), "kulup": {a_: [ad, sorted(v, reverse=True)[:14]] for a_, (ad, v) in kulup.items() if len(v) >= 14}, "oyuncu": oyuncu}
             OYUNCU.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
             print(f"Oyuncu değerleri: {len(d['kulup'])} kulüp, {len(oyuncu)} ad kodu")
         except Exception as h:
@@ -233,14 +235,18 @@ def kulup_degeri(ps):
     if not say:
         return None
     no = max(say, key=say.get)
-    if say[no] < 7 or no not in depo["kulup"]:
+    if say[no] < 6 or no not in depo["kulup"]:
         return None
-    v = {}
+    v, yeni = {}, []
     for x in ps:
-        d_ = [d for k in ad_kodlari(x.get("n")) for n_, d in depo["oyuncu"].get(k, []) if n_ == no]
+        ad_ = {(n_, d) for k in ad_kodlari(x.get("n")) for n_, d in depo["oyuncu"].get(k, [])}
+        d_ = [d for n_, d in ad_ if n_ == no]
         if d_:
             v[x.get("n")] = max(d_)
-    return depo["kulup"][no][0], v, depo["kulup"][no][1]
+        elif len(ad_) == 1:  # yazın gelen oyuncu: veri setinde eski kulübünde
+            v[x.get("n")] = next(iter(ad_))[1]
+            yeni.append(v[x.get("n")])
+    return depo["kulup"][no][0], v, sum(sorted(depo["kulup"][no][1] + yeni)[-11:])
 
 
 def kadro_oku(kid, mpi):
@@ -282,7 +288,7 @@ def kadro_oku(kid, mpi):
             if y["n"] in deg and s.get("n") in deg:
                 kal += max(-2.5, min(2.5, math.log(max(1, deg[y["n"]])) - math.log(max(1, deg[s["n"]]))))
             giren.append((int(s.get("m") or 0), y["n"], y.get("p") or "", s.get("n") or ""))
-        sonuc.append({"kulup": kd[0] if kd else None, "pay": pay, "hu": max(-2, min(3, hu)), "de": max(-2, min(3, de)), "kal": kal,
+        sonuc.append({"ilk": [y["n"] for y in ilk], "kulup": kd[0] if kd else None, "pay": pay, "hu": max(-2, min(3, hu)), "de": max(-2, min(3, de)), "kal": kal,
                       "giren": sorted(giren)})
     _KADRO[kid] = (time.time(), sonuc)
     return sonuc
@@ -296,13 +302,37 @@ def kadro_carpani(kd, dk):
     return tuple(max(0.85, min(1.18, math.exp(0.0429 * k["hu"] - 0.0321 * k["de"] + 0.0093 * max(-4, min(4, k["kal"]))))) for k in kd)
 
 
+def kadro_gecmisi(durum, kid, kd, adlar):
+    """Her takımın gördüğümüz ilk 11'leri (son 15 maç). 4+ maçtan sonra "alışılmış 11'den kaç kişi sahada" (rotasyonun asıl ölçüsü)
+    hesaplanır: k["bilinen"] = (sahadaki alışılmış oyuncu, görülen maç)."""
+    g = durum.setdefault("kadro_g", {})
+    for k, ad in zip(kd, adlar):
+        v = g.setdefault(ad, [])
+        once = [x for x in v if x[0] != kid]
+        if len(once) >= 4:
+            say = Counter(o for x in once for o in x[1])
+            k["bilinen"] = (len(set(k["ilk"]) & {o for o, _ in say.most_common(11)}), len(once))
+        if len(once) == len(v):
+            v.append([kid, k["ilk"], round(time.time())])
+            del v[:-15]
+
+
+def yedek_agirlikli(k):
+    """İlk 11 takımın alışılmış 11'inden çok farklı mı: görülen maçlara göre en çok 5 kişi aynı, ya da değeri yarısının altında."""
+    if k.get("bilinen"):
+        return k["bilinen"][0] <= 5
+    return k.get("pay") is not None and k["pay"] < 0.5
+
+
 def kadro_yazisi(kd, ev, dep):
     if not kd:
         return ""
     v = []
     for k, ad in zip(kd, (ev, dep)):
-        s = (f"{ad} ilk 11'inin değeri, takımın en değerli 11'ine göre %{100 * min(1, k['pay']):.0f}" + (" (yedek ağırlıklı)" if k["pay"] < 0.5 else "")
+        s = (f"{ad} ilk 11'inin değeri, takımın en değerli 11'ine göre %{100 * min(1, k['pay']):.0f}" + (" (yedek ağırlıklı)" if yedek_agirlikli(k) else "")
              if k["pay"] is not None else f"{ad} ilk 11'i açıklandı, oyuncu değeri verisi yok")
+        if k.get("bilinen"):
+            s += f"; alışılmış 11'inden {k['bilinen'][0]} kişi sahada"
         if k["giren"]:
             s += "; giren: " + ", ".join(f"{m_}' {g_} ({c_} çıktı)" for m_, g_, _, c_ in k["giren"][-3:])
         v.append(s)
@@ -738,6 +768,8 @@ def dongu(durum, simdi, konu):
         kart_var = all("rc" in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
         try:
             kd = kadro_oku(kid, mp)
+            if kd:
+                kadro_gecmisi(durum, kid, kd, (e.get("hn"), e.get("an")))
         except Exception as h_:
             kd = None
             print(f"Kadro okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
@@ -756,10 +788,10 @@ def dongu(durum, simdi, konu):
             sayac["kart bilgisi yok"] += 1
             continue  # bu sağlayıcı kırmızı kartı yazmıyor; kart hızı x0.5/x1.7 değiştirir, bilmeden öneri verilmez
         # kupa maçı (kullanıcı şartı 22.12): kadro kalitesi bilinmeden öneri yok
-        if kupa and not (kd and any(k_["pay"] is not None for k_ in kd)):
+        if kupa and not (kd and any(k_["pay"] is not None or k_.get("bilinen") for k_ in kd)):
             sayac["kupa, kadro kalitesi bilinmiyor"] += 1
             continue
-        rotasyon = [bool(kd and k_["pay"] is not None and k_["pay"] < 0.5) for k_ in (kd or ({}, {}))]
+        rotasyon = [yedek_agirlikli(k_) for k_ in (kd or ({}, {}))]
         if any(rotasyon) and (bilgi.get("d") or 0) - (bilgi.get("t") or 0) > 3000:
             sayac["oran kadrodan önce"] += 1
             continue  # maç öncesi oran ilk 11'ler açıklanmadan alınmış: yedek ağırlıklı takımın gücü bilinmiyor
@@ -1042,6 +1074,7 @@ def main():
         # sonuçlanan öneri 400 gün kalır (22.12'ye dek 3 günde siliniyordu, karne her 3 günde sıfırlanıyordu)
         durum["oneriler"] = [o for o in durum.get("oneriler", []) if o["t"] >= (sinir if o.get("sonuc") is None else
                                                                                 simdi.timestamp() - 400 * 86400)]
+        durum["kadro_g"] = {a_: v for a_, v in durum.get("kadro_g", {}).items() if v and v[-1][2] >= simdi.timestamp() - 120 * 86400}
         durum["surpriz"] = [k for k in durum.get("surpriz", []) if k["t"] >= simdi.timestamp() - 400 * 86400]
         durum["son_skor"] = {k: v for k, v in durum.get("son_skor", {}).items() if v[3] >= sinir}
         durum["gonderilen"] = {k: v for k, v in durum.get("gonderilen", {}).items() if v >= sinir}

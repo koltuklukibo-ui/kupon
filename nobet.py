@@ -671,8 +671,8 @@ def main():
                 gonderilen[k] = [round(g, 4), ts]
                 durum["uyarilar"].append(kayit)
         print("Uyarı: " + " | ".join(t for _, _, t, _ in yeni[:5]))
-    if durum.get("kadro_tani") != 1:  # bir kez: canlı nöbetin kadro okuyucusunu gerçek veriyle dene
-        durum["kadro_tani"] = 1
+    if durum.get("kadro_tani") != 2:  # bir kez: canlı nöbetin kadro okuyucusunu gerçek veriyle dene
+        durum["kadro_tani"] = 2
         try:
             L_ = SourceFileLoader("canli_tani", str(KOK / "canli.py"))
             c_ = module_from_spec(spec_from_loader("canli_tani", L_))
