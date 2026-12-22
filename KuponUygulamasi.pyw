@@ -2827,29 +2827,33 @@ def sonuc_deposu_kur(ham, sezon, klasor, simdi):
     SONUC_HAM.clear()
     if klasor:
         return
-    bekleyen = _bekleyen_kayitlar(simdi)
     dosya = veri_klasoru() / "devre_tamam.json"
     try:
         bulunan = json.loads(dosya.read_text(encoding="utf-8"))
     except Exception:
         bulunan = {}
-    alanlar = ("FTHG", "FTAG", "HTHG", "HTAG", "HC", "AC", "HC1", "AC1")
-    eklenen = []
-    sahte = [a_ for a_, x in bulunan.items() if "HC" in x and not x["HC"] + (x.get("AC") or 0)]
-    for a_ in sahte:  # ilk sürümde saklanan sahte 0-0 kornerler silinir; onlarla sonuçlanan korner bahisleri yeniden açılır
-        for k in ("HC", "AC", "HC1", "AC1"):
-            bulunan[a_].pop(k, None)
-    if sahte:
+    if bulunan and not (veri_klasoru() / "korner_temiz.txt").exists():
+        # bir kez (22.12): İddaa'nın korner tutmadığı maçlara yazdığı 0-0 ilk yarı korneri gerçek sanılıp saklanmıştı.
+        # O maçlar silinip yeniden sorulur, o maçların korner bahisleri yeniden sonuçlandırılır
+        sahte = {a_ for a_, x in bulunan.items() if x.get("HC1") == 0 and x.get("AC1") == 0 or x.get("HC") == 0 and x.get("AC") == 0}
+        n_ = 0
         try:
             mp = json.loads((veri_klasoru() / "model_pazar.json").read_text(encoding="utf-8"))
-            n_ = 0
             for a_, x in mp.items():
-                if x[5] == "korner" and x[4] is not None:
+                gun, lig, ev, dep, _ = a_.split("|", 4)
+                if x[5] == "korner" and x[4] is not None and tarih(gun) and f"{lig}|{tarih(gun):%Y-%m-%d}|{ev}|{dep}" in sahte:
                     x[4], n_ = None, n_ + 1
             (veri_klasoru() / "model_pazar.json").write_text(json.dumps(mp, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-            print(f"Sahte korner temizliği: {len(sahte)} maçın 0-0 korneri silindi, {n_} korner bahsi yeniden sonuçlandırılacak")
+            for a_ in sahte:
+                for k in ("HC1", "AC1") + (("HC", "AC") if not bulunan[a_].get("HC") and not bulunan[a_].get("AC") else ()):
+                    bulunan[a_].pop(k, None)
+            (veri_klasoru() / "korner_temiz.txt").write_text("1", encoding="utf-8")
+            print(f"Sahte korner temizliği: {len(sahte)} maçın 0-0 korneri silindi, {n_} korner bahsi yeniden açıldı")
         except Exception as h:
             print(f"Sahte korner temizliği yapılamadı: {type(h).__name__}: {h}")
+    bekleyen = _bekleyen_kayitlar(simdi)
+    alanlar = ("FTHG", "FTAG", "HTHG", "HTAG", "HC", "AC", "HC1", "AC1")
+    eklenen = []
     for lig in sorted({x[0] for x in bekleyen} | {a_.split("|")[0] for a_ in bulunan}):
         v = ham.get(lig)
         if v is None:
@@ -17724,7 +17728,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220411"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220416"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
