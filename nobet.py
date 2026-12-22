@@ -90,41 +90,49 @@ def firsat_sonuclandir(durum, t0):
     liste = durum.setdefault("firsat", [])
     # sonuçlandır: maçı bitmiş olması gereken açık bacaklar varsa İddaa'nın canlı sonuç servisinden
     acik = [b for k_ in liste for b in k_["b"] if b.get("s") is None and b["bas"] < t0 - 110 * 60]
-    if acik:
+    # servis varsayılan olarak yalnız içinde bulunulan günü verir: her bacak kendi gününün listesinde aranır
+    for ymd in sorted({f"{datetime.fromtimestamp(b['bas'], timezone.utc).astimezone(u.TR):%Y%m%d}" for b in acik}):
         try:
-            istek = urllib.request.Request(SKOR, headers={"Accept": "application/json",
-                                                          "User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+            istek = urllib.request.Request(f"{SKOR}&date={ymd}", headers={"Accept": "application/json",
+                                                                          "User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
             with urllib.request.urlopen(istek, timeout=30) as r:
                 d = json.loads(r.read()).get("data") or {}
-            biten = {}
-            ol = d.get("events") or []
-            ol = ol if isinstance(ol, list) else list(ol.values())
-            harita = {str(x.get("eventId")): str(x.get("mapId") or "") for x in ol if isinstance(x, dict)}
-            for k, sc in (d.get("sc") or {}).items():
-                ht, at = (sc or {}).get("ht") or {}, (sc or {}).get("at") or {}
-                if (sc or {}).get("s") is not None and int(sc.get("s") or 0) >= 6 and ht.get("c") is not None and at.get("c") is not None:
-                    v = (int(ht["c"]), int(at["c"]),
-                         (int(ht["co"]) + int(at["co"])) if ht.get("co") is not None and at.get("co") is not None else None)
-                    biten[str(k)] = v
-                    if harita.get(str(k)):
-                        biten[harita[str(k)]] = v
-            for b in acik:
-                v = biten.get(str(b["i"])) or biten.get(str(b.get("mpi") or "-"))
+        except Exception as h:
+            print(f"Fırsat kuponu sonuçları okunamadı ({ymd}): {type(h).__name__}")
+            continue
+        ol = d.get("events") or []
+        ol = [x for x in (ol if isinstance(ol, list) else ol.values()) if isinstance(x, dict)]
+        harita = {str(x.get("eventId")): x for x in ol}
+        biten = {}
+        for k, sc in (d.get("sc") or {}).items():
+            ht, at = (sc or {}).get("ht") or {}, (sc or {}).get("at") or {}
+            if int((sc or {}).get("s") or 0) >= 6 and ht.get("c") is not None and at.get("c") is not None:
+                v = (int(ht["c"]), int(at["c"]),
+                     (int(ht["co"]) + int(at["co"])) if ht.get("co") is not None and at.get("co") is not None else None)
+                x = harita.get(str(k)) or {}
+                for a_ in (str(k), str(x.get("mapId") or ""), f"{x.get('homeTeam')} - {x.get('awayTeam')}"):
+                    if a_:
+                        biten[a_] = v
+        for b in acik:
+            if b.get("s") is None:
+                v = biten.get(str(b["i"])) or biten.get(str(b.get("mpi") or "-")) or biten.get(b["mac"])
                 if v:
                     b["s"] = _sonuc(b["kod"], b["sov"], b["n"], v[0], v[1], v[2])
                     b["skor"] = f"{v[0]}-{v[1]}"
-                elif b["bas"] < t0 - 30 * 3600:
-                    b["s"] = "bilinmiyor"
-        except Exception as h:
-            print(f"Fırsat kuponu sonuçları okunamadı: {type(h).__name__}")
+        print(f"Sonuç servisi {ymd}: {len(ol)} maç, {len(d.get('sc') or {})} skor, biten {len(biten)} anahtar")
+    for b in acik:
+        if b.get("s") is None and b["bas"] < t0 - 72 * 3600:
+            b["s"] = "bilinmiyor"
     for k_ in liste:
-        if k_.get("sonuc") is None and all(b.get("s") is not None for b in k_["b"]):
+        if k_.get("sonuc") is None and any(b.get("s") is False for b in k_["b"]):
+            k_["sonuc"] = False  # tek bacak yattıysa kupon yatmıştır, öbürleri beklenmez
+        elif k_.get("sonuc") is None and all(b.get("s") is not None for b in k_["b"]):
             k_["sonuc"] = ("bilinmiyor" if any(b["s"] == "bilinmiyor" or b["s"] is None for b in k_["b"]) and
                            not any(b["s"] is False for b in k_["b"]) else all(b["s"] is True for b in k_["b"]))
     durum["firsat"] = liste = [k_ for k_ in liste if k_["an"] > t0 - 120 * 86400]
     if acik:
         print("Fırsat kuponu sonuçları: " + " || ".join(
-            f"{k_['gun']} {k_.get('tur', '5')} oran {k_['oran']} "
+            f"{k_['gun']} ({k_.get('tur', '5')} oran grubu) {k_['oran']} "
             + ("tuttu" if k_["sonuc"] is True else "tutmadı" if k_["sonuc"] is False else "bekliyor" if k_.get("sonuc") is None else "bilinmiyor")
             + " [" + ", ".join(f"{b['mac']} {b['ad']} {b.get('skor', '?')}" for b in k_["b"]) + "]" for k_ in liste[-8:]))
 
