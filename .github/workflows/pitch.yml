@@ -1,0 +1,35 @@
+name: PitchAPI verisi
+on:
+  workflow_dispatch:
+    inputs:
+      is:
+        description: "tani ya da indir"
+        default: "tani"
+permissions:
+  contents: read
+concurrency:
+  group: pitch
+jobs:
+  pitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Önceki kaydı geri yükle
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponPitch
+          key: pitch-veri-${{ github.run_id }}
+          restore-keys: pitch-veri-
+      - name: Veriyi al
+        env:
+          PITCH_ANAHTAR: ${{ secrets.PITCH_ANAHTAR }}
+          IS: ${{ inputs.is || 'tani' }}
+        run: python3 pitch.py "$IS"
+      - name: Kaydı sakla
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponPitch
+          key: pitch-veri-${{ github.run_id }}-${{ github.run_attempt }}
