@@ -2737,6 +2737,9 @@ def iddaa_sonucu_tamamla(gun, ev, dep, r):
     if not en:
         return None
     ht, at = en
+    if not (ht.get("co") or 0) + (at.get("co") or 0):
+        # İddaa korner tutmadığı liglerde 0-0 yazıyor (22.12: Barnsley 7-5 Huddersfield maçında 0-0): sayı değil, veri yok
+        ht, at = ({k: v for k, v in x.items() if k not in ("co", "hco")} for x in (ht, at))
     yeni = dict(r or {"HomeTeam": ev, "AwayTeam": dep, "Date": f"{gun:%d/%m/%Y}"})
     for alan, x, k in (("FTHG", ht, "r"), ("FTAG", at, "r"), ("HTHG", ht, "ht"), ("HTAG", at, "ht"), ("HC", ht, "co"),
                        ("AC", at, "co"), ("HC1", ht, "hco"), ("AC1", at, "hco")):
@@ -2832,6 +2835,21 @@ def sonuc_deposu_kur(ham, sezon, klasor, simdi):
         bulunan = {}
     alanlar = ("FTHG", "FTAG", "HTHG", "HTAG", "HC", "AC", "HC1", "AC1")
     eklenen = []
+    sahte = [a_ for a_, x in bulunan.items() if "HC" in x and not x["HC"] + (x.get("AC") or 0)]
+    for a_ in sahte:  # ilk sürümde saklanan sahte 0-0 kornerler silinir; onlarla sonuçlanan korner bahisleri yeniden açılır
+        for k in ("HC", "AC", "HC1", "AC1"):
+            bulunan[a_].pop(k, None)
+    if sahte:
+        try:
+            mp = json.loads((veri_klasoru() / "model_pazar.json").read_text(encoding="utf-8"))
+            n_ = 0
+            for a_, x in mp.items():
+                if x[5] == "korner" and x[4] is not None:
+                    x[4], n_ = None, n_ + 1
+            (veri_klasoru() / "model_pazar.json").write_text(json.dumps(mp, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            print(f"Sahte korner temizliği: {len(sahte)} maçın 0-0 korneri silindi, {n_} korner bahsi yeniden sonuçlandırılacak")
+        except Exception as h:
+            print(f"Sahte korner temizliği yapılamadı: {type(h).__name__}: {h}")
     for lig in sorted({x[0] for x in bekleyen} | {a_.split("|")[0] for a_ in bulunan}):
         v = ham.get(lig)
         if v is None:
@@ -3005,6 +3023,12 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
     return gecmis
 
 
+def bacak_beklenen(b):
+    """Bacağın seçilirken söylenen ihtimali; 17.12'den önce kaydedilmemişti (0 sayılıp "beklenen"i düşürüyordu): o zaman
+    İddaa oranının tipik payı ayıklanmış karşılığı (0.86 / oran)."""
+    return b.get("p") or min(0.97, 0.86 / (b.get("oran") or 2.0))
+
+
 def takip(kayit, ham, sezon, klasor, simdi):
     """Günün kuponlarını saklar (ilk hali değişmez), eskilerin sonucunu ve yatanların nedenini yazar; HTML döndürür."""
     gecmis = gecmisi_guncelle(kayit, ham, sezon, klasor, simdi)
@@ -3100,7 +3124,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
     if not klasor:  # günlüğe karne özeti (yalnız bilgi; seçimi değiştirmez)
         try:
             kup = [(k, adil(k)) for k in gecmis.values() if adil(k) is not None]
-            bek = [math.prod(b.get("p") or 0 for b in k["maclar"]) for k, _ in kup]
+            bek = [math.prod(bacak_beklenen(b) for b in k["maclar"]) for k, _ in kup]
             print(f"Kupon karnesi: sonuçlanan {len(kup)} kupon, tutan {sum(d for _, d in kup)}"
                   + (f", ihtimallere göre beklenen {sum(bek):.1f}" if bek and all(bek) else "")
                   + "; oran dilimine göre: " + ", ".join(
@@ -3115,7 +3139,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                 v_ = tur_.setdefault(b_, [0, 0, 0.0])
                 v_[0] += 1
                 v_[1] += d_
-                v_[2] += math.prod(b.get("p") or 0 for b in k_["maclar"])
+                v_[2] += math.prod(bacak_beklenen(b) for b in k_["maclar"])
             for hedef_ in ("Ana kupon", "İkinci kupon", "Yüksek oranlı kupon", "Değer kuponu", "Rahat kupon"):
                 sat_ = []
                 for an_, k_ in sorted(gecmis.items(), key=lambda z: z[0]):
@@ -3132,7 +3156,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
                                                         for a_, (n_, t_, e_) in sorted(tur_.items(), key=lambda z: -z[1][0])))
             if tum_:
                 print("Bacak karnesi (son 60 gün): " + "; ".join(
-                    f"{a_} {sum(bool(b['sonuc']) for b in v_)}/{len(v_)} (beklenen %{100 * sum(b.get('p') or 0 for b in v_) / len(v_):.0f})"
+                    f"{a_} {sum(bool(b['sonuc']) for b in v_)}/{len(v_)} (beklenen %{100 * sum(bacak_beklenen(b) for b in v_) / len(v_):.0f})"
                     for a_, v_ in sorted(grup_.items(), key=lambda z: -len(z[1]))))
             if yatan:
                 print("Tutmayanların nedeni: " + ", ".join(f"{t} {n}" for t, n in Counter(b["neden"][0] for b in yatan).most_common()))
@@ -17700,7 +17724,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220406"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220411"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
