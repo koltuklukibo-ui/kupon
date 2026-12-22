@@ -8952,6 +8952,36 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=1):
     return en
 
 
+ES_ISIM = {"Çifte şans X2": "Handikap (0:1) 2", "Çifte şans 1X": "Handikap (1:0) 1", "1.5 Alt": "Toplam gol 0-1"}
+ES_ISIM.update({b_: a_ for a_, b_ in list(ES_ISIM.items())})
+ES_SAYAC = [0]
+
+
+def es_isim(k):
+    """22.12: İddaa aynı sonucu farklı isimle farklı oranla satıyor ("Çifte şans X2" = "Handikap (0:1) 2": 132 maçın 117'sinde
+    oran farklı, 20'sinde %3'ten çok, en çok %9; "1.5 Alt" = "Toplam gol 0-1"; "Çifte şans 1X" = "Handikap (1:0) 1").
+    Kupondaki bahis, tutması birebir aynı olan yüksek oranlı isimle değiştirilir; ihtimal değişmez, oran artar."""
+    if not k:
+        return k
+    yeni, oran = [], k[1]
+    for m, s in k[2]:
+        x, y = IDDAA.get((mac_no(m), s[0])), IDDAA.get((mac_no(m), ES_ISIM.get(s[0], "")))
+        if x and y and y[0] >= x[0] + 0.01 and (y[1] or 1) <= max(x[1] or 1, len(k[2])) and abs(s[1] - x[0]) < 0.005:
+            es = ES_ISIM[s[0]]
+            s2 = (es, y[0]) + tuple(s[2:4]) + ((s[4] or "") + f" İddaa'da bu bahis “{s[0]}” adıyla {x[0]:.2f}, birebir aynı sonuç “{es}” "
+                                               f"adıyla {y[0]:.2f}: yüksek oranlısı seçildi.",) + tuple(s[5:])
+            oran = oran / s[1] * y[0]
+            for kume_ in (FIYATLI,):
+                if (mac_no(m), s[0]) in kume_:
+                    kume_.add((mac_no(m), es))
+            if (s[0], s[1], round(s[2], 6)) in FIYATLI_ONAY:
+                FIYATLI_ONAY.add((es, y[0], round(s[2], 6)))
+            ES_SAYAC[0] += 1
+            s = s2
+        yeni.append((m, s))
+    return (k[0], oran, yeni) + tuple(k[3:])
+
+
 SISTEM_SONUC = {}  # id(havuz) -> sistem kuponu (kupon_listesi kurar, kuponlar gösterir)
 
 
@@ -8975,6 +9005,7 @@ def kupon_listesi(havuz, detay=None):
         return v
 
     def kaydet(k):
+        k = es_isim(k)
         for m, s in (k[2] if k else []):
             kullanilan.add(mac_no(m))
             secilen.setdefault(mac_no(m), []).append(s[0])
@@ -9107,13 +9138,13 @@ def kupon_listesi(havuz, detay=None):
         kural_ = any(k_ in DERS_KURAL for k_ in ("rotasyon", "motivasyon"))
         var_ = {mac_no(m) for m, _ in havuz}
         ek_, ek_mac = {}, {}
-        for m, v_ in fiyatli_adaylar([x for x in tam if not kural_ or mac_no(x[0]) in var_], detay, 0.28, P_GENEL, 1.5, 4.0, 0.86, 2):
+        for m, v_ in fiyatli_adaylar([x for x in tam if not kural_ or mac_no(x[0]) in var_], detay, 0.20, P_GENEL, 1.5, 4.5, 0.86, 2):
             ek_[mac_no(m)], ek_mac[mac_no(m)] = v_, m
         if ek_:
             ana_havuz = [(m, list(sec) + [s for s in ek_.get(mac_no(m), []) if s[0] not in {x[0] for x in sec}])
                          for m, sec in havuz] + [(ek_mac[n_], v_) for n_, v_ in ek_.items() if n_ not in var_]
             if not ARG_KLASOR_TEST():
-                print(f"Ana kupon adayları: {sum(len(v) for v in ek_.values())} bahis ({len(ek_)} maç) %28-50 tutan ama fiyatı iyi "
+                print(f"Ana kupon adayları: {sum(len(v) for v in ek_.values())} bahis ({len(ek_)} maç) %20-50 tutan ama fiyatı iyi "
                       "(az maçla 5 orana çıkmak için) eklendi")
     # Kullanıcı hedefi (21.12): "en azından 17'de 5-6 tutsun". İddaa'nın payıyla 5 oranlı kuponun tavanı ~%14-20;
     # 17'de 5-6 (%30-35) ancak 2.5-3.5 oranlı, 2-3 bacaklı kuponla gerçekçi: dengeli kupon bunun için
@@ -14451,6 +14482,31 @@ def hareketle_guncelle(havuz, detay, ham, simdi, klasor):
     return yeni
 
 
+def kg_dengele(havuz, detay):
+    """22.12: Karşılıklı gol ihtimali skor modelimizden geliyor; ortalaması isabetli (arşivde görmediği 3 sezonda %52.7→52.9,
+    %53.7→54.2, %56.8→56.5; canlıda %60.8→60.0) ama maçlar arasındaki fark şişkin: "fiyatı 0.92+" görünen 57 KG Var
+    hesapta 94, gerçekte 88 döndü. İddaa'nın payı ayıklanmış ihtimali maç maç bilgi taşıyor ama KG Var'ı ortalama 3.5 puan
+    düşük gösteriyor (56.8; gerçek 60.0). İkisinin yarı yarıya karışımı ikisinden de isabetli (log-kayıp 0.6690; 0.6696, 0.6707)."""
+    say, yeni = 0, []
+    for m, sec in havuz:
+        v = []
+        for s in sec:
+            ip = IDDAA_P.get((mac_no(m), s[0])) if s[0] in ("Karşılıklı gol Var", "Karşılıklı gol Yok") else None
+            if ip and (mac_no(m), s[0]) not in KESKIN_P:
+                hedef = 0.5 * s[2] + 0.5 * min(0.95, max(0.05, ip + (0.035 if s[0].endswith("Var") else -0.035)))
+                fark = hedef - s[2]
+                s = s[:2] + (hedef,) + s[3:6] + (min(0.99, max(0.01, s[6] + fark)),) + s[7:9] + (
+                    (min(0.97, max(0.03, s[9] + fark)) if s[9] else s[9]),) + s[10:] if len(s) > 9 else s
+                say += 1
+            v.append(s)
+        yeni.append((m, v))
+        if detay is not None:
+            detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
+    if say:
+        print(f"Karşılıklı gol ihtimali İddaa'nınkiyle dengelendi: {say} bahis")
+    return yeni
+
+
 KESKIN_KARNE = {}  # "genel" / "aile:..." -> [bahis, sabah log-kayıp, keskin log-kayıp, sabah Brier, keskin Brier]
 
 
@@ -17623,6 +17679,10 @@ def calistir(a):
     except Exception as h:
         print(f"Oran hareketiyle güncelleme yapılamadı: {type(h).__name__}: {h}")
     try:
+        havuz = kg_dengele(havuz, detay)
+    except Exception as h:
+        print(f"Karşılıklı gol dengelemesi yapılamadı: {type(h).__name__}: {h}")
+    try:
         yari_golge_kaydet(havuz, detay, ham, an_, a.klasor)
     except Exception as h:
         print(f"İlk yarı gölge kaydı yapılamadı: {h}")
@@ -18020,7 +18080,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221315"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221323"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
