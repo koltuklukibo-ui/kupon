@@ -18045,6 +18045,21 @@ def calistir(a):
             penalti_tani(havuz)
     except Exception as h:
         print(f"Penaltı sınaması yapılamadı: {type(h).__name__}: {h}")
+    if not a.klasor and os.environ.get("GITHUB_ACTIONS") == "true" and not (veri_klasoru() / "oyuncu_tani3.txt").exists():  # geçici tanı
+        try:
+            for ad_ in ("players.csv.gz", "player_valuations.csv.gz"):
+                istek_ = urllib.request.Request(TM_VERI + ad_, headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+                with urllib.request.urlopen(istek_, timeout=180) as r_:
+                    v_ = list(csv.DictReader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(r_.read())), encoding="utf-8", errors="replace")))
+                print(f"Oyuncu tanısı {ad_}: {len(v_)} satır; alanlar {list(v_[0])}; örnek {json.dumps(v_[-1], ensure_ascii=False)[:700]}")
+                if "last_season" in v_[0]:
+                    print(f"Oyuncu tanısı son sezon: {Counter(x_.get('last_season') for x_ in v_).most_common(6)}")
+                    print("Oyuncu tanısı örnek 2: " + json.dumps(next((x_ for x_ in v_ if 'Osimhen' in (x_.get('name') or '')), {}), ensure_ascii=False)[:700])
+                else:
+                    print(f"Oyuncu tanısı en yeni tarih: {max(x_.get('date') or '' for x_ in v_)}")
+            (veri_klasoru() / "oyuncu_tani3.txt").write_text("1", encoding="utf-8")
+        except Exception as h:
+            print(f"Oyuncu tanısı yapılamadı: {type(h).__name__}: {h}")
     try:
         canli_veri_aktar(kod, a.klasor)
     except Exception as h:
@@ -18383,7 +18398,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221539"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221603"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
