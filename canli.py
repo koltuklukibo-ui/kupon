@@ -375,14 +375,23 @@ def sonuclandir(o, h, a, ilk):
     return None
 
 
+def pazar_kimligi(st, sov, n, h, a):
+    """Aynı sonuca oynanan canlı seçenekler aynı kimliği alır: skor eşitken "kazanır" = "maçın kalanını kazanır";
+    "başka gol olmaz" = şu anki golün yarım üstü çizgisinin Altı (2 golde 2.5 Alt)."""
+    if st in (4, 23) and h == a:
+        return "mac"
+    if st == 34 and str(n) == "Olmaz" or st in (14, 18) and str(n) == "Alt" and sov and float(sov) == h + a + 0.5:
+        return "golyok"
+    return f"{st}|{sov}"
+
+
 def karne(durum):
     """Sonuçlanan öneriler. Skor eşitken aynı anda verilen "kazanır" ve "maçın kalanını kazanır" aynı bahistir: bir kez sayılır."""
     v, gorulen, maclar = {}, set(), set()
     for o in durum.get("oneriler", []):
         if o.get("sonuc") is None:
             continue
-        esit = o["skor"][0] == o["skor"][1] and o["st"] in (4, 23)
-        a_ = (o["canli"], o["dk"], "mac" if esit else f"{o['st']}|{o.get('sov')}", str(o["n"]))
+        a_ = (o["canli"], o["dk"], pazar_kimligi(o["st"], o.get("sov"), o["n"], *o["skor"]), str(o["n"]).replace("Olmaz", "Alt"))
         if a_ in gorulen:
             continue
         gorulen.add(a_)
@@ -597,8 +606,8 @@ def dongu(durum, simdi, konu):
     yeni.sort(key=lambda x: -x[0])
     ayni, tekil = set(), []
     for x in yeni:
-        kid_, esit = str(x[1].get("i")), x[7][0] == x[7][1]
-        a_ = (kid_, "mac" if x[2].get("st") in (4, 23) and esit else f"{x[2].get('st')}|{x[2].get('sov')}")
+        kid_ = str(x[1].get("i"))
+        a_ = (kid_, pazar_kimligi(x[2].get("st"), x[2].get("sov"), x[3], x[7][0], x[7][1]))
         ters = any(o["canli"] == kid_ and o.get("sonuc") is None and o["st"] == x[2].get("st") and str(o["n"]) != x[3]
                    and list(o["skor"]) == [x[7][0], x[7][1]] for o in durum.get("oneriler", []))
         if a_ not in ayni and not ters:  # aynı pazarda iki ters öneri de verilmez
