@@ -2975,6 +2975,9 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
             for r in sonuc_onbellek[b["lig"]]:
                 if (r["HomeTeam"], r["AwayTeam"]) == (b["ev"], b["dep"]) and abs((tarih(r["Date"]) - gun).days) <= 1:
                     b["sonuc"] = oyuncu_sonucu(b, klasor) if b.get("espn") else bahis_sonucu(b["ad"], r)
+                    if b["sonuc"] == "iade":  # İddaa kuralı: iade edilen bacağın oranı 1.00 sayılır
+                        k["oran"] = round(k["oran"] / b["oran"], 4)
+                        b.update(sonuc=True, iade=True, oran=1.0, p=1.0)
                     if sayi(r.get("FTHG")) is not None and sayi(r.get("FTAG")) is not None:
                         b["skor"] = f"{sayi(r.get('FTHG')):.0f}-{sayi(r.get('FTAG')):.0f}"
                     if b["sonuc"] is False:
@@ -14863,7 +14866,7 @@ def model_pazar_karnesi(ham, simdi):
             if v[6] and espn_say < 40:
                 espn_say += 1
                 x = oyuncu_sonucu({"espn": v[6]})
-                v[4] = None if x is None else int(x)
+                v[4] = None if x is None else "iade" if x == "iade" else int(x)
             continue
         if lig not in gunluk:
             gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)
@@ -14876,38 +14879,29 @@ def model_pazar_karnesi(ham, simdi):
         _model_kayit_dosyasi().write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
-    try:  # oyuncu bahislerinin denetimi: kaç maçtan geliyor, oynamayan oyuncu "yattı" mı yazılmış
+    try:  # daha önce yanlışlıkla "yattı" yazılmış iadeler (oynamayan oyuncu)
         depo = json.loads((veri_klasoru() / "espn_oyuncu_sonuc.json").read_text(encoding="utf-8"))
-        maclar_, gr_, ornek = {}, {}, []
-        for a_, v in kayit.items():
-            if v[5] != "oyuncu" or v[4] is None or not v[6]:
-                continue
-            kod_, eid, aid, alan, n = v[6]
-            st = (depo.get(f"{kod_}|{eid}") or {}).get(str(aid)) or {}
-            z = maclar_.setdefault(a_.split("|", 4)[2] + "-" + a_.split("|", 4)[3], [0, 0, 0.0, 0.0])
-            z[0] += 1; z[1] += v[4]; z[2] += v[2]; z[3] += v[3]
-            oynadi = st.get("appearances")
-            g = gr_.setdefault((alan, n, "oynadı" if oynadi else "OYNAMADI" if oynadi == 0 else "belirsiz"), [0, 0, 0.0, 0.0])
-            g[0] += 1; g[1] += v[4]; g[2] += v[2]; g[3] += v[3]
-            if len(ornek) < 3 and not oynadi:
-                ornek.append((a_, st))
-        if maclar_:
-            print("Oyuncu denetimi maç: " + "; ".join(f"{k} {z[1]}/{z[0]} (model {z[2]:.1f}, İddaa {z[3]:.1f})" for k, z in maclar_.items()))
-            print("Oyuncu denetimi tür: " + "; ".join(f"{k[0]} {k[1]}+ {k[2]} {g[1]}/{g[0]} (model {g[2]:.1f}, İddaa {g[3]:.1f})"
-                                                      for k, g in sorted(gr_.items())))
-            print("Oyuncu denetimi örnek: " + json.dumps(ornek, ensure_ascii=False)[:1500])
-    except Exception as h:
-        print(f"Oyuncu denetimi yapılamadı: {type(h).__name__}: {h}")
+        for v in kayit.values():
+            if v[5] == "oyuncu" and v[4] == 0 and v[6]:
+                if ((depo.get(f"{v[6][0]}|{v[6][1]}") or {}).get(str(v[6][2])) or {}).get("appearances") == 0:
+                    v[4] = "iade"
+    except Exception:
+        pass
     farklar, kume_ = {}, {}
     for a_, v in kayit.items():
-        if v[4] is None:
+        if v[4] is None or v[4] == "iade":
             continue
         farklar.setdefault(v[5], []).append((v[3] - v[4]) ** 2 - (v[2] - v[4]) ** 2)
         kume_.setdefault(v[5], []).append((a_.rsplit("|", 1)[0], farklar[v[5]][-1]))
         n, t_, bm, bi, don, pm_, pi_ = MODEL_KARNE.get(v[5], (0, 0, 0.0, 0.0, 0.0, 0.0, 0.0))
         MODEL_KARNE[v[5]] = (n + 1, t_ + v[4], bm + (v[2] - v[4]) ** 2, bi + (v[3] - v[4]) ** 2, don + v[0] * v[4],
                              pm_ + v[2], pi_ + v[3])
+    # 22.12: 167 oyuncu bahsinin hepsi tek gecenin 3 maçındandı; bahis sayısı çok görünse de aynı maçın bahisleri birlikte
+    # tutar ya da yatar. Öğrenmek için en az 12 ayrı maç gerekir
+    mac_say = {tur: len({m_ for m_, _ in x}) for tur, x in kume_.items()}
     for tur, f_ in farklar.items():
+        if mac_say[tur] < 12:
+            continue
         if len(f_) >= 100 and kumeli_z(kume_[tur]) >= 1.64:
             MODEL_KANIT.add(tur)
         if len(f_) >= 100:
@@ -14917,7 +14911,7 @@ def model_pazar_karnesi(ham, simdi):
             se = statistics.pstdev(f_) / math.sqrt(len(f_)) or 1e-9
             MODEL_AGIRLIK[tur] = 0.35 + 0.1 * max(-1.5, min(4.5, ort / se))
     for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items():
-        if n >= 30:
+        if n >= 30 and mac_say.get(tur, 0) >= 12:
             w = MODEL_AGIRLIK.get(tur, 0.35)
             bek = w * pm_ + (1 - w) * pi_
             on = 20 * bek / n  # 20 bahislik ön bilgi: az veride çarpan 1'e yakın kalır
@@ -14927,7 +14921,7 @@ def model_pazar_karnesi(ham, simdi):
               + ", ".join(f"{k_} x{c_:.2f}" for k_, c_ in MODEL_KALIBRE.items()))
     if MODEL_KARNE:
         print("Model pazarları karnesi (sonuçlanan; tuttu, model ort., İddaa ort., 100 TL'den, model ağırlığı): " + "; ".join(
-            f"{tur} {n}: %{100 * t_ / n:.0f}, model %{100 * pm_ / n:.0f}, İddaa %{100 * pi_ / n:.0f}, {100 * don / n:.0f} TL, "
+            f"{tur} {n} ({mac_say.get(tur, 0)} maç): %{100 * t_ / n:.0f}, model %{100 * pm_ / n:.0f}, İddaa %{100 * pi_ / n:.0f}, {100 * don / n:.0f} TL, "
             f"ağırlık {MODEL_AGIRLIK.get(tur, 0.35):.2f}" for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items()))
 
 
@@ -15317,6 +15311,8 @@ def oyuncu_sonucu(b, klasor=None):
     st = depo[a_].get(str(aid))
     if not st or st.get(alan) is None:
         return None
+    if st.get("appearances") == 0:
+        return "iade"  # oyuncu maça hiç çıkmadı: bahis iade edilir (22.12: 15 bahis "yattı" sayılmıştı)
     deger = st[alan] + ((st.get("redCards") or 0) if alan == "yellowCards" else 0)  # kart görür: kırmızı da sayılır
     return deger >= n
 
@@ -17750,7 +17746,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220421"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220425"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
