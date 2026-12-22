@@ -13728,8 +13728,17 @@ def bildirim_gonder(konu, baslik, metin, oncelik=3, etiket="soccer"):
         govde["click"] = site_adresi()
     istek = urllib.request.Request("https://ntfy.sh/", data=json.dumps(govde).encode(),
                                    headers={"Content-Type": "application/json", "User-Agent": "kupon-uygulamasi/1.0"})
-    with urllib.request.urlopen(istek, timeout=15) as r:
-        r.read()
+    # 23.12: ntfy sınırı IP başına; GitHub sunucusunun IP'sini başkaları da kullandığından arada "429 çok istek" dönüyor ve mesaj
+    # kayboluyordu. Kısa aralarla yeniden denenir.
+    for bekle in (6, 15, 30, None):
+        try:
+            with urllib.request.urlopen(istek, timeout=15) as r:
+                r.read()
+            return
+        except urllib.error.HTTPError as h:
+            if h.code not in (429, 500, 502, 503) or bekle is None:
+                raise
+            time.sleep(bekle)
 
 
 def bildirimler(kayit, havuz, simdi, klasor):
@@ -18994,7 +19003,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612222121"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612222127"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
