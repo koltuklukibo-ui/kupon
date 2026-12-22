@@ -2729,7 +2729,7 @@ def iddaa_sonucu_tamamla(gun, ev, dep, r):
             b1, b2 = _benzerlik(h_, ev), _benzerlik(a_, dep)
             esik = 0.45 if fh is not None else 0.75  # skor da tutuyorsa ad benzerliğinde daha az katı olunabilir
             # bir takım günde tek maç oynar: adı birebir tutuyor ve skor aynıysa öbür ad Türkçe yazılmış olabilir (Kızılyıldız)
-            tek = fh is not None and max(b1, b2) >= 0.9
+            tek = fh is not None and max(b1, b2) >= 0.999
             if (tek or min(b1, b2) >= esik and (b1 + b2) / 2 >= esik + 0.15) and b1 + b2 > puan:
                 en, puan = (ht, at), b1 + b2
         if en:
@@ -2786,6 +2786,135 @@ def espn_sonucu_tamamla(lig, gun, ev, dep, r):
     return None
 
 
+SONUC_HAM = {}  # lig -> maç satırları: kayıtları sonuçlandırmak için (sonuc_deposu_kur)
+
+
+def sonuc_satirlari(lig, ham):
+    """Kaydedilmiş bahislerin sonuçlandırılacağı maç satırları: tamamlanmış depo, yoksa o çalışmada yüklenen lig verisi."""
+    return SONUC_HAM.get(lig) or ham.get(lig, [])
+
+
+def _bekleyen_kayitlar(simdi):
+    """Bütün öğrenme kayıtlarında sonucu hâlâ yazılmamış, oynanmış maçlar: {(lig, gün, ev, dep)}."""
+    v = set()
+    for ad, alan in (("iddaa_kayit", 3), ("keskin_kayit", 3), ("hareket_kayit", 4), ("model_pazar", 4), ("yari_golge", 2),
+                     ("kart_kayit_v2", 4), ("yorumcu", "sonuc")):
+        try:
+            k = json.loads((veri_klasoru() / f"{ad}.json").read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for a_, x in k.items():
+            try:
+                if x[alan] is None:
+                    gun, lig, ev, dep = a_.split("|")[:4]
+                    g_ = tarih(gun)
+                    if g_ and g_ <= simdi.date() and (simdi.date() - g_).days <= 60:
+                        v.add((lig, g_, ev, dep))
+            except (KeyError, IndexError, ValueError, TypeError):
+                continue
+    return v
+
+
+def sonuc_deposu_kur(ham, sezon, klasor, simdi):
+    """22.12 denetimi. Kayıtlar (İddaa bahisleri, keskin oran, oran hareketi, yorumcu, model pazarları) yalnız o çalışmada
+    maçı olan liglerin verisiyle sonuçlandırılıyordu ve devre skoru geç gelen maçların devre bahisleri açık kalıyordu:
+    11.184 İddaa bahsinin yalnız 4.083'ü sonuçlanmıştı. Burada (1) kayıtlarda bekleyen maçı olan bütün ligler yüklenir,
+    (2) devre skoru eksik satırlar İddaa'nın sonuç servisinden ya da ESPN'in gol dakikalarından tamamlanır, (3) veri
+    setine henüz girmemiş maçların satırı İddaa sonucundan açılır. Bulunanlar saklanır (İddaa birkaç gün sonra siliyor)."""
+    SONUC_HAM.clear()
+    if klasor:
+        return
+    bekleyen = _bekleyen_kayitlar(simdi)
+    dosya = veri_klasoru() / "devre_tamam.json"
+    try:
+        bulunan = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        bulunan = {}
+    alanlar = ("FTHG", "FTAG", "HTHG", "HTAG", "HC", "AC", "HC1", "AC1")
+    eklenen = []
+    for lig in sorted({x[0] for x in bekleyen} | {a_.split("|")[0] for a_ in bulunan}):
+        v = ham.get(lig)
+        if v is None:
+            try:
+                v = sonuclar(lig, sezon, klasor, 2)
+                eklenen.append(lig)
+            except Exception:
+                v = []
+        SONUC_HAM[lig] = [dict(r) for r in v]
+    say, istek = Counter(), 0
+    for lig, g_, ev, dep in sorted(bekleyen, key=lambda x: (x[1], x[0]), reverse=True):
+        a_ = f"{lig}|{g_:%Y-%m-%d}|{ev}|{dep}"
+        satir = next((r for r in SONUC_HAM[lig] if (r["HomeTeam"], r["AwayTeam"]) == (ev, dep)
+                      and tarih(r.get("Date")) and abs((tarih(r["Date"]) - g_).days) <= 1), None)
+        if satir and None not in (sayi(satir.get("FTHG")), sayi(satir.get("HTHG"))):
+            say["zaten tam"] += 1
+            continue
+        if a_ not in bulunan:
+            r = satir if satir and sayi(satir.get("FTHG")) is not None else None
+            r2 = None
+            try:
+                if (simdi.date() - g_).days <= 6:
+                    r2 = iddaa_sonucu_tamamla(g_, ev, dep, r)
+                    say["İddaa'dan"] += bool(r2)
+                if (r2 is None or sayi(r2.get("HTHG")) is None) and r and lig in ESPN_DEVRE_LIG and istek < 150:
+                    istek += 1
+                    r3 = espn_sonucu_tamamla(lig, g_, ev, dep, r)
+                    say["ESPN'den"] += bool(r3)
+                    r2 = r3 or r2
+            except Exception as h:
+                say[f"hata {type(h).__name__}"] += 1
+            if r2:
+                bulunan[a_] = {k: r2.get(k) for k in alanlar if r2.get(k) is not None}
+            else:
+                say["bulunamadı"] += g_ < simdi.date()
+    for a_, x in bulunan.items():  # bulunanlar depoya ve (yalnız devre skoru) o günkü lig verisine işlenir
+        lig, gun, ev, dep = a_.split("|")
+        g_ = date.fromisoformat(gun)
+        for kaynak, hepsi in ((SONUC_HAM.get(lig) or [], True), (ham.get(lig) or [], False)):
+            r = next((r for r in kaynak if (r["HomeTeam"], r["AwayTeam"]) == (ev, dep) and tarih(r.get("Date"))
+                      and abs((tarih(r["Date"]) - g_).days) <= 1), None)
+            if r is None and hepsi:
+                r = {"Date": f"{g_:%d/%m/%Y}", "HomeTeam": ev, "AwayTeam": dep}
+                SONUC_HAM[lig].append(r)
+            if r is not None:
+                for k in alanlar if hepsi else ("HTHG", "HTAG"):
+                    if sayi(r.get(k)) is None and x.get(k) is not None:
+                        r[k] = x[k]
+    bulunan = {a_: x for a_, x in bulunan.items() if (simdi.date() - date.fromisoformat(a_.split("|")[1])).days <= 120}
+    try:
+        dosya.write_text(json.dumps(bulunan, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+    # kaynak denetimi: son 3 günde iki kaynakta da olan maçlarda bizim sayılarımız İddaa'nınkiyle aynı mı
+    kiyas = {}
+    for lig, v in list(ham.items()) + [(l_, SONUC_HAM[l_]) for l_ in eklenen]:
+        for r in v:
+            g_ = tarih(r.get("Date"))
+            if not g_ or not 0 <= (simdi.date() - g_).days <= 3 or sayi(r.get("FTHG")) is None:
+                continue
+            x = next((sc for h_, w_, sc in _iddaa_gun_sonuclari(g_) if (sc.get("ht") or {}).get("r") == sayi(r["FTHG"])
+                      and (sc.get("at") or {}).get("r") == sayi(r["FTAG"]) and max(_benzerlik(h_, r["HomeTeam"]),
+                                                                                    _benzerlik(w_, r["AwayTeam"])) >= 0.9
+                      and min(_benzerlik(h_, r["HomeTeam"]), _benzerlik(w_, r["AwayTeam"])) >= 0.45), None)
+            if not x:
+                continue
+            for ad, k1, k2, s in (("devre golü", "HTHG", "HTAG", "ht"), ("korner", "HC", "AC", "co"), ("sarı", "HY", "AY", "yc"),
+                                  ("kırmızı", "HR", "AR", "rc")):
+                b1, b2 = sayi(r.get(k1)), sayi(r.get(k2))
+                i1, i2 = (x.get("ht") or {}).get(s), (x.get("at") or {}).get(s)
+                if None not in (b1, b2, i1, i2):
+                    z = kiyas.setdefault(ad, [0, 0, 0.0, []])
+                    z[0] += 1
+                    z[1] += (b1, b2) == (i1, i2)
+                    z[2] += (b1 + b2) - (i1 + i2)
+                    if (b1, b2) != (i1, i2) and len(z[3]) < 4:
+                        z[3].append(f"{r['HomeTeam']}-{r['AwayTeam']} biz {b1:.0f}-{b2:.0f} İddaa {i1}-{i2}")
+    print(f"Sonuç deposu: kayıtlarda {len(bekleyen)} maç bekliyordu; ek yüklenen lig {len(eklenen)}; "
+          + ", ".join(f"{k} {n}" for k, n in say.items()) + f"; saklanan {len(bulunan)}")
+    print("Kaynak denetimi (son 3 gün; maç, birebir aynı, toplam fark ort.): " + "; ".join(
+        f"{ad} {n}/{a_}/{d / n:+.2f}" + (f" [{'; '.join(o_)}]" if o_ else "") for ad, (n, a_, d, o_) in kiyas.items()))
+
+
 def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
     """Geçmiş kuponları okur, günün kuponlarını ekler (ilk hali değişmez), sonuçlanan bahislerin sonucunu ve
     yatanların nedenini yazar, kaydeder. Dönüş: geçmiş sözlüğü ya da None."""
@@ -2810,7 +2939,7 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
                  "tahmini": bool(x[7]), "piyasa": round(x[9], 4) if len(x) > 9 and x[9] and not x[7] else None,
                  **({"espn": OYUNCU_REF[(mac_no(m), x[0])]} if (mac_no(m), x[0]) in OYUNCU_REF else {})}
                 for m, x in k[2]]}
-    sonuc_onbellek = dict(ham)
+    sonuc_onbellek = dict(ham, **SONUC_HAM)
     for k in gecmis.values():
         for b in k["maclar"]:
             gun = tarih(b["tarih"])
@@ -3129,7 +3258,7 @@ def hareket_kaydi(havuz, ham, simdi, klasor):
             if a_ not in kayit:
                 kayit[a_] = [io_, round(now, 4), round(fark, 4), f"{simdi:%Y-%m-%dT%H:%M}", None]
     gunluk = {}
-    for lig, v_ in ham.items():
+    for lig, v_ in dict(ham, **SONUC_HAM).items():
         for r in v_:
             gunluk[(lig, r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date")))] = r
     for a_, v in kayit.items():
@@ -6207,7 +6336,7 @@ def yari_golge_kaydet(havuz, detay, ham, simdi, klasor):
             continue
         gun, lig, ev_, dep_ = a.split("|", 3)
         if lig not in gunluk:
-            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)
                            if sayi(r.get("HTHG")) is not None and sayi(r.get("HTAG")) is not None}
         r = gunluk[lig].get((ev_, dep_, tarih(gun)))
         if r:
@@ -7190,7 +7319,7 @@ def yorumcu_kaydet(havuz, detay, ham, klasor, simdi):
         if r["sonuc"] is not None:
             continue
         gun, lig, ev, dep, bahis, _ = anahtar.split("|")
-        satir = next((x for x in ham.get(lig, []) if x["HomeTeam"] == ev and x["AwayTeam"] == dep
+        satir = next((x for x in sonuc_satirlari(lig, ham) if x["HomeTeam"] == ev and x["AwayTeam"] == dep
                       and tarih(x.get("Date")) == tarih(gun) and sayi(x.get("FTHG")) is not None), None)
         if satir:
             r["sonuc"] = bahis_sonucu(bahis, satir)
@@ -12057,7 +12186,7 @@ def gorus_karnesi(ham, sezon, klasor, simdi):
         kayit = {}
     for g in GORUSLER:
         kayit.setdefault(f"{g['tarih']}|{g['ev']}|{g['dep']}|{g['ad']}", dict(g, sonuc=None))
-    onbellek = dict(ham)
+    onbellek = dict(ham, **SONUC_HAM)
     for g in kayit.values():
         gun = tarih(g["tarih"])
         if g["sonuc"] is not None or not gun or gun > simdi.date():
@@ -14053,7 +14182,7 @@ def keskin_kaydet(havuz, ham, simdi, klasor):
             continue
         gun, lig, ev_, dep_, bahis = a.split("|", 4)
         if lig not in gunluk:
-            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)
                            if sayi(r.get("FTHG")) is not None}
         r = gunluk[lig].get((ev_, dep_, tarih(gun)))
         if r:
@@ -14709,7 +14838,7 @@ def model_pazar_karnesi(ham, simdi):
                 v[4] = None if x is None else int(x)
             continue
         if lig not in gunluk:
-            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)
                            if sayi(r.get("FTHG")) is not None}
         r = gunluk[lig].get((ev_, dep_, g_))
         if r:
@@ -15220,7 +15349,7 @@ def kart_kaydi(kart, ham, simdi, klasor, secim=None):
             continue
         gun, lig, ev_, dep_ = a.split("|", 3)
         if lig not in gun_:
-            gun_[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])}
+            gun_[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)}
         r = gun_[lig].get((ev_, dep_, tarih(gun)))
         if r and None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR"))):
             v[4] = [sayi(r["HY"]) + sayi(r["AY"]), sayi(r["HR"]) + sayi(r["AR"])]
@@ -15442,7 +15571,7 @@ def kirmizi_kaydi(havuz, ham, simdi, klasor):
             eski_ = kayit.get(a_)
             kayit[a_] = [o_, None, eski_[2] if eski_ else None]  # [son oran, sonuç, seçim: [oran, ihtimal, zaman]]
     gunluk = {}
-    for lig, v_ in ham.items():
+    for lig, v_ in dict(ham, **SONUC_HAM).items():
         for r in v_:
             gunluk[(lig, r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date")))] = r
     for a_, v in kayit.items():
@@ -15831,7 +15960,7 @@ def iddaa_deger(havuz, ham, klasor, simdi):
             continue
         gun, lig, ev_, dep_, bahis = a.split("|", 4)
         if lig not in gunluk:
-            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in ham.get(lig, [])
+            gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)
                            if sayi(r.get("FTHG")) is not None}
         r = gunluk[lig].get((ev_, dep_, tarih(gun)))
         if r:
@@ -16817,7 +16946,7 @@ def mac_arsivi_kaydet(havuz, detay, ham, kayit, simdi, klasor):
         defter = {}
     defter_mpi = {str(v.get("mpi")): v for v in defter.values() if v.get("mpi")}
     satir_ = {}
-    for lig, v_ in ham.items():
+    for lig, v_ in dict(ham, **SONUC_HAM).items():
         for r in v_:
             satir_[(lig, r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date")))] = r
     for i_ in range(4):
@@ -16969,6 +17098,10 @@ def calistir(a):
                 golcu_ekle(detay, lig, kod, a.klasor)
         except Exception as h:
             UYARILAR.append(f"{LIGLER[lig]} atlandı: {h}")
+    try:
+        sonuc_deposu_kur(ham, kod, a.klasor, simdi)
+    except Exception as h:
+        print(f"Sonuç deposu kurulamadı: {type(h).__name__}: {h}")
     takvim, yurtici, ham_ek = {}, {}, {}
     try:
         takvim, yurtici, ham_ek = takvim_kur(gelecek, ham, kod, a.klasor)
@@ -17567,7 +17700,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220355"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220406"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
