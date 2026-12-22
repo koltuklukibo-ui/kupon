@@ -2815,6 +2815,20 @@ def takip(kayit, ham, sezon, klasor, simdi):
                  "tersine aktı. <b>Ek şart:</b> asıl beklenti doğru çıktı ama bahsin ek şartı (ilk yarı, fark, "
                  "ikinci parça) tutmadı. <b>Kıl payı:</b> kart, korner ya da şut çizgisi 1 farkla kaçtı.</p></details>"
                  "</div>")
+    if not klasor and os.environ.get("KUPON_DOKUM", "1") == "1":  # geçici tanı (22.12): karne denetimi
+        try:
+            for an_, k_ in sorted(gecmis.items()):
+                print("KDOK " + json.dumps([an_, k_["oran"], [[b["lig"], b["tarih"], b["ev"], b["dep"], b["ad"], b["oran"],
+                      b.get("p"), b.get("piyasa"), b.get("sonuc"), b.get("skor")] for b in k_["maclar"]]], ensure_ascii=False,
+                      separators=(",", ":")))
+            iddaa_mac_ozeti(simdi.date() - timedelta(days=1), "x", "y")
+            d_ = _IDDAA_SONUC.get(f"{simdi.date() - timedelta(days=1):%Y%m%d}") or {}
+            for a_, v_ in list((d_.get("sc") or {}).items())[:3]:
+                print("KSC " + json.dumps(v_, ensure_ascii=False)[:900])
+            ol_ = d_.get("events") or []
+            print("KEV " + json.dumps((ol_ if isinstance(ol_, list) else list(ol_.values()))[:1], ensure_ascii=False)[:900])
+        except Exception as h:
+            print(f"Karne dökümü yapılamadı: {type(h).__name__}: {h}")
     if not klasor:  # günlüğe karne özeti (yalnız bilgi; seçimi değiştirmez)
         try:
             kup = [(k, durum(k)) for k in gecmis.values() if durum(k) is not None]
@@ -17405,7 +17419,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220257"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220331"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
