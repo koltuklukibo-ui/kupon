@@ -68,22 +68,14 @@ def ac(x):
 
 
 def tani():
-    print(f"Anahtar: {'var' if ANAHTAR else 'YOK'}, pk_live_ ile başlıyor: {ANAHTAR.startswith('pk_live_')}")
-    v = ac(al("/leagues"))
-    print("LIGADLARI " + json.dumps([[x.get("id"), x.get("name"), x.get("country_code"), x.get("seasons"), x.get("is_free")] for x in v
-                                     if x.get("country_code") in ("TUR", "ENG", "ESP", "ITA", "GER", "FRA", "INT", "EUR")], ensure_ascii=False)[:5000])
-    sl = next((x for x in v if x.get("country_code") == "TUR" and "super" in x["name"].lower().replace("ü", "u")), v[0])
-    d = []
-    for par in ({}, {"season": "2025/2026"}, {"season": "2026/2027", "status": "finished"}):
-        M = al(f"/leagues/{sl['id']}/matches", **par)
-        d = ac(M)
-        print(f"MACLAR {par}: " + (f"{len(d)} maç " if isinstance(d, list) else "") + sekil(M)[:900])
-    d = [x for x in d if isinstance(x, dict) and str(x.get("status")).lower() in ("finished", "ft", "ended")] if isinstance(d, list) else []
-    if not d:
-        return
+    print(f"Anahtar: {'var' if ANAHTAR else 'YOK'}")
+    M = al("/leagues/l_0S1uaf/matches", season="2026/2027", status="finished")
+    print("DURUMHATASI " + str(M.get("_metin"))[:300])
+    d = [x for x in ac(al("/leagues/l_0S1uaf/matches")) if x.get("status") == "finished"]
+    print("BITEN", len(d), d[-1]["date"], d[-1]["home_team"]["name"], d[-1]["away_team"]["name"])
     i = d[-1]["id"]
-    for yol in ("", "/players", "/momentum", "/stats", "/events", "/lineups", "/live"):
-        print(f"UC {yol or '/'}: " + sekil(al(f"/matches/{i}{yol}"))[:3800])
+    for yol in ("", "/players", "/momentum", "/stats", "/events", "/lineups", "/shots", "/advanced"):
+        print(f"UC {yol or '/'}: " + sekil(al(f"/matches/{i}{yol}"))[:5000])
     print("SAYAC", SAYAC)
 
 
