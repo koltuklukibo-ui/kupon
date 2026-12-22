@@ -347,6 +347,17 @@ def tablo_kur(M, csvler, bitis=None):
         v = v[-19:]
         lig.setdefault(l, {"takim": {}, "oyuncu": []})["takim"][t] = [es.get((l, t))] + [
             round(math.log((sum(x[j] for x in v) + 8 * o[j]) / ((len(v) + 8) * o[j])), 4) for j in range(3)]
+    for m in M:  # özel bahislerin sonucu: [yedek kart, yedek gol, bir oyuncu 2+, 3+, kendi kalesine, ceza sahası dışından], goller
+        if (son_gun - gun(m)).days > 60 or m["l"] not in lig:
+            continue
+        giren = {o[8] for o in m["ol"] if o[0] == "substitution" and len(o) > 8}
+        gol = [o for o in m["ol"] if o[0] == "goal"]
+        kim = Counter(o[5] for o in gol if not o[6])
+        lig[m["l"]].setdefault("sonuc", {})[f"{m['e']}|{m['d']}|{m['t']}"] = [
+            [int(any(o[0] in ("yellowcard", "redcard") and o[5] in giren for o in m["ol"])), int(any(o[5] in giren and not o[6] for o in gol)),
+             int(max(kim.values(), default=0) >= 2), int(max(kim.values(), default=0) >= 3), int(any(o[6] for o in gol)),
+             int(any(s[6] == "Goal" and not s[8] and s[7] != "Penalty" for s in m["su"]))],
+            [[min(90, o[1] or 1), o[4], int(o[3] == "FirstHalf")] for o in gol], m["s"]]
     for pid, h in H.items():
         l, t, ad, son = TAKIM[pid]
         h = h[-70:]
