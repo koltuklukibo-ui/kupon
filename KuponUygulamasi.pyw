@@ -2446,8 +2446,10 @@ def aile_duzeltmesi_ogren(gecmis, simdi):
             ort = bek / n
             c = max(0.6, min(1.15, (t_ + 10 * ort) / (bek + 10 * ort)))
             # 22.12: bir haftalık şans ihtimali şişirmesin; yukarı düzeltme ancak fark tesadüf sınırını aşınca (z >= 1.64)
-            if c > 1 and (t_ - bek) / math.sqrt(max(bek * (1 - ort), 1e-9)) < 1.64:
-                c = 1.0
+            # ve o zaman bile 100 bahislik ön bilgiyle, en çok x1.08 (sistem tek bahis türüne takılmasın)
+            if c > 1:
+                c = (min(1.08, (t_ + 100 * ort) / (bek + 100 * ort))
+                     if (t_ - bek) / math.sqrt(max(bek * (1 - ort), 1e-9)) >= 1.64 else 1.0)
             AILE_DUZELTME[k] = (c, n, t_, bek)
     ad_ = {0: "taraf", 1: "gol", 2: "yarı", 3: "kart", 4: "korner/şut"}
     if AILE_DUZELTME:
@@ -17565,7 +17567,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220350"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220355"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
