@@ -9204,7 +9204,10 @@ def kupon_listesi(havuz, detay=None):
         # 22.12 (kullanıcının yakaladığı uyarı): bahis süzgeçten %50'nin hemen üstünde geçip ihtimali sonradan güncellenince
         # yarının altına düşebiliyordu; sıkı denetim o zaman ancak kupon kurulduktan sonra yakalıyordu
         n_once = sum(len(sec) for _, sec in havuz)
-        havuz = [(m, v) for m, sec in havuz if (v := [s for s in sec if s[2] >= 0.5 or not gerekcesiz_bahis(detay, m, s)])]
+        # Aynı gün ikinci uyarı (Smouha - Pyramids, Maç sonucu 2): %50 üstü bahisler bu ikinci turda atlanıyordu, oysa denetim
+        # onlara da bakıyor (hesabımız güncel orandan 3+ puan karamsar, tablo ya da veri çelişkisi). Süzgeç = denetim
+        temiz_ = lambda m, s: not (gerekcesiz_bahis(detay, m, s) or senaryo_karsiti(detay, m, s))
+        havuz = [(m, v) for m, sec in havuz if (v := [s for s in sec if temiz_(m, s)])]
         n_cik = n_once - sum(len(sec) for _, sec in havuz)
         if n_cik and not ARG_KLASOR_TEST():
             print(f"Mantık süzgeci (güncel ihtimalle ikinci kez): {n_cik} bahis çıkarıldı")
@@ -9254,7 +9257,9 @@ def kupon_listesi(havuz, detay=None):
         var_ = {mac_no(m) for m, _ in havuz}
         ek_, ek_mac = {}, {}
         for m, v_ in fiyatli_adaylar([x for x in tam if not kural_ or mac_no(x[0]) in var_], detay, 0.20, P_GENEL, 1.5, 4.5, 0.86, 2):
-            ek_[mac_no(m)], ek_mac[mac_no(m)] = v_, m
+            v_ = [s for s in v_ if temiz_(m, s)]
+            if v_:
+                ek_[mac_no(m)], ek_mac[mac_no(m)] = v_, m
         if ek_:
             ana_havuz = [(m, list(sec) + [s for s in ek_.get(mac_no(m), []) if s[0] not in {x[0] for x in sec}])
                          for m, sec in havuz] + [(ek_mac[n_], v_) for n_, v_ in ek_.items() if n_ not in var_]
@@ -9478,6 +9483,9 @@ def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
     oranı yükselen ya da yorumcuların ters olduğu bahis alınmaz. Döner: tutma ihtimaline göre sıralı [(p, oran, m, s)]."""
     v = []
     for m, sec in fiyatli_adaylar(tam, detay, 0.12, 0.30, alt, ust, 0.84, 1):
+        sec = [s_ for s_ in sec if detay is None or not (gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_))]
+        if not sec:
+            continue
         s = max(sec, key=lambda s_: s_[2])
         v.append((s[2], s[1], m, s))
     return sorted(v, key=lambda z: -z[0])
@@ -18670,8 +18678,11 @@ def calistir(a):
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
                 if gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)]
     if denetim_:
-        UYARILAR.append("Mantık denetimi: " + "; ".join(f"{m['HomeTeam']} - {m['AwayTeam']}, {s_[0]}" for _, m, s_
-                                                       in denetim_[:3]) + " senaryosuyla çelişiyor (hata, bildir).")
+        UYARILAR.append("Mantık denetimi: " + "; ".join(f"{m['HomeTeam']} - {m['AwayTeam']}, {s_[0]} ({b_})" for b_, m, s_
+                                                       in denetim_[:3]) + " kendi hesabımızla çelişiyor. Bu kuponu oynama; hatayı bildir.")
+        for b_, m, s_ in denetim_:
+            print(f"Mantık denetimi ayrıntı: {b_} | {m['HomeTeam']} - {m['AwayTeam']} {s_[0]} p{s_[2]:.2f} hesap {s_[8]:.2f} piyasa "
+                  f"{(s_[9] if len(s_) > 9 and s_[9] else 0):.2f}: {gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)}")
     if not a.klasor:
         print(f"Mantık denetimi: kuponlardaki {sum(len(k_[2]) for _, k_ in kayit if k_)} bahsin {len(denetim_)} "
               "tanesi senaryosuyla çelişiyor ya da gerekçesiz")
@@ -18797,7 +18808,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221821"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221908"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
