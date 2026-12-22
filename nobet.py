@@ -32,7 +32,9 @@ PINN_GUNLUK = 60    # nöbetin günlük PinnWire isteği sınırı (ana çalış
 PINN_TAZE = 9 * 60  # bu kadar saniyeden yeni tahta yeniden istenmez
 ADLAR = {"1_1": "Maç sonucu", "2_92": "Çifte şans", "2_101": "", "2_60": "İlk yarı", "2_88": "İlk yarı sonucu",
          "2_77": "İlk yarı çifte şans", "2_36": "İkinci yarı sonucu", "2_603": "Ev sahibi", "2_604": "Deplasman",
-         "2_722": "İlk yarı ev sahibi", "2_723": "İlk yarı deplasman", "2_48": "Korner", "2_49": "İlk yarı korner"}
+         "2_722": "İlk yarı ev sahibi", "2_723": "İlk yarı deplasman", "2_48": "Korner", "2_49": "İlk yarı korner",
+         "2_89": "Karşılıklı gol", "2_4": "Toplam gol", "2_698": "Maç sonucu ve karşılıklı gol", "2_7": "Maç sonucu ve alt/üst",
+         "2_700": "Alt/üst ve karşılıklı gol", "2_100": "Handikap"}
 SECENEK = {"0": "X", "1 ve 0": "1X", "0 ve 2": "X2", "1 ve 2": "12"}
 SKOR = "https://statisticsv2.iddaa.com/live-results?sportId=1"
 FIRSAT_KOD = {"1_1", "2_92", "2_101", "2_603", "2_604", "2_48"}  # maç sonu skoruyla (ve korner sayısıyla) sonuçlanabilenler
@@ -41,8 +43,86 @@ FIRSAT_ESIK = 0.155  # bildirim: 5 oranlı kuponun tutma ihtimali en az bu (İdd
 FIRSAT_TURLER = (("5", 4.8, 7.5, FIRSAT_ESIK, 4), ("3", 2.5, 3.5, 0.30, 3))
 
 
+TUREV_KOD = {"2_89", "2_4", "2_698", "2_7", "2_700", "2_100"}  # Pinnacle'da yok: onun oranlarına uyan skor dağılımından
+
+
+def skorla(kod, sov, n, h, a):
+    """Türetilmiş pazarlarda seçenek bu skorda tutar mı (tanınmıyorsa None)."""
+    ms = lambda s: {"1": h > a, "0": h == a, "2": h < a}.get(s)
+    try:
+        if kod == "2_89":
+            return {"Var": h > 0 and a > 0, "Yok": not (h > 0 and a > 0)}.get(n)
+        if kod == "2_4":
+            t = h + a
+            return {"0-1 gol": t < 2, "2-3 gol": t in (2, 3), "4-5 gol": t in (4, 5), "6+ gol": t > 5}.get(n)
+        if kod == "2_100":
+            f = h + float(sov) - a
+            return {"1": f > 0, "0": f == 0, "2": f < 0}.get(n)
+        if kod not in TUREV_KOD:
+            return None
+        x, y = str(n).split(" ve ")
+        if kod == "2_698":
+            r, s = ms(x), {"Var": h > 0 and a > 0, "Yok": not (h > 0 and a > 0)}.get(y)
+        elif kod == "2_7":
+            r, s = ms(x), {"Alt": h + a < float(sov), "Üst": h + a > float(sov)}.get(y)
+        else:
+            r, s = {"Alt": h + a < float(sov), "Üst": h + a > float(sov)}.get(x), {"Var": h > 0 and a > 0, "Yok": not (h > 0 and a > 0)}.get(y)
+        return None if r is None or s is None else r and s
+    except (ValueError, TypeError):
+        return None
+
+
+def turetilmis(P, ie, sira):
+    """22.12: kombine için geniş havuz. İddaa'nın en ucuz sattığı bahis (karşılıklı gol Var) Pinnacle kıyasında yoktu. Pinnacle'ın
+    maç sonucu, alt/üst ve takım golü ihtimallerine en iyi uyan gol beklentisinden (31 bin maçla düzeltilmiş skor dağılımı) öbür
+    pazarların ihtimali çıkarılır; maç maç hatası şişmesin diye İddaa'nın payı ayıklanmış ihtimaliyle yarı yarıya karıştırılır
+    (karşılıklı golde İddaa'nın sistemli 3.5 puanlık farkı eklenerek). Döner: [(getiri, p, oran, mbs, maç, kod, çizgi, seçenek)]."""
+    g = lambda k, c, n: P.get((k, c, n))
+    ms = [g("1_1", "", x) for x in ("1", "0", "2")]
+    if None in ms:
+        return []
+    o = {("home_draw_away", "full_time", None, x): sum(ms) / q for x, q in zip(("home", "draw", "away"), ms)}
+    for c in ("1.5", "2.5", "3.5"):
+        ust, alt = g("2_101", c, "Üst"), g("2_101", c, "Alt")
+        if ust and alt:
+            o[("over_under", "full_time", float(c), "over")] = (ust + alt) / ust
+            o[("over_under", "full_time", float(c), "under")] = (ust + alt) / alt
+    if ("over_under", "full_time", 2.5, "over") not in o:
+        return []
+    m = {"Div": "NOBET", "HomeTeam": f"{ie.get('i')}-{sira}", "AwayTeam": "x", "Date": "01/01/2000", "Time": "00:00", "oran": o}
+    for ad, k in (("Ev sahibi", "2_603"), ("Deplasman", "2_604")):
+        for c in ("0.5", "1.5", "2.5"):
+            ust, alt = g(k, c, "Üst"), g(k, c, "Alt")
+            if ust and alt:
+                u.KESKIN_P[(u.mac_no(m), f"{ad} {c} Üst")] = ust / (ust + alt)
+    l_ = u.piyasa_beklentisi(m)
+    if not l_:
+        return []
+    D = {}
+    for (h, a, _, _), v in u.skor_dagilimi(l_[0], l_[1], 0.45).items():
+        D[(h, a)] = D.get((h, a), 0.0) + v
+    sat = []
+    for p_ in ie.get("m") or []:
+        kod, sov = f"{p_.get('t')}_{p_.get('st')}", u._sov(p_.get("sov")) if p_.get("sov") not in (None, "") else ""
+        sec = [(str(x.get("n")), x.get("odd") or 0) for x in p_.get("o") or []]
+        if kod not in TUREV_KOD or len(sec) < 2 or any(od <= 1.0 for _, od in sec):
+            continue
+        top = sum(1 / od for _, od in sec)
+        for n, od in sec:
+            v = [(q, skorla(kod, sov, n, h, a)) for (h, a), q in D.items()]
+            if any(r is None for _, r in v):
+                continue
+            ip = 1 / od / top + (0.035 if (kod, n) == ("2_89", "Var") else -0.035 if (kod, n) == ("2_89", "Yok") else 0.0)
+            p = 0.5 * sum(q for q, r in v if r) + 0.5 * ip
+            if 0.03 < p < 0.97 and p * od <= 1.0:  # 1.0 üstü çoğunlukla hesabın hatasıdır
+                sat.append((od * p, p, od, p_.get("mbc") or ie.get("mbc") or 1, ie, kod, sov, n))
+    return sat
+
+
 def _sonuc(kod, sov, n, h, a, k):
     """Maç sonu skoru (ve toplam korner) ile bacağın sonucu; bilinmiyorsa None."""
+    if kod in TUREV_KOD:
+        return skorla(kod, sov, str(n), h, a)
     try:
         c = float(sov) if sov not in (None, "") else None
     except ValueError:
@@ -57,32 +137,57 @@ def _sonuc(kod, sov, n, h, a, k):
     return deger > c if str(n) == "Üst" else deger < c if str(n) == "Alt" else None
 
 
-def firsat_kuponu(satirlar, simdi, alt=4.8, ust=7.5):
+def firsat_kuponlari(satirlar, simdi, alt=4.8, ust=7.5, adet=1):
     """Kullanıcı isteği (21.12): "5 oranlı kuponları tutturacak bir şey". 5 oranlı kuponun tutma ihtimali = bacakların
     gerçek ihtimallerinin çarpımı. Gerçek ihtimalin en iyi tahmini Pinnacle'ın payı ayıklanmış fiyatı; İddaa'nın oranı
-    ise bacak bacak çok farklı: çoğu Pinnacle'a göre 100 TL'de ~82 TL verirken bazıları 90-96 verir. Bu bacaklardan
-    kurulan 2-3 bacaklı 5-7.5 oranlı kupon aynı oranda sıradan kupondan belirgin sık tutar (0.82² / 5 = %13 yerine
-    0.94² / 5 = %18). Yalnız maç sonu skoruyla sonuçlanabilen pazarlar, 15 dk - 10 saat içinde başlayan maçlar."""
+    ise bacak bacak çok farklı: çoğu 100 TL'de ~82 TL verirken bazıları 87-90 verir. Bu bacaklardan kurulan 1-3 maçlık
+    kupon aynı oranda sıradan kupondan sık tutar. 15 dk - 10 saat içinde başlayan maçlar. Döner: maçları çakışmayan en iyi
+    `adet` kupon [(p, oran, bacaklar)], aday sayısı."""
     t0 = simdi.timestamp()
     olay = {}
     for x in satirlar:
         g, p, odd, mbs, ie, kod, sov, n = x
-        if kod in FIRSAT_KOD and 1.25 <= odd <= ust and g >= 0.86 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
+        if (kod in FIRSAT_KOD or kod in TUREV_KOD) and 1.25 <= odd <= ust and g >= 0.85 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
             olay.setdefault(ie.get("i"), []).append(x)
-    aday = [x for v in olay.values() for x in sorted(v, key=lambda z: -z[0])[:3]]
-    aday = sorted(aday, key=lambda z: -z[0])[:45]
-    en = None
+    aday = sorted((x for v in olay.values() for x in sorted(v, key=lambda z: -z[0])[:4]), key=lambda z: -z[0])[:70]
+    ks = []
     # tek maç da aday: her bacak İddaa'nın payını bir kez daha keser, aynı oranda tek bahis (MBS 1) daha sık tutabilir
     for r in (1, 2, 3):
-        for c in itertools.combinations(aday, r):
+        for c in itertools.combinations(aday if r < 3 else aday[:40], r):
             if len({x[4].get("i") for x in c}) < r or any((x[3] or 1) > r for x in c):
                 continue
             o = math.prod(x[2] for x in c)
             if alt <= o <= ust:
-                p = math.prod(x[1] for x in c)
-                if not en or p > en[0]:
-                    en = (p, o, c)
-    return en, len(aday)
+                ks.append((math.prod(x[1] for x in c), o, c))
+    ks.sort(key=lambda z: -z[0])
+    kul, v = set(), []
+    for k in ks:
+        maclar = {x[4].get("i") for x in k[2]}
+        if not maclar & kul:
+            kul |= maclar
+            v.append(k)
+            if len(v) >= adet:
+                break
+    return v, len(aday)
+
+
+def firsat_kuponu(satirlar, simdi, alt=4.8, ust=7.5):
+    v, n = firsat_kuponlari(satirlar, simdi, alt, ust)
+    return (v[0] if v else None), n
+
+
+def genis_yaz(durum, satirlar, simdi, n_mac):
+    """Sayfadaki "geniş havuz" bölümü: İddaa'nın Pinnacle'la doğrulanabilen bütün maçlarından en iyi kombineler."""
+    gen = {"an": round(simdi.timestamp()), "mac": n_mac, "k": {}}
+    for tur_, alt_, ust_, en_az, adet in (("5", 4.8, 7.5, 0.14, 4), ("3", 2.5, 3.5, 0.28, 3)):
+        v, _ = firsat_kuponlari(satirlar, simdi, alt_, ust_, adet)
+        gen["k"][tur_] = [{"p": round(p, 4), "oran": round(o, 2), "b": [
+            {"i": x[4].get("i"), "mac": f"{x[4].get('hn')} - {x[4].get('an')}", "bas": x[4].get("d"), "ad": bahis_adi(x[5], x[6], x[7]), "oran": x[2],
+             "p": round(x[1], 4), "mbs": x[3] or 1, "tur": "hesap" if x[5] in TUREV_KOD else "pinnacle"} for x in c]}
+            for p, o, c in v if p >= en_az]
+    durum["genis"] = gen
+    print("Geniş havuz: " + " | ".join(f"{k_} oran: " + ", ".join(f"%{100 * x['p']:.1f} ({x['oran']}, {len(x['b'])} maç)" for x in v)
+                                         for k_, v in gen["k"].items()))
 
 
 def firsat_sonuclandir(durum, t0):
@@ -174,7 +279,7 @@ def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunl
     if konu:
         try:
             u.bildirim_gonder(konu, f"Fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
-                              "\n".join("• " + m for m in metin) + f"\nİhtimaller Pinnacle'dan. Aynı oranda sıradan kupon "
+                              "\n".join("• " + m for m in metin) + f"\nİhtimaller Pinnacle'ın oranlarından. Aynı oranda sıradan kupon "
                               f"%{100 * siradan:.0f} tutar. Oynamadan önce İddaa'daki oranlara bak.", 4, "dart")
             print(f"Fırsat kuponu ({tur_} oran) telefona gönderildi")
         except Exception as h:
@@ -188,6 +293,15 @@ def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunl
 
 
 def bahis_adi(kod, sov, n):
+    if kod == "2_100":  # İddaa -1 yazar; sitedeki gösterim (0:1)
+        d = float(sov)
+        return f"Handikap ({int(d) if d > 0 else 0}:{int(-d) if d < 0 else 0}) {SECENEK.get(n, n)}"
+    if kod in ("2_698", "2_7"):
+        x, y = str(n).split(" ve ")
+        return f"Maç sonucu {SECENEK.get(x, x)} ve " + (f"Karşılıklı gol {y}" if kod == "2_698" else f"{sov} {y}")
+    if kod == "2_700":
+        x, y = str(n).split(" ve ")
+        return f"{sov} {x} ve Karşılıklı gol {y}"
     return " ".join(x for x in (ADLAR.get(kod, kod), sov, SECENEK.get(n, n)) if x)
 
 
@@ -399,41 +513,6 @@ def kaydet(durum):
     (KLASOR / "nobet_durum.json").write_text(json.dumps(durum, ensure_ascii=False), encoding="utf-8")
 
 
-def bulten_dokumu(durum, surum, gelecek, eslesme):
-    """Çözümleme (sürüm başına bir kez): başlamamış maçların bütün İddaa seçenekleri ve Pinnacle adil ihtimalleri, şifreli.
-    Aynı sonucun hangi adla en ucuza satıldığını bulmak için; kişisel veri ya da anahtar içermez."""
-    if durum.get("dokum") == surum:
-        return
-    import base64
-    import subprocess
-    from concurrent.futures import ThreadPoolExecutor
-
-    def al(e):
-        try:
-            d_ = u.iddaa_ayrinti(e.get("i")) or {}
-            time.sleep(0.3)
-            v = [[f"{p_.get('t')}_{p_.get('st')}", str(p_.get("sov") or ""), p_.get("mbc") or 1,
-                  [[o.get("n"), o.get("odd")] for o in p_.get("o") or []]] for p_ in d_.get("m") or [] if p_.get("s", 1) == 1]
-        except Exception:
-            v = None
-        pe = eslesme.get(e.get("i"))
-        P = {"|".join(map(str, k)): round(x, 4) for k, x in pinn_olasiliklari(*pe).items() if x} if pe else {}
-        return {"i": e.get("i"), "ad": f"{e.get('hn')} - {e.get('an')}", "d": e.get("d"), "ci": e.get("ci"), "m": v, "P": P}
-    with ThreadPoolExecutor(3) as ex:
-        paket = list(ex.map(al, gelecek))
-    ham_ = gzip.compress(json.dumps(paket, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)
-    pem = KLASOR / "aktar.pem"
-    pem.write_text(u.AKTAR_PEM + "\n", encoding="utf-8")
-    s = subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(pem)], input=ham_, capture_output=True, timeout=60)
-    if s.returncode:
-        return print("Bülten dökümü şifrelenemedi")
-    b = base64.b64encode(s.stdout).decode()
-    for i in range(0, len(b), 4000):
-        print(f"AKT{i // 4000:05d} {b[i:i + 4000]}")
-    durum["dokum"] = surum
-    print(f"Bülten dökümü: {len(paket)} maç, {sum(bool(x['m']) for x in paket)} ayrıntılı, {len(ham_) // 1024} KB")
-
-
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
@@ -477,11 +556,15 @@ def main():
     gelecek = [e for e in iddaa if (e.get("d") or 0) > simdi.timestamp() + 300]
     eslesme, red = esle(gelecek, olaylar, simdi)
     by_id = {e.get("i"): e for e in gelecek}
-    satirlar = []  # (getiri, ihtimal, oran, mbs, iddaa maçı, kod, çizgi, seçenek)
+    satirlar, turev = [], []  # (getiri, ihtimal, oran, mbs, iddaa maçı, kod, çizgi, seçenek)
     pazar_no = {}  # (İddaa maç no, İddaa pazar no, seçenek) -> (getiri, kod, nöbet anahtarı): popüler bahis kıyası için
     for i_, (pe, ke) in eslesme.items():
         ie = by_id[i_]
         P = pinn_olasiliklari(pe, ke)
+        try:
+            turev += turetilmis(P, ie, len(turev))
+        except Exception as h:
+            print(f"Türetilmiş ihtimal hesaplanamadı: {type(h).__name__}: {h}")
         for p_ in ie.get("m") or []:
             kod, sov = f"{p_.get('t')}_{p_.get('st')}", u._sov(p_.get("sov")) if p_.get("sov") not in (None, "") else ""
             for o in p_.get("o") or []:
@@ -538,11 +621,8 @@ def main():
                                          round(q(0.99), 4), round(getiriler[-1], 4), sum(g >= YAKIN for g in getiriler),
                                          sum(g >= 1 for g in getiriler), sum(g >= ESIK for g in getiriler)])
     try:
-        bulten_dokumu(durum, "1", gelecek, eslesme)
-    except Exception as h:
-        print(f"Bülten dökümü yapılamadı: {type(h).__name__}: {h}")
-    try:
-        firsat_isle(durum, satirlar, simdi, ts)
+        firsat_isle(durum, satirlar + turev, simdi, ts)
+        genis_yaz(durum, satirlar + turev, simdi, len(eslesme))
     except Exception as h:
         print(f"Fırsat kuponu kurulamadı: {type(h).__name__}: {h}")
     # bildirim

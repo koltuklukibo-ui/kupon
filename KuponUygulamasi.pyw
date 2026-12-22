@@ -3553,6 +3553,56 @@ def nobet_kutusu(simdi):
               "olduğuna bak. Ayrıntı ve karne: Oran hareketleri sekmesi.</small></p></section>")
 
 
+def genis_kupon_html(simdi, kayit=()):
+    """Geniş havuz (22.12): sayfanın kendi kuponları yalnız ayrıntılı verisi olan liglerden kurulur (hafta içi 5-6 maç); oysa
+    İddaa'da Pinnacle'la doğrulanabilen 70+ maç var. Oran nöbeti 15 dakikada bir bu maçlardan en sık tutacak 5 ve 3 oranlı
+    kombineleri kurar; burada henüz başlamamış olanlar gösterilir."""
+    d = nobet_durumu() or {}
+    g = d.get("genis") or {}
+    if not g or g.get("an", 0) < simdi.timestamp() - 3 * 3600:
+        return ""
+    e = html.escape
+    # sayfanın kendi kuponlarındaki maçta başka bir bahis önerilmez (iki kupon birbiriyle çelişmesin)
+    bizde = {}
+    for _, k_ in kayit:
+        for m, s in (k_[2] if k_ else []):
+            if IDDAA_OLAY.get(mac_no(m)):
+                bizde.setdefault(IDDAA_OLAY[mac_no(m)][0], set()).add(s[0])
+    kart, say = [], 0
+    for tur_, baslik, en_cok in (("5", "Geniş havuz: 5 oranlı kombine", 3), ("3", "Geniş havuz: 2.5-3.5 oran", 2)):
+        v = [k for k in (g.get("k") or {}).get(tur_) or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
+             and (b.get("i") not in bizde or b["ad"] in bizde[b["i"]]) for b in k["b"])]
+        for i, k in enumerate(v[:en_cok]):
+            say += 1
+            p = k["p"]
+            satir = "".join(
+                f"<tr><td>{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M}</td><td>{e(b['mac'])}</td><td class='ad'><b>{e(b['ad'])}</b>"
+                f"<br><small>tutma %{100 * b['p']:.0f}{'' if b.get('tur') == 'pinnacle' else ' (skor hesabı ve İddaa ortalaması)'}</small></td>"
+                f"<td class='oran'>{b['oran']:.2f}<br><small>MBS {b.get('mbs', 1)}</small></td><td class='risk'>{risk(b['p'])}</td></tr>"
+                for b in k["b"])
+            kart.append(
+                f"<section class='fis genis'><div class='fis-ust'><div><h2>{baslik}{f' ({i + 1})' if i else ''}</h2>"
+                f"<p class='fis-alt'>{'Tek maç' if len(k['b']) == 1 else str(len(k['b'])) + ' maçlık kupon'}</p></div>"
+                f"<div class='fis-oran'><span>Toplam oran</span><b>{k['oran']:.2f}</b></div></div>"
+                f"<div class='fis-risk'><p>Kupon riski <b>{risk(p)}</b></p><div class='cubuk'><i class='{risk_sinifi(p)}' "
+                f"style='width:{100 * (1 - p):.0f}%'></i></div></div>"
+                f"<p class='fis-not'><small>Tutma ihtimali %{100 * p:.0f}; 100 TL'den ortalama {100 * p * k['oran']:.0f} TL döner. Aynı oranda "
+                f"sıradan {len(k['b'])} maçlık kupon %{100 * 0.82 ** len(k['b']) / k['oran']:.0f} tutar.</small></p><div class='delik'></div>"
+                f"<table class='bacaklar'><tr class='baslik'><th>Tarih</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>"
+                f"{satir}</table></section>")
+    if not kart:
+        return ""
+    biten = {x: [k for k in d.get("firsat") or [] if k.get("tur", "5") == x and k.get("sonuc") in (True, False)] for x in ("5", "3")}
+    karne = "; ".join(f"{'5' if x == '5' else '2.5-3.5'} oranlı {len(v)} kupondan {sum(k['sonuc'] is True for k in v)} tuttu "
+                      f"(beklenen {sum(k['p'] for k in v):.1f})" for x, v in biten.items() if v)
+    print(f"Geniş havuz sayfada: {say} kupon")
+    return ("<section><h2>Geniş havuzdan kombineler</h2><p><small>Aşağıdaki kuponlar İddaa'nın Pinnacle ile karşılaştırılabilen "
+            f"{g.get('mac', 0)} maçından kuruldu ({datetime.fromtimestamp(g['an'], TR):%H:%M} oranlarıyla). Tek ölçü fiyat: gerçek "
+            "ihtimaline göre en az pahalı bahisler birleştirildi. Sakatlık, haber ve yorum süzgeci bu maçlarda yok; oynamadan önce "
+            "İddaa'daki oranın aynı olduğuna bak." + (f" Telefona gönderilenlerin karnesi: {karne}." if karne else "")
+            + "</small></p></section>" + "".join(kart))
+
+
 def hareket_sekmesi(havuz, simdi):
     """Oranı en çok değişen maçlar: İngiliz bahis şirketlerinin açılış oranı → sabahki oran → Pinnacle'da bugün ilk
     görülen → Pinnacle'ın şimdiki oranı. Büyük hareket genelde haber demektir (sakatlık, ilk 11, rotasyon); İddaa oranı
@@ -11261,6 +11311,7 @@ details[open]>summary{margin-bottom:6px}
 .fis{padding:0;overflow:hidden}
 .fis-ust{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px 12px}
 .fis h2{margin:0}
+.fis.genis{padding-bottom:14px}
 .fis-alt{font-size:13px;color:var(--soluk);margin:2px 0 0}
 .fis-oran{text-align:right;flex:none}
 .fis-oran span{display:block;font-size:12px;color:var(--soluk)}
@@ -18039,7 +18090,12 @@ def calistir(a):
         print(f"Maç arşivi kaydedilemedi: {type(h).__name__}: {h}")
     gecmis_html = ("<details><summary><b>Geçmiş kuponlar: tuttu mu?</b></summary>" + takip(kayit, ham, kod, a.klasor, simdi)
                    + "</details>")
-    govde = (gunun_onerisi(kayit) + nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
+    try:
+        genis_ = genis_kupon_html(simdi, kayit) if not a.klasor else ""
+    except Exception as h:
+        genis_ = ""
+        print(f"Geniş havuz bölümü yazılamadı: {type(h).__name__}: {h}")
+    govde = (gunun_onerisi(kayit) + nobet_kutusu(simdi) + genis_ + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
              + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde)
     # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
@@ -18172,7 +18228,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221442"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221450"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

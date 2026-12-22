@@ -80,6 +80,7 @@ details[open]>summary{margin-bottom:6px}
 .fis{padding:0;overflow:hidden}
 .fis-ust{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px 12px}
 .fis h2{margin:0}
+.fis.genis{padding-bottom:14px}
 .fis-alt{font-size:13px;color:var(--soluk);margin:2px 0 0}
 .fis-oran{text-align:right;flex:none}
 .fis-oran span{display:block;font-size:12px;color:var(--soluk)}
