@@ -1,7 +1,7 @@
 """Günlük kupon uygulaması.
 Veri: github.com/oladeeayo/open-matchday (yalnızca bu sezon), Premier League sakatlıkları: fantasy.premierleague.com.
 Çift tıklayınca kendini kurar: açılışta, her gün 12.00 ve 21.30'da yenilenir."""
-import argparse, csv, gzip, html, io, itertools, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, bisect, csv, gzip, html, io, itertools, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, webbrowser
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
@@ -10507,7 +10507,7 @@ def canli_veri_aktar(kod, klasor=None):
     veri seti, CC0), kapanış oranlarından gol beklentileri ve ilk 11'deki mevkiler. Bir kez çalışır."""
     if klasor or os.environ.get("GITHUB_ACTIONS") != "true":
         return
-    isaret = veri_klasoru() / "aktarildi_canli1.txt"
+    isaret = veri_klasoru() / "aktarildi_canli2.txt"
     if isaret.exists():
         return
     t0, yil = time.time(), 2000 + int(kod[:2])
@@ -10529,14 +10529,34 @@ def canli_veri_aktar(kod, klasor=None):
             veri = r.read()
         return csv.DictReader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(veri)), encoding="utf-8", errors="replace"))
     no = {a_: i for i, a_ in enumerate(EKSIK_SIRA)}
-    mevki, ilk = {}, {}
+    # oyuncuların o tarihteki piyasa değeri (100 bin avro): kadro kalitesi
+    deger = {}
+    for x in akis("player_valuations.csv.gz"):
+        try:
+            deger.setdefault(x["player_id"], []).append((x["date"][:10], round(float(x["market_value_in_eur"] or 0) / 1e5)))
+        except (KeyError, ValueError):
+            continue
+    for v in deger.values():
+        v.sort()
+
+    def dg(pid, g):
+        v = deger.get(pid)
+        if not v:
+            return None
+        i = bisect.bisect_right(v, (g, 10 ** 9)) - 1
+        return v[max(0, i)][1]
+    mevki, ilk, ilk_d, yedek_d = {}, {}, {}, {}
     for x in akis("game_lineups.csv.gz"):
         gid = x.get("game_id")
         if gid in oyun:
             q = no.get(EKSIK_GRUP.get((x.get("position") or "").strip(), ""), 9)
             mevki[(gid, x.get("player_id"))] = q
+            v_ = dg(x.get("player_id"), oyun[gid][2].isoformat())
             if (x.get("type") or "").startswith("starting"):
                 ilk.setdefault((gid, x.get("club_id")), []).append(q)
+                ilk_d.setdefault((gid, x.get("club_id")), []).append(v_)
+            else:
+                yedek_d.setdefault((gid, x.get("club_id")), []).append(v_)
     olay = {}
     for x in akis("game_events.csv.gz"):
         gid = x.get("game_id")
@@ -10552,7 +10572,8 @@ def canli_veri_aktar(kod, klasor=None):
             continue
         yan = 0 if x.get("club_id") == oyun[gid][3] else 1 if x.get("club_id") == oyun[gid][4] else 2
         olay.setdefault(gid, []).append([dk, tur, yan] + ([int("own" in ac)] if tur == "g" else [] if tur == "k" else [
-            mevki.get((gid, x.get("player_id")), 9), mevki.get((gid, x.get("player_in_id")), 9)]))
+            mevki.get((gid, x.get("player_id")), 9), mevki.get((gid, x.get("player_in_id")), 9),
+            dg(x.get("player_id"), oyun[gid][2].isoformat()), dg(x.get("player_in_id"), oyun[gid][2].isoformat())]))
     lig_sezon, paket = {}, []
     for gid, (l, s, *_r) in oyun.items():
         lig_sezon.setdefault((l, s), []).append(gid)
@@ -10574,7 +10595,8 @@ def canli_veri_aktar(kod, klasor=None):
             if None in v or gid not in olay:
                 continue
             paket.append([l, s, [int(z) for z in v[:4]], v[4:], sorted(olay[gid], key=lambda z: z[0]),
-                          ["".join(str(q) for q in sorted(ilk.get((gid, k_), []))) for k_ in (ev, dep)]])
+                          ["".join(str(q) for q in sorted(ilk.get((gid, k_), []))) for k_ in (ev, dep)], g.isoformat(), ev, dep,
+                          [ilk_d.get((gid, k_), []) for k_ in (ev, dep)], [yedek_d.get((gid, k_), []) for k_ in (ev, dep)]])
     if sifreli_yaz(paket, f"Canlı sınama verisi ({len(paket)} maç, {time.time() - t0:.0f} sn)"):
         isaret.write_text("1", encoding="utf-8")
 
@@ -18328,7 +18350,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221520"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221527"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
