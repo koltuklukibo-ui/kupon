@@ -399,6 +399,31 @@ def kaydet(durum):
     (KLASOR / "nobet_durum.json").write_text(json.dumps(durum, ensure_ascii=False), encoding="utf-8")
 
 
+def oran_alanlari(olaylar):
+    """Tanı: bültendeki her seçeneğin "odd" dışında bir oran alanı var mı (Kral Oran gibi ikinci fiyat), farkı ne kadar?"""
+    import collections
+    alan, fark, olay = collections.Counter(), {}, collections.Counter()
+    for e in olaylar:
+        for k in ("kOdd", "hs", "bgi", "sp", "s", "bp", "hc", "oc"):
+            olay[f"{k}={json.dumps(e.get(k), ensure_ascii=False)[:50]}"] += 1
+        for p_ in e.get("m") or []:
+            for o in p_.get("o") or []:
+                alan[",".join(sorted(o))] += 1
+                for k, v in o.items():
+                    if k not in ("odd", "no") and isinstance(v, (int, float)) and not isinstance(v, bool) and (o.get("odd") or 0) > 1.01:
+                        fark.setdefault((k, f"{p_.get('t')}_{p_.get('st')}"), []).append((v / o["odd"], o["odd"], v))
+    print(f"Oran alanları: {alan.most_common(4)}")
+    print(f"Olay alanları: {olay.most_common(24)}")
+    for (k, kod), v in sorted(fark.items(), key=lambda z: -len(z[1]))[:18]:
+        r = sorted(x[0] for x in v)
+        print(f"İkinci oran {k} {kod}: {len(v)} seçenek, farklı {sum(abs(x - 1) > 1e-6 for x in r)}, oran/odd ort. {statistics.mean(r):.4f}, "
+              f"en az {r[0]:.3f}, en çok {r[-1]:.3f}; örnek {[(x[1], x[2]) for x in v[:4]]}")
+    if olaylar:
+        e = olaylar[0]
+        print("Örnek olay: " + json.dumps({k: v for k, v in e.items() if k != "m"}, ensure_ascii=False)[:600])
+        print("Örnek pazar: " + json.dumps((e.get("m") or [{}])[0], ensure_ascii=False)[:600])
+
+
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
@@ -421,6 +446,10 @@ def main():
     except Exception as h:
         print(f"Oran nöbeti: İddaa bülteni alınamadı ({type(h).__name__})")
         return kaydet(durum)
+    try:
+        oran_alanlari(iddaa)
+    except Exception as h:
+        print(f"Oran alanı tanısı yapılamadı: {type(h).__name__}: {h}")
     veri, nereden = pinn_tahtasi(durum, simdi)
     print(f"PinnWire bugün nöbetten {durum.get('pinn_istek', 0)} istek (sınır {PINN_GUNLUK}); anahtar "
           f"{'var' if os.environ.get('PINN_ANAHTAR', '').strip() else 'yok'}")
