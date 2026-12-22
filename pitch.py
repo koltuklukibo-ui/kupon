@@ -135,6 +135,41 @@ def indir():
     print(f"BITTI: {n} maç yazıldı, depoda {len(dosya)} maç, {sum(f.stat().st_size for f in dosya) / 1e6:.0f} MB, günlük hak {kota['n']}, hata {SAYAC['hata']}, {'yarım kaldı' if dur.is_set() else 'tam'}")
 
 
+def yari():
+    """Oyuncuların ilk yarı / ikinci yarı istatistikleri (maç başına 1 istek). İlk 60 maçın çoğunda yoksa durur, hakkı harcamaz."""
+    gun = time.strftime("%Y-%m-%d", time.gmtime())
+    kota = _oku(KLASOR / "kota.json", {})
+    kota = kota if kota.get("gun") == gun else {"gun": gun, "n": 60}
+    dosya = sorted((KLASOR / "mac").glob("*.json.gz"))
+    dur, var, yok = threading.Event(), [0], [0]
+
+    def bir(p):
+        k = json.loads(gzip.decompress(p.read_bytes()))
+        if "halves" in k or dur.is_set():
+            return
+        if kota["n"] + SAYAC["istek"] > 14850 or (yok[0] > 50 and var[0] < yok[0] / 4):
+            dur.set()
+            return
+        v = al(f"/matches/{k['mac']['id']}/players/halves")
+        if isinstance(v, dict) and "data" in v:
+            k["halves"], var[0] = temiz(v["data"]), var[0] + 1
+        elif isinstance(v, dict) and v.get("_hata") == 404:
+            k["halves"], yok[0] = None, yok[0] + 1
+        else:
+            if isinstance(v, dict) and v.get("_hata") == 429:
+                dur.set()
+            return
+        p.write_bytes(gzip.compress(json.dumps(k, ensure_ascii=False, separators=(",", ":")).encode(), 6))
+        if var[0] == 1:
+            print("YAPI " + sekil(k["halves"])[:1500], flush=True)
+
+    with ThreadPoolExecutor(8) as h:
+        list(h.map(bir, dosya))
+    kota["n"] += SAYAC["istek"]
+    (KLASOR / "kota.json").write_text(json.dumps(kota), "utf-8")
+    print(f"YARI BITTI: var {var[0]}, yok {yok[0]}, günlük hak {kota['n']}, hata {SAYAC['hata']}, {'durdu' if dur.is_set() else 'tam'}")
+
+
 def _deger(v):
     """İstatistik değeri: sayı ya da [sayı, toplam] (iç içe sözlükten)."""
     while isinstance(v, dict) and "value" not in v:
@@ -210,4 +245,4 @@ def aktar():
 
 if __name__ == "__main__":
     KLASOR.mkdir(parents=True, exist_ok=True)
-    {"indir": indir, "aktar": aktar}[sys.argv[1] if len(sys.argv) > 1 else "indir"]()
+    {"indir": indir, "aktar": aktar, "yari": yari}[sys.argv[1] if len(sys.argv) > 1 else "indir"]()
