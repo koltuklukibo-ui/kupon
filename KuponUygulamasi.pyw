@@ -8151,7 +8151,8 @@ def tablo(baslik, kupon, detay):
         ioran = math.prod(io_)
         siklik += (f"<p class='fis-not'><small>İddaa oranlarıyla toplam {ioran:.2f}: bizim ihtimallerimizle 100 TL'den "
                    f"ortalama {100 * p * ioran:.0f} TL geri döner (İddaa'nın her bahiste kestiği pay maç sayısıyla "
-                   "katlanır; az maçlı kupon daha az kaybettirir).</small></p>")
+                   "katlanır; az maçlı kupon daha az kaybettirir). Bu oranlar iddaa.com ve iddaa bayisindeki Kral Oran'dır; "
+                   "İddaa'nın bülteninde aynı bahsin yaklaşık %2.6 düşük ikinci bir fiyatı da var, oynarken oranı kontrol et.</small></p>")
     siklik += iddaa_oynanirlik(sec)
     if baslik.startswith("Rahat kupon"):
         siklik = (f"<p class='fis-not'><small>Her bahis tek başına en az %70 tutuyor; sayılan bahislerde çizgi "
@@ -10902,7 +10903,13 @@ def canli_html(simdi):
     except Exception:
         d = {}
     gun = f"{simdi:%Y-%m-%d}"
-    bugun = sorted((o for o in d.get("oneriler", []) if o.get("gun") == gun), key=lambda o: -o["t"])
+    bugun, gor_ = [], set()
+    for o in sorted((o for o in d.get("oneriler", []) if o.get("gun") == gun), key=lambda o: -o["t"]):
+        esit_ = o["skor"][0] == o["skor"][1] and o.get("st") in (4, 23)  # skor eşitken "kazanır" = "maçın kalanını kazanır"
+        a_ = (o.get("canli"), o["dk"], "mac" if esit_ else o.get("st"), str(o.get("n")))
+        if a_ not in gor_:
+            gor_.add(a_)
+            bugun.append(o)
     isaret = {True: "✅", False: "❌", None: "⏳"}
     satir = "".join(
         f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
@@ -10917,12 +10924,28 @@ def canli_html(simdi):
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Her maç için maç öncesi güç, skor, dakika ve kırmızı kartlarla kalan sürenin skor ihtimallerini hesaplar. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse telefona gerekçeli bildirim gönderir. 3.00 ve üstü oranlar "
-            "“yüksek oran” sayılır, daha sıkı eşikle önerilir. Deneme aşamasında: karne doldukça işe yarayıp yaramadığı "
-            f"görülecek. {son_}</small></p>"
+            "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
+            "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
+            f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
             + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz canlı öneri yok.</p>")
-            + (f"<div class='karne'><p><b>Canlı karne</b> (son 3 gün)</p><ul>{karne_}</ul></div>" if karne_ else "")
+            + (f"<div class='karne'><p><b>Canlı karne</b>"
+               + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
+            + canli_olcum_html(d.get("olcum_karne") or {})
             + mac_defteri_html()
             + "</section>")
+
+
+def canli_olcum_html(k):
+    """Canlı ölçüm: izlenen maçların bütün canlı oranları, hesabın İddaa'dan ne kadar farklı gördüğüne göre."""
+    if not k or not k.get("mac"):
+        return ""
+    sira = ("-5'ten az", "-5/-2", "-2/+2", "+2/+5", "+5/+10", "+10 üstü", "hesaba göre kârlı")
+    satir = "".join(f"<tr><td>{html.escape(a)}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{y[3]:.0f}</td>"
+                    f"<td>{100 * y[4] / y[0]:.0f} TL</td></tr>" for a in sira for y in [(k.get("fark") or {}).get(a)] if y and y[0])
+    return (f"<div class='karne'><p><b>Canlı ölçüm: kim daha isabetli?</b> ({k['mac']} maç)</p><p><small>Satırlar: hesabın ihtimali "
+            "İddaa'nınkinden kaç puan yüksek. “Tuttu” hesaba yakınsa hesap, İddaa'ya yakınsa İddaa haklı.</small></p>"
+            "<table><tr><th>Fark (puan)</th><th>Oran / maç</th><th>Tuttu</th><th>İddaa'ya göre</th><th>Hesaba göre</th>"
+            "<th>100 TL'den</th></tr>" + satir + "</table></div>")
 
 
 def mac_defteri_html():
@@ -18080,7 +18103,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221323"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221348"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
