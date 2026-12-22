@@ -14876,6 +14876,28 @@ def model_pazar_karnesi(ham, simdi):
         _model_kayit_dosyasi().write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
+    try:  # oyuncu bahislerinin denetimi: kaç maçtan geliyor, oynamayan oyuncu "yattı" mı yazılmış
+        depo = json.loads((veri_klasoru() / "espn_oyuncu_sonuc.json").read_text(encoding="utf-8"))
+        maclar_, gr_, ornek = {}, {}, []
+        for a_, v in kayit.items():
+            if v[5] != "oyuncu" or v[4] is None or not v[6]:
+                continue
+            kod_, eid, aid, alan, n = v[6]
+            st = (depo.get(f"{kod_}|{eid}") or {}).get(str(aid)) or {}
+            z = maclar_.setdefault(a_.split("|", 4)[2] + "-" + a_.split("|", 4)[3], [0, 0, 0.0, 0.0])
+            z[0] += 1; z[1] += v[4]; z[2] += v[2]; z[3] += v[3]
+            oynadi = st.get("appearances")
+            g = gr_.setdefault((alan, n, "oynadı" if oynadi else "OYNAMADI" if oynadi == 0 else "belirsiz"), [0, 0, 0.0, 0.0])
+            g[0] += 1; g[1] += v[4]; g[2] += v[2]; g[3] += v[3]
+            if len(ornek) < 3 and not oynadi:
+                ornek.append((a_, st))
+        if maclar_:
+            print("Oyuncu denetimi maç: " + "; ".join(f"{k} {z[1]}/{z[0]} (model {z[2]:.1f}, İddaa {z[3]:.1f})" for k, z in maclar_.items()))
+            print("Oyuncu denetimi tür: " + "; ".join(f"{k[0]} {k[1]}+ {k[2]} {g[1]}/{g[0]} (model {g[2]:.1f}, İddaa {g[3]:.1f})"
+                                                      for k, g in sorted(gr_.items())))
+            print("Oyuncu denetimi örnek: " + json.dumps(ornek, ensure_ascii=False)[:1500])
+    except Exception as h:
+        print(f"Oyuncu denetimi yapılamadı: {type(h).__name__}: {h}")
     farklar, kume_ = {}, {}
     for a_, v in kayit.items():
         if v[4] is None:
@@ -17728,7 +17750,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220416"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220421"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
