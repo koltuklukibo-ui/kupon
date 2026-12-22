@@ -2963,7 +2963,7 @@ tWtrDT6MK16DclMWldUlLNJhKDOD0Bo2gRfsGoFbHqFq7iQ8eNAxVHylhyatnOX9
 -----END CERTIFICATE-----"""  # yalnız açık anahtar (şifreler, açamaz)
 
 
-def kayitlari_aktar(klasor, surum="1"):
+def kayitlari_aktar(klasor, surum="2"):
     """Çözümleme için oran/sonuç kayıtlarını (kişisel veri ya da anahtar YOK) günlüğe şifreli yazar; her sürüm
     bir kez. Özel anahtar yalnız çözümleme makinesinde."""
     if klasor or os.environ.get("GITHUB_ACTIONS") != "true":
@@ -2976,7 +2976,8 @@ def kayitlari_aktar(klasor, surum="1"):
     import gzip
     import subprocess
     paket = {}
-    for ad in ("iddaa_kayit", "keskin_kayit", "hareket_kayit", "model_pazar", "yorumcu", "kart_kayit_v2", "devre_tamam", "gecmis"):
+    for ad in ("iddaa_kayit", "keskin_kayit", "hareket_kayit", "model_pazar", "yorumcu", "kart_kayit_v2", "devre_tamam", "gecmis", "iddaa_yazar", "olbg_mac",
+               "hareket_capa"):
         try:
             paket[ad] = json.loads((veri_klasoru() / f"{ad}.json").read_text(encoding="utf-8"))
         except Exception:
@@ -18019,7 +18020,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221259"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221315"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
