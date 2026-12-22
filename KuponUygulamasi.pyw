@@ -3583,26 +3583,36 @@ def nobet_kutusu(simdi):
               "olduğuna bak. Ayrıntı ve karne: Oran hareketleri sekmesi.</small></p></section>")
 
 
-def paket_html(paket):
-    """Kullanıcı isteği (22.12): "5 oranlı kombineleri geliştir". Arşivde 70 yoğun günde aynı bütçeyle: tek 5 oranlı kupon
-    günlerin %16'sında, maçları ayrı 3 kupon %44'ünde, 4 kupon %50'sinde kârla bitti; ortalama dönüş aynı (100 TL'den ~77). Yani
-    bölmek kaybı azaltmaz, tutan günü çoğaltır. Üst üste boş gün: tek kuponda en çok 19, üçte 6. paket: [(p, oran, ad)]."""
-    if len(paket) < 2:
+def paket_html(paket, tur="5"):
+    """Kullanıcı isteği (22.12): "5 oranlı kombineleri geliştir", "farklı bir şey bul". Arşivde aynı bütçeyle (3+ sezon, İddaa payıyla):
+    tek 5 oranlı kupon 329 günün %16'sında, maçları ayrı 3 kupon 185 günün %38'inde, 4 kupon 111 günün %49'unda kârla bitti; 3 ayrı
+    3.2-3.9 oranlı kupon 354 günün %60'ında. Ortalama dönüş aynı (100 TL'den 80-90): bölmek kaybı azaltmaz, kârlı günü çoğaltır.
+    paket: [(p, oran, ad, bacak yazıları)]. tur: "5" (5 oranı böl) ya da "p" (günü kârla kapatma paketi)."""
+    paket = paket[:4 if tur == "5" else 3]
+    if len(paket) < (2 if tur == "5" else 3):
         return ""
-    paket = paket[:4]
-    n, en_az_bir = len(paket), 1 - math.prod(1 - p for p, _, _ in paket)
-    if min(o for _, o, _ in paket) <= n:  # bir kupon tutunca bütçe geri gelmeli
+    n, en_az_bir = len(paket), 1 - math.prod(1 - x[0] for x in paket)
+    if min(x[1] for x in paket) <= n:  # bir kupon tutunca bütçe geri gelmeli
         return ""
-    ort = sum(p * o for p, o, _ in paket) / n
-    tl = 100 * n
-    print(f"Bölünmüş paket: {n} kupon, en az biri %{100 * en_az_bir:.0f}, tek başına en iyisi %{100 * max(p for p, _, _ in paket):.0f}")
-    return (f"<section><h2>5 oranı böl: {n} ayrı kupon</h2><p>Tek 5'lik yerine <b>aynı parayı</b> maçları birbirinden farklı {n} kupona böl. "
-            f"En az birinin tutma ihtimali <b>%{100 * en_az_bir:.0f}</b>; en iyisini tek başına oynasan %{100 * max(p for p, _, _ in paket):.0f}.</p>"
-            "<ul class='ms-liste'>" + "".join(f"<li>{html.escape(ad)} · oran <b>{o:.2f}</b> · tutma %{100 * p:.0f} · örnek 100 TL</li>" for p, o, ad in paket)
-            + f"</ul><p><small>Örnek: toplam {tl} TL ayırdıysan her kupona 100 TL. Biri tutarsa yaklaşık "
-              f"{100 * min(o for _, o, _ in paket):.0f}-{100 * max(o for _, o, _ in paket):.0f} TL döner, günü kârla kapatırsın. "
-              "Geçmişte 70 yoğun günde denendi: tek kupon günlerin %16'sında, 3'e bölünmüş hali %44'ünde kârla bitti. Ortalama dönüş "
-              f"değişmiyor (100 TL'den yaklaşık {100 * ort:.0f} TL); bu yüzden parayı artırma, yalnız böl.</small></p></section>")
+    ort, tl = sum(x[0] * x[1] for x in paket) / n, 100 * n
+    print(f"Bölünmüş paket ({tur}): {n} kupon, en az biri %{100 * en_az_bir:.0f}, tek başına en iyisi %{100 * max(x[0] for x in paket):.0f}")
+    lo, hi = min(x[1] for x in paket), max(x[1] for x in paket)
+    if tur == "5":
+        bas = f"5 oranı böl: {n} ayrı kupon"
+        giris = (f"Tek 5'lik yerine <b>aynı parayı</b> maçları birbirinden farklı {n} kupona böl. En az birinin tutma ihtimali "
+                 f"<b>%{100 * en_az_bir:.0f}</b>; en iyisini tek başına oynasan %{100 * max(x[0] for x in paket):.0f}.")
+        gecmis = "tek 5'lik kupon günlerin %16'sında, 3'e bölünmüşü %38'inde, 4'e bölünmüşü %49'unda kârla bitti"
+    else:
+        bas = "Günü kârla kapatma paketi: 3 kupon"
+        giris = (f"Maçları birbirinden farklı üç kupon, her biri yaklaşık 3.5 oran. <b>Parayı üçe böl.</b> En az birinin tutma ihtimali "
+                 f"<b>%{100 * en_az_bir:.0f}</b>; biri tutunca bütçen geri gelir, ikisi tutarsa ikiye katlanır.")
+        gecmis = "bu yapı 354 günün %60'ında kârla bitti (kârlı günde 100 TL ortalama 149 TL oldu)"
+    return (f"<section><h2>{bas}</h2><p>{giris}</p><ul class='ms-liste'>" + "".join(
+        f"<li><b>{html.escape(x[2])}</b> · oran <b>{x[1]:.2f}</b> · tutma %{100 * x[0]:.0f}"
+        + ("<br><small>" + "<br>".join(html.escape(y) for y in x[3]) + "</small>" if x[3] else "") + "</li>" for x in paket)
+        + f"</ul><p><small>Örnek: toplam {tl} TL ayırdıysan her kupona 100 TL. Yalnız biri tutarsa {100 * lo:.0f}-{100 * hi:.0f} TL döner. "
+          f"Geçmiş maçlarla denendi: {gecmis}. Ortalama dönüş değişmiyor (100 TL'den yaklaşık {100 * ort:.0f} TL); bu yüzden parayı "
+          "artırma, yalnız böl.</small></p></section>")
 
 
 def genis_kupon_html(simdi, kayit=()):
@@ -3625,7 +3635,7 @@ def genis_kupon_html(simdi, kayit=()):
     paket, paket_mac = [], set()
     for ad_, k_ in kayit:  # sayfanın kendi 5 oranlı ana kuponu da paketin bir parçası olabilir
         if k_ and "Ana kupon" in ad_ and 4.8 <= k_[1] <= 7.5 and math.exp(k_[0]) >= 0.14 and not paket:
-            paket.append((math.exp(k_[0]), k_[1], "Ana kupon"))
+            paket.append((math.exp(k_[0]), k_[1], "Ana kupon", []))
             paket_mac |= {IDDAA_OLAY[mac_no(m)][0] for m, _ in k_[2] if IDDAA_OLAY.get(mac_no(m))}
     kart, say = [], 0
     for tur_, baslik, en_cok in (("5", "Geniş havuz: 5 oranlı kombine", 3), ("3", "Geniş havuz: 2.5-3.5 oran", 2)):
@@ -3635,7 +3645,7 @@ def genis_kupon_html(simdi, kayit=()):
             say += 1
             p = k["p"]
             if tur_ == "5" and not {b["i"] for b in k["b"]} & paket_mac:
-                paket.append((p, k["oran"], f"{baslik}{f' ({i + 1})' if i else ''}"))
+                paket.append((p, k["oran"], f"{baslik}{f' ({i + 1})' if i else ''}", []))
                 paket_mac |= {b["i"] for b in k["b"]}
             satir = "".join(
                 f"<tr><td>{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M}</td><td>{e(b['mac'])}</td><td class='ad'><b>{e(b['ad'])}</b>"
@@ -3652,7 +3662,12 @@ def genis_kupon_html(simdi, kayit=()):
                 f"sıradan {len(k['b'])} maçlık kupon %{100 * 0.82 ** len(k['b']) / k['oran']:.0f} tutar.</small></p><div class='delik'></div>"
                 f"<table class='bacaklar'><tr class='baslik'><th>Tarih</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>"
                 f"{satir}</table></section>")
-    if not kart:
+    guven = [(k["p"], k["oran"], f"{i + 1}. kupon", [f"{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M} {b['mac']}: {b['ad']} · {b['oran']:.2f}"
+                                                        + (f" · MBS {b['mbs']}" if (b.get("mbs") or 1) > 1 else "") for b in k["b"]])
+             for i, k in enumerate(k for k in (g.get("k") or {}).get("p") or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
+                                   and (b.get("i"), b["ad"]) not in kotu_ for b in k["b"]))]
+    guven_ = paket_html(guven, "p")
+    if not kart and not guven_:
         return ""
     biten = {x: [k for k in d.get("firsat") or [] if k.get("tur", "5") == x and k.get("sonuc") in (True, False)] for x in ("5", "3")}
     karne = "; ".join(f"{'5' if x == '5' else '2.5-3.5'} oranlı {len(v)} kupondan {sum(k['sonuc'] is True for k in v)} tuttu "
@@ -3662,7 +3677,7 @@ def genis_kupon_html(simdi, kayit=()):
             f"{g.get('mac', 0)} maçından kuruldu ({datetime.fromtimestamp(g['an'], TR):%H:%M} oranlarıyla). Tek ölçü fiyat: gerçek "
             "ihtimaline göre en az pahalı bahisler birleştirildi. Sakatlık, haber ve yorum süzgeci bu maçlarda yok; oynamadan önce "
             "İddaa'daki oranın aynı olduğuna bak." + (f" Telefona gönderilenlerin karnesi: {karne}." if karne else "")
-            + "</small></p></section>" + paket_html(paket) + "".join(kart))
+            + "</small></p></section>" + guven_ + paket_html(paket) + "".join(kart))
 
 
 def hareket_sekmesi(havuz, simdi):
@@ -18886,7 +18901,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612222018"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612222020"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

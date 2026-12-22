@@ -181,7 +181,7 @@ def firsat_kuponu(satirlar, simdi, alt=4.8, ust=7.5):
 def genis_yaz(durum, satirlar, simdi, n_mac):
     """Sayfadaki "geniş havuz" bölümü: İddaa'nın Pinnacle'la doğrulanabilen bütün maçlarından en iyi kombineler."""
     gen = {"an": round(simdi.timestamp()), "mac": n_mac, "k": {}}
-    for tur_, alt_, ust_, en_az, adet in (("5", 4.8, 7.5, 0.14, 4), ("3", 2.5, 3.5, 0.28, 3)):
+    for tur_, alt_, ust_, en_az, adet in (("5", 4.8, 7.5, 0.14, 4), ("3", 2.5, 3.5, 0.28, 3), ("p", 3.2, 3.9, 0.22, 3)):
         v, _ = firsat_kuponlari(satirlar, simdi, alt_, ust_, adet)
         gen["k"][tur_] = [{"p": round(p, 4), "oran": round(o, 2), "b": [
             {"i": x[4].get("i"), "mac": f"{x[4].get('hn')} - {x[4].get('an')}", "bas": x[4].get("d"), "ad": bahis_adi(x[5], x[6], x[7]), "oran": x[2],
