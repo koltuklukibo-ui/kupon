@@ -74,11 +74,30 @@ def skorla(kod, sov, n, h, a):
         return None
 
 
+# 23.12 araştırması: İddaa'nın payı ayıklanmış ihtimali bu türlerde düzenli yanılıyor (9.000 arşiv maçı; yarısında öğrenilip öbür
+# yarısında sınandı: sapma puanı 2.34 → 0.50, log-kayıp kazancı z +3.7). Skor modelimiz aynı maçlarda sapmasız (0.91); yarı yarıya
+# karışım İddaa'nın hatasını içeri taşıyordu: favori 2+ farkla kazanır %22.8 / gerçek %21.1, Beraberlik ve KG Var %18.9 / %20.2.
+# (pazar, çizgi): {seçenek: gerçek / İddaa}. Karşılıklı golde önceki +3.5 puan fazlaymış (gerçek fark 1.5).
+IP_DUZ = {
+    ("2_100", "-1"): {"1": 0.879, "0": 1.017, "2": 1.048},
+    ("2_89", ""): {"Var": 1.026, "Yok": 0.972},
+    ("2_100", "1"): {"1": 1.04, "0": 0.973, "2": 0.895},
+    ("2_7", "2.5"): {"2 ve Alt": 0.958, "0 ve Üst": 1.085},
+    ("2_7", "1.5"): {"1 ve Alt": 1.042, "0 ve Alt": 0.903, "2 ve Alt": 0.958, "1 ve Üst": 0.99, "0 ve Üst": 1.052},
+    ("2_700", "2.5"): {"Alt ve Var": 1.013, "Üst ve Var": 1.03, "Alt ve Yok": 0.985, "Üst ve Yok": 0.927},
+    ("2_698", ""): {"0 ve Var": 1.063, "0 ve Yok": 0.91, "2 ve Var": 0.992, "2 ve Yok": 0.978},
+    ("2_4", ""): {"0-1 gol": 0.978, "2-3 gol": 1.04, "4-5 gol": 0.988, "6+ gol": 0.847},
+    ("2_7", "3.5"): {"1 ve Alt": 1.03, "0 ve Alt": 0.992, "2 ve Alt": 1.02, "1 ve Üst": 0.935, "0 ve Üst": 1.074, "2 ve Üst": 0.908},
+    ("2_100", "-2"): {"1": 0.891, "0": 0.927, "2": 1.028},
+    ("2_100", "2"): {"2": 0.928, "0": 0.921},
+}
+
+
 def turetilmis(P, ie, sira):
     """22.12: kombine için geniş havuz. İddaa'nın en ucuz sattığı bahis (karşılıklı gol Var) Pinnacle kıyasında yoktu. Pinnacle'ın
     maç sonucu, alt/üst ve takım golü ihtimallerine en iyi uyan gol beklentisinden (31 bin maçla düzeltilmiş skor dağılımı) öbür
     pazarların ihtimali çıkarılır; maç maç hatası şişmesin diye İddaa'nın payı ayıklanmış ihtimaliyle yarı yarıya karıştırılır
-    (karşılıklı golde İddaa'nın sistemli 3.5 puanlık farkı eklenerek). Döner: [(getiri, p, oran, mbs, maç, kod, çizgi, seçenek)]."""
+    (İddaa'nın türe göre düzenli hatası IP_DUZ ile ayıklanarak). Döner: [(getiri, p, oran, mbs, maç, kod, çizgi, seçenek)]."""
     g = lambda k, c, n: P.get((k, c, n))
     ms = [g("1_1", "", x) for x in ("1", "0", "2")]
     if None in ms:
@@ -114,7 +133,7 @@ def turetilmis(P, ie, sira):
             v = [(q, skorla(kod, sov, n, h, a)) for (h, a), q in D.items()]
             if any(r is None for _, r in v):
                 continue
-            ip = 1 / od / top + (0.035 if (kod, n) == ("2_89", "Var") else -0.035 if (kod, n) == ("2_89", "Yok") else 0.0)
+            ip = 1 / od / top * IP_DUZ.get((kod, sov), {}).get(n, 1.0)
             p = 0.5 * sum(q for q, r in v if r) + 0.5 * ip
             if 0.03 < p < 0.97 and p * od <= 1.0:  # 1.0 üstü çoğunlukla hesabın hatasıdır
                 sat.append((od * p, p, od, p_.get("mbc") or ie.get("mbc") or 1, ie, kod, sov, n))
@@ -178,6 +197,31 @@ def firsat_kuponu(satirlar, simdi, alt=4.8, ust=7.5):
     return (v[0] if v else None), n
 
 
+def dislayan_ciftler(satirlar, simdi, alt=4.4, ust=7.0, en_az=0.83, adet=4):
+    """23.12 araştırması: aynı maçtan aynı anda tutamayacak iki tek bahis ("Beraberlik ve KG Var" ile "Ev sahibi tam 1 farkla" gibi).
+    Ayrı maçlardaki iki kuponda ihtimaller kısmen üst üste biner (ikisi birden tutar); birbirini dışlayanlarda toplanır. 632 gün, 50 fiyat
+    senaryosu: 4 ayrı kuponda en az biri günlerin %53.0'ında, dışlayan 2 + ayrı 2 kuponda %55.9'unda tuttu (z +4.5); dönüş 83 → 86.
+    İki kupon ayrı ayrı oynanır, o yüzden MBS 1 şart. Döner: maç başına en iyi çift [(değer, x1, x2)]."""
+    t0, olay = simdi.timestamp(), {}
+    for x in satirlar:
+        g, p, odd, mbs, ie, kod, sov, n = x
+        if (kod in FIRSAT_KOD and kod != "2_48" or kod in TUREV_KOD) and (mbs or 1) == 1 and alt <= odd <= ust and g >= en_az \
+                and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
+            olay.setdefault(ie.get("i"), []).append(x)
+    v = []
+    for xs in olay.values():
+        kume = [{(h, a) for h in range(9) for a in range(9) if _sonuc(x[5], x[6], str(x[7]), h, a, None)} for x in xs]
+        en = None
+        for i, j in itertools.combinations(range(len(xs)), 2):
+            if kume[i] and kume[j] and not kume[i] & kume[j]:
+                d = (xs[i][0] + xs[j][0]) / 2
+                if en is None or d > en[0]:
+                    en = (d, xs[i], xs[j])
+        if en:
+            v.append(en)
+    return sorted(v, key=lambda z: -z[0])[:adet]
+
+
 def genis_yaz(durum, satirlar, simdi, n_mac):
     """Sayfadaki "geniş havuz" bölümü: İddaa'nın Pinnacle'la doğrulanabilen bütün maçlarından en iyi kombineler."""
     gen = {"an": round(simdi.timestamp()), "mac": n_mac, "k": {}}
@@ -187,6 +231,13 @@ def genis_yaz(durum, satirlar, simdi, n_mac):
             {"i": x[4].get("i"), "mac": f"{x[4].get('hn')} - {x[4].get('an')}", "bas": x[4].get("d"), "ad": bahis_adi(x[5], x[6], x[7]), "oran": x[2],
              "p": round(x[1], 4), "mbs": x[3] or 1, "tur": "hesap" if x[5] in TUREV_KOD else "pinnacle"} for x in c]}
             for p, o, c in v if p >= en_az]
+    try:
+        gen["k"]["d"] = [{"p": round(x1[1] + x2[1], 4), "oran": round(min(x1[2], x2[2]), 2), "b": [
+            {"i": x[4].get("i"), "mac": f"{x[4].get('hn')} - {x[4].get('an')}", "bas": x[4].get("d"), "ad": bahis_adi(x[5], x[6], x[7]), "oran": x[2],
+             "p": round(x[1], 4), "mbs": x[3] or 1, "tur": "hesap" if x[5] in TUREV_KOD else "pinnacle"} for x in (x1, x2)]}
+            for _, x1, x2 in dislayan_ciftler(satirlar, simdi)]
+    except Exception as h:
+        print(f"Dışlayan çift kurulamadı: {type(h).__name__}: {h}")
     durum["genis"] = gen
     print("Geniş havuz: " + " | ".join(f"{k_} oran: " + ", ".join(f"%{100 * x['p']:.1f} ({x['oran']}, {len(x['b'])} maç)" for x in v)
                                          for k_, v in gen["k"].items()))

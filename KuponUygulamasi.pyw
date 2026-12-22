@@ -2606,6 +2606,53 @@ def yorumcu_ustunlugu():
 SKOR_R_PIYASA = [False]  # skor kör nokta düzeltmesi piyasa (İddaa) ihtimaline de uygulansın mı (kayıtta sınanınca)
 
 
+# 23.12 araştırması (kullanıcı isteği: "5 oran için kapsamlı araştırma"): kayıtlardaki piyasa ihtimalimiz 57 bahis türünde 31.390
+# maçın sonucuyla kıyaslandı. Çoğu tür tam isabetli (MS 1 %43.7 / gerçek %43.5); aşağıdakiler düzenli kayıyor. ad: (a, b, orta):
+# log-oran = x + a + b (x - orta). İlk 3 sezonda öğrenilip görmediği son 2 sezonda log-kaybı azaltanlar (z >= 1.5): favorinin tam 1
+# farkla kazanması %25.4 → gerçek %28.2 (İddaa'nın gerçek oranlarıyla 189 maçta da %25.4 tuttu, biz %22.2 diyorduk). Skor
+# modelinden türetilenler ("Beraberlik ve KG Var" gibi) 21.12'de SKOR_F1 ile düzeldi: burada yok, ikinci kez düzeltilmez.
+ARSIV_DUZ = {
+    "Handikap (0:1) X": (0.058, 0.343, -1.234), "Handikap (0:1) 1": (-0.065, 0.055, -1.189), "Handikap (0:1) 2": (-0.007, 0.117, 0.121),
+    "Handikap (1:0) X": (0.033, 0.313, -1.323), "Deplasman 1.5 Üst": (0.071, -0.036, -0.763), "Deplasman 1.5 Alt": (-0.070, -0.044, 0.693),
+    "İlk yarı/Maç sonucu 1/1": (-0.027, 0.087, -1.101), "İlk yarı/Maç sonucu X/1": (-0.023, 0.153, -1.783),
+    "İlk yarı/Maç sonucu X/2": (-0.053, 0.180, -2.102)}
+ARSIV_HAM = {}  # (maç no, bahis) -> düzeltmeden önceki ihtimal: İddaa kaydı hep aynı tanımla tutulsun
+
+
+def arsiv_p(ad, p):
+    """Piyasa ihtimalinin 31 bin maçta sınanmış düzeltmesi (tablo dışı bahiste aynen)."""
+    d = ARSIV_DUZ.get(ad)
+    if not d or not p or not 0.02 < p < 0.98:
+        return p
+    x = math.log(p / (1 - p))
+    q = 1 / (1 + math.exp(-(x + d[0] + d[1] * max(-1.2, min(1.2, x - d[2])))))
+    return p * max(0.85, min(1.2, q / p))
+
+
+def arsiv_duzelt(havuz, detay):
+    """Oranlı gol/taraf bahislerinde ARSIV_DUZ, tek yerde ve bir kez (sayfanın her yeri aynı ihtimali göstersin). Pinnacle'ın o
+    bahis için kendi oranı varsa dokunulmaz."""
+    ARSIV_HAM.clear()
+    yeni = []
+    for m, sec in havuz:
+        v = []
+        for s in sec:
+            k = (mac_no(m), s[0])
+            if s[0] in ARSIV_DUZ and not s[7] and len(s) > 9 and s[9] and k not in KESKIN_P:
+                r = arsiv_p(s[0], s[9]) / s[9]
+                if abs(r - 1) >= 0.005:
+                    ARSIV_HAM[k] = s[9]
+                    p2 = min(0.97, s[2] * r)
+                    s = s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:9] + (min(0.97, s[9] * r),) + s[10:]
+            v.append(s)
+        yeni.append((m, v))
+        if detay is not None:
+            detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
+    if ARSIV_HAM:
+        print(f"Arşiv ihtimal düzeltmesi (31.390 maç): {len(ARSIV_HAM)} bahis")
+    return yeni
+
+
 def piyasa_skor_duzelt(havuz, detay):
     """Skor modelinin kör noktaları İddaa'nın fiyatında da varsa (SKOR_R_PIYASA, kayıtlı bahislerde sınanır) oranlı gol
     bahislerinin piyasa ihtimali de maç maç düzeltilir: düzeltilmiş / düzeltmesiz skor dağılımı oranı (0.85-1.20)."""
@@ -2621,7 +2668,7 @@ def piyasa_skor_duzelt(havuz, detay):
         D1, D0 = skor_dagilimi(l_[0], l_[1], pay), skor_dagilimi(l_[0], l_[1], pay, duz=False)
         v = []
         for s in sec:
-            k = bahis_kosulu(s[0]) if s[0] in SKOR_R and not s[7] and len(s) > 9 else None
+            k = bahis_kosulu(s[0]) if s[0] in SKOR_R and s[0] not in ARSIV_DUZ and not s[7] and len(s) > 9 else None
             if k and s[3] not in ("korner", "oyuncu", "kart", "takım", "özel"):
                 p0 = sum(q for c, q in D0.items() if k(*c))
                 if p0 > 0.02:
@@ -3583,6 +3630,35 @@ def nobet_kutusu(simdi):
               "olduğuna bak. Ayrıntı ve karne: Oran hareketleri sekmesi.</small></p></section>")
 
 
+def dislayan_paket_html(cift, ayri):
+    """23.12 araştırması: 4 kupon = aynı maçta birbirini dışlayan 2 tek bahis + başka maçlardan 2 ayrı kupon. 632 gün, 50 fiyat
+    senaryosunda en az biri günlerin %55.9'unda tuttu (4'ü de ayrı maçlarda %53.0, z +4.5); dönüş 83 → 86.
+    cift: {"mac", "b": [2 bahis]}; ayri: [(p, oran, ad, bacak yazıları)]."""
+    ayri = ayri[:2]
+    b1, b2 = cift["b"]
+    oran = [b1["oran"], b2["oran"]] + [x[1] for x in ayri]
+    n = len(oran)
+    if len(ayri) < 2 or min(oran) <= n:
+        return ""
+    p2 = b1["p"] + b2["p"]
+    en_az_bir = 1 - (1 - p2) * math.prod(1 - x[0] for x in ayri)
+    ort = (b1["p"] * b1["oran"] + b2["p"] * b2["oran"] + sum(x[0] * x[1] for x in ayri)) / n
+    e = html.escape
+    print(f"Dışlayan paket: {cift['b'][0]['mac']}: {b1['ad']} / {b2['ad']}; en az biri %{100 * en_az_bir:.0f}")
+    zaman = datetime.fromtimestamp(b1["bas"], TR)
+    satir = "".join(f"<li><b>{i}. kupon</b> · oran <b>{b['oran']:.2f}</b> · tutma %{100 * b['p']:.0f}<br><small>{zaman:%d.%m %H:%M} "
+                    f"{e(b['mac'])}: <b>{e(b['ad'])}</b> (tek maç)</small></li>" for i, b in ((1, b1), (2, b2)))
+    satir += "".join(f"<li><b>{i}. kupon</b> · oran <b>{x[1]:.2f}</b> · tutma %{100 * x[0]:.0f}<br><small>"
+                     + ("<br>".join(e(y) for y in x[3]) if x[3] else e(x[2])) + "</small></li>" for i, x in enumerate(ayri, 3))
+    return (f"<section><h2>5 oranı dörde böl: biri tutsun yeter</h2><p>Aynı parayı dört ayrı kupona böl. En az birinin tutma ihtimali "
+            f"<b>%{100 * en_az_bir:.0f}</b>.</p><ul class='ms-liste'>{satir}</ul>"
+            f"<p><small><b>1. ve 2. kupon bilerek aynı maçtan:</b> ikisi aynı anda tutamaz, bu yüzden ihtimalleri toplanır "
+            f"(%{100 * p2:.0f}). Bunları tek kuponda birleştirme, iki ayrı kupon yap. Örnek: 400 TL ayırdıysan her birine 100 TL; "
+            f"yalnız biri tutarsa {100 * min(oran):.0f}-{100 * max(oran):.0f} TL döner. Geçmiş 632 günde bu yapı günlerin %56'sında en az bir "
+            f"5'lik tutturdu. Ortalama dönüş 100 TL'den yaklaşık {100 * ort:.0f} TL: uzun vadede yine kayıp, bu yüzden parayı artırma, "
+            "yalnız böl.</small></p></section>")
+
+
 def paket_html(paket, tur="5"):
     """Kullanıcı isteği (22.12): "5 oranlı kombineleri geliştir", "farklı bir şey bul". Arşivde aynı bütçeyle (3+ sezon, İddaa payıyla):
     tek 5 oranlı kupon 329 günün %16'sında, maçları ayrı 3 kupon 185 günün %38'inde, 4 kupon 111 günün %49'unda kârla bitti; 3 ayrı
@@ -3632,11 +3708,12 @@ def genis_kupon_html(simdi, kayit=()):
                 bizde.setdefault(IDDAA_OLAY[mac_no(m)][0], set()).add(s[0])
     # 22.12: geniş havuz yalnız fiyata bakıyor; aynı sayfanın "oranı kötüye gidiyor, oynanmaz" dediği bahis burada önerilebiliyordu
     kotu_ = {(IDDAA_OLAY[mn_][0], ad_) for mn_, ad_ in HAREKET_KOTU if IDDAA_OLAY.get(mn_)}
-    paket, paket_mac = [], set()
+    paket, paket_mac, paket_i = [], set(), []
     for ad_, k_ in kayit:  # sayfanın kendi 5 oranlı ana kuponu da paketin bir parçası olabilir
         if k_ and "Ana kupon" in ad_ and 4.8 <= k_[1] <= 7.5 and math.exp(k_[0]) >= 0.14 and not paket:
             paket.append((math.exp(k_[0]), k_[1], "Ana kupon", []))
             paket_mac |= {IDDAA_OLAY[mac_no(m)][0] for m, _ in k_[2] if IDDAA_OLAY.get(mac_no(m))}
+            paket_i.append(set(paket_mac))
     kart, say = [], 0
     for tur_, baslik, en_cok in (("5", "Geniş havuz: 5 oranlı kombine", 3), ("3", "Geniş havuz: 2.5-3.5 oran", 2)):
         v = [k for k in (g.get("k") or {}).get(tur_) or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
@@ -3645,7 +3722,10 @@ def genis_kupon_html(simdi, kayit=()):
             say += 1
             p = k["p"]
             if tur_ == "5" and not {b["i"] for b in k["b"]} & paket_mac:
-                paket.append((p, k["oran"], f"{baslik}{f' ({i + 1})' if i else ''}", []))
+                paket.append((p, k["oran"], f"{baslik}{f' ({i + 1})' if i else ''}", [
+                    f"{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M} {b['mac']}: {b['ad']} · {b['oran']:.2f}"
+                    + (f" · MBS {b['mbs']}" if (b.get("mbs") or 1) > 1 else "") for b in k["b"]]))
+                paket_i.append({b["i"] for b in k["b"]})
                 paket_mac |= {b["i"] for b in k["b"]}
             satir = "".join(
                 f"<tr><td>{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M}</td><td>{e(b['mac'])}</td><td class='ad'><b>{e(b['ad'])}</b>"
@@ -3667,6 +3747,14 @@ def genis_kupon_html(simdi, kayit=()):
              for i, k in enumerate(k for k in (g.get("k") or {}).get("p") or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
                                    and (b.get("i"), b["ad"]) not in kotu_ for b in k["b"]))]
     guven_ = paket_html(guven, "p")
+    # aynı maçtan birbirini dışlayan iki 5'lik + başka maçlardan iki kupon; kurulamazsa eski bölünmüş paket
+    dis_ = ""
+    for c_ in (g.get("k") or {}).get("d") or []:
+        if any((b.get("bas") or 0) <= simdi.timestamp() + 300 or (b.get("i"), b["ad"]) in kotu_ for b in c_["b"]) or c_["b"][0]["i"] in bizde:
+            continue
+        dis_ = dislayan_paket_html(c_, [x for x, ix in zip(paket, paket_i) if c_["b"][0]["i"] not in ix])
+        if dis_:
+            break
     if not kart and not guven_:
         return ""
     biten = {x: [k for k in d.get("firsat") or [] if k.get("tur", "5") == x and k.get("sonuc") in (True, False)] for x in ("5", "3")}
@@ -3677,7 +3765,7 @@ def genis_kupon_html(simdi, kayit=()):
             f"{g.get('mac', 0)} maçından kuruldu ({datetime.fromtimestamp(g['an'], TR):%H:%M} oranlarıyla). Tek ölçü fiyat: gerçek "
             "ihtimaline göre en az pahalı bahisler birleştirildi. Sakatlık, haber ve yorum süzgeci bu maçlarda yok; oynamadan önce "
             "İddaa'daki oranın aynı olduğuna bak." + (f" Telefona gönderilenlerin karnesi: {karne}." if karne else "")
-            + "</small></p></section>" + guven_ + paket_html(paket) + "".join(kart))
+            + "</small></p></section>" + (dis_ or paket_html(paket)) + guven_ + "".join(kart))
 
 
 def hareket_sekmesi(havuz, simdi):
@@ -9232,7 +9320,7 @@ def kupon_listesi(havuz, detay=None):
         if IDDAA_AD_DUZ:  # bahis adına göre (sınamada işe yaradıysa dolu): İddaa'nın sistemli az/çok fiyatladığı bahis
             def _a(s):
                 c_ = IDDAA_AD_DUZ.get(s[0])
-                if not c_ or s[7] or s[3] in ("korner", "oyuncu", "kart", "takım", "özel"):
+                if not c_ or s[7] or s[0] in ARSIV_DUZ or s[3] in ("korner", "oyuncu", "kart", "takım", "özel"):
                     return s
                 p2 = min(0.97, s[2] * c_)
                 return s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:]
@@ -14963,14 +15051,15 @@ def kg_dengele(havuz, detay):
     """22.12: Karşılıklı gol ihtimali skor modelimizden geliyor; ortalaması isabetli (arşivde görmediği 3 sezonda %52.7→52.9,
     %53.7→54.2, %56.8→56.5; canlıda %60.8→60.0) ama maçlar arasındaki fark şişkin: "fiyatı 0.92+" görünen 57 KG Var
     hesapta 94, gerçekte 88 döndü. İddaa'nın payı ayıklanmış ihtimali maç maç bilgi taşıyor ama KG Var'ı ortalama 3.5 puan
-    düşük gösteriyor (56.8; gerçek 60.0). İkisinin yarı yarıya karışımı ikisinden de isabetli (log-kayıp 0.6690; 0.6696, 0.6707)."""
+    düşük gösteriyor (56.8; gerçek 60.0). İkisinin yarı yarıya karışımı ikisinden de isabetli (log-kayıp 0.6690; 0.6696, 0.6707).
+    23.12: 3.5 puan 150 maçlık bir örnektendi; İddaa'nın fiyat formülü 9.000 arşiv maçında oynatılınca fark 1.5 puan çıktı → 1.6."""
     say, yeni = 0, []
     for m, sec in havuz:
         v = []
         for s in sec:
             ip = IDDAA_P.get((mac_no(m), s[0])) if s[0] in ("Karşılıklı gol Var", "Karşılıklı gol Yok") else None
             if ip and (mac_no(m), s[0]) not in KESKIN_P:
-                hedef = 0.5 * s[2] + 0.5 * min(0.95, max(0.05, ip + (0.035 if s[0].endswith("Var") else -0.035)))
+                hedef = 0.5 * s[2] + 0.5 * min(0.95, max(0.05, ip + (0.016 if s[0].endswith("Var") else -0.016)))
                 fark = hedef - s[2]
                 s = s[:2] + (hedef,) + s[3:6] + (min(0.99, max(0.01, s[6] + fark)),) + s[7:9] + (
                     (min(0.97, max(0.03, s[9] + fark)) if s[9] else s[9]),) + s[10:] if len(s) > 9 else s
@@ -17119,7 +17208,7 @@ def iddaa_deger(havuz, ham, klasor, simdi):
         # 5. alan: İddaa'da ilk görülen oran (sonradan İddaa oranının kayması bir şey söylüyor mu, ölçmek için)
         ilk_ = (eski_[4] if len(eski_) > 4 else eski_[0]) if eski_ else round(o, 2)
         zaman_ = (eski_[5] if len(eski_) > 5 else None) if eski_ else f"{simdi:%Y-%m-%dT%H:%M}"
-        kayit[a_] = [round(o, 2), round(s[9] if len(s) > 9 and s[9] and not s[7] else s[2], 4), mbs, None, ilk_, zaman_]
+        kayit[a_] = [round(o, 2), round(ARSIV_HAM.get((mac_no(m), s[0])) or (s[9] if len(s) > 9 and s[9] and not s[7] else s[2]), 4), mbs, None, ilk_, zaman_]
     sinir = simdi.date() - timedelta(days=120)
     kayit = {a: v for a, v in kayit.items() if (tarih(a.split("|")[0]) or simdi.date()) >= sinir}
     gunluk = {}
@@ -18479,6 +18568,10 @@ def calistir(a):
     except Exception as h:
         print(f"Karşılıklı gol dengelemesi yapılamadı: {type(h).__name__}: {h}")
     try:
+        havuz = arsiv_duzelt(havuz, detay)
+    except Exception as h:
+        print(f"Arşiv ihtimal düzeltmesi yapılamadı: {type(h).__name__}: {h}")
+    try:
         yari_golge_kaydet(havuz, detay, ham, an_, a.klasor)
     except Exception as h:
         print(f"İlk yarı gölge kaydı yapılamadı: {h}")
@@ -18901,7 +18994,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612222020"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612222121"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
