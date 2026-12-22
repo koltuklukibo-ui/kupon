@@ -3570,10 +3570,12 @@ def genis_kupon_html(simdi, kayit=()):
         for m, s in (k_[2] if k_ else []):
             if IDDAA_OLAY.get(mac_no(m)):
                 bizde.setdefault(IDDAA_OLAY[mac_no(m)][0], set()).add(s[0])
+    # 22.12: geniş havuz yalnız fiyata bakıyor; aynı sayfanın "oranı kötüye gidiyor, oynanmaz" dediği bahis burada önerilebiliyordu
+    kotu_ = {(IDDAA_OLAY[mn_][0], ad_) for mn_, ad_ in HAREKET_KOTU if IDDAA_OLAY.get(mn_)}
     kart, say = [], 0
     for tur_, baslik, en_cok in (("5", "Geniş havuz: 5 oranlı kombine", 3), ("3", "Geniş havuz: 2.5-3.5 oran", 2)):
         v = [k for k in (g.get("k") or {}).get(tur_) or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
-             and (b.get("i") not in bizde or b["ad"] in bizde[b["i"]]) for b in k["b"])]
+             and (b.get("i") not in bizde or b["ad"] in bizde[b["i"]]) and (b.get("i"), b["ad"]) not in kotu_ for b in k["b"])]
         for i, k in enumerate(v[:en_cok]):
             say += 1
             p = k["p"]
@@ -11224,7 +11226,7 @@ def canli_html(simdi):
     bugun, gor_ = [], set()
     for o in sorted((o for o in d.get("oneriler", []) if o.get("gun") == gun), key=lambda o: -o["t"]):
         esit_ = o["skor"][0] == o["skor"][1] and o.get("st") in (4, 23)  # skor eşitken "kazanır" = "maçın kalanını kazanır"
-        a_ = (o.get("canli"), o["dk"], "mac" if esit_ else o.get("st"), str(o.get("n")))
+        a_ = (o.get("canli"), o["dk"], "mac" if esit_ else (o.get("st"), o.get("sov")), str(o.get("n")))
         if a_ not in gor_:
             gor_.add(a_)
             bugun.append(o)
@@ -11256,6 +11258,15 @@ def canli_html(simdi):
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
             + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz canlı öneri yok.</p>")
+            + "<details open><summary><b>Aynı bahis, daha yüksek oran</b></summary><p><small>İddaa canlıda birebir aynı bahsi farklı "
+              "adla farklı oranla veriyor. 22 Aralık akşamı 14 canlı maçta gördüklerimiz:</small></p><ul class='ms-liste'>"
+              "<li>Bir takım öndeyse ve öbürü henüz gol atmadıysa <b>“KG Yok” yerine “öndeki takım kazanır ve KG Yok”</b>: 6 maçın 6'sında "
+              "daha yüksekti, ortalama %4 (ör. 3-0'da 1.63 yerine 1.72).</li>"
+              "<li><b>Çifte şans yerine 1 farklı handikap</b> (1X = ev sahibi +1 handikapta 1; X2 = ev sahibi -1 handikapta 2): "
+              "bazı liglerde %3-4 yüksek, öbürlerinde aynı; ikisine de bak.</li>"
+              "<li>0-0'da <b>“0.5 Alt” yerine “berabere ve KG Yok”</b> ya da “sıradaki gol olmaz”: %4-5 yüksek olabiliyor.</li></ul>"
+              "<p><small>Bu, bahsi kârlı yapmaz; aynı bahiste cebinde daha çok para bırakır. Canlı öneriler en yüksek oranlısını kendisi "
+              "seçer.</small></p></details>"
             + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
@@ -18808,7 +18819,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221908"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221955"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

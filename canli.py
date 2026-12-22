@@ -44,6 +44,7 @@ ESIK = 1.10           # normal öneri
 ESIK_YUKSEK = 1.20    # oran 3.00 ve üstü ("yüksek oran" öneri): model hatasına karşı daha temkinli
 FARK_UST = 0.15       # hesabım İddaa'nın kendi ihtimalinden 15 puandan fazla yüksekse bilmediğim bir şey vardır
 GUNLUK_EN_COK = 120   # günde en çok bildirim (kullanıcı isteği 22.12: "her avantajı atabilir her maçta")
+TURDA_EN_COK = 3      # aynı anda aynı maçtan en çok öneri (yeni pazarlar aynı yöne bakabiliyor; en iyi fiyatlılar)
 MAC_SAATTE = 12       # bir maç için saatte en çok bildirim
 
 
@@ -151,28 +152,79 @@ def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0)):
             "ra": sum(j * J[i][j] for i in range(EN_GOL) for j in range(EN_GOL))}
 
 
+def kosul(st, sov, n, h, a):
+    """Seçeneğin tuttuğu son skorlar: f(H, A) -> bool. h, a: şu anki skor. Tanımadığım pazarda None. 22.12'de 15 canlı maçın
+    oranlarıyla doğrulandı: handikap (12, 896) ve takım alt/üstü (203, 207) maçın bütününe göre; eksi handikap ev sahibine yazılır."""
+    n = str(n)
+    if st == 4:  # maç sonucu
+        return {"1": lambda H, A: H > A, "0": lambda H, A: H == A, "2": lambda H, A: H < A}.get(n)
+    if st == 23:  # maçın kalanını kim kazanır
+        return {"1": lambda H, A: H - h > A - a, "0": lambda H, A: H - h == A - a, "2": lambda H, A: H - h < A - a}.get(n)
+    if st in (12, 896) and sov not in (None, ""):  # handikaplı maç sonucu
+        try:
+            k = float(sov)
+        except ValueError:
+            return None
+        return {"1": lambda H, A: H + k > A, "0": lambda H, A: H + k == A, "2": lambda H, A: H + k < A}.get(n)
+    if st == 129:  # çifte şans
+        return {"1 ve 0": lambda H, A: H >= A, "1 ve 2": lambda H, A: H != A, "0 ve 2": lambda H, A: H <= A}.get(n)
+    if st in (14, 18, 203, 207) and sov:  # alt/üst: toplam, ev sahibi, deplasman
+        L = float(sov)
+        g = {203: lambda H, A: H, 207: lambda H, A: A}.get(st, lambda H, A: H + A)
+        return {"Alt": lambda H, A: g(H, A) < L, "Üst": lambda H, A: g(H, A) > L}.get(n)
+    if st == 131:  # karşılıklı gol
+        return {"Var": lambda H, A: H > 0 and A > 0, "Evet": lambda H, A: H > 0 and A > 0,
+                "Yok": lambda H, A: H == 0 or A == 0, "Hayır": lambda H, A: H == 0 or A == 0}.get(n)
+    if st == 708:  # maç sonucu ve karşılıklı gol
+        x = n.split(" ve ")
+        if len(x) != 2 or x[0] not in ("1", "0", "2") or x[1] not in ("Var", "Yok"):
+            return None
+        s, k = kosul(4, None, x[0], h, a), kosul(131, None, x[1], h, a)
+        return lambda H, A: s(H, A) and k(H, A)
+    if st == 868:  # maç skoru
+        x = n.split(":")
+        if len(x) != 2 or not all(y.strip().isdigit() for y in x):
+            return None
+        u_, v_ = int(x[0]), int(x[1])
+        return lambda H, A: (H, A) == (u_, v_)
+    return None
+
+
 def ihtimal(st, sov, n, h, a, D):
     """Canlı pazardaki seçeneğin hesaplanan ihtimali; tanımadığım pazarda None."""
     J = D["J"]
-
-    def toplam(f):
-        return sum(J[i][j] for i in range(EN_GOL) for j in range(EN_GOL) if f(i, j))
-    n = str(n)
-    if st == 4:  # maç sonucu
-        return {"1": lambda: toplam(lambda i, j: h + i > a + j), "0": lambda: toplam(lambda i, j: h + i == a + j),
-                "2": lambda: toplam(lambda i, j: h + i < a + j)}.get(n, lambda: None)()
-    if st in (14, 18) and sov:  # alt/üst
-        L = float(sov)
-        return {"Alt": lambda: toplam(lambda i, j: h + a + i + j < L), "Üst": lambda: toplam(lambda i, j: h + a + i + j > L)}.get(n, lambda: None)()
     if st == 34:  # sıradaki golü kim atar
-        return {"1": D["ilk"][0], "2": D["ilk"][1], "Olmaz": J[0][0]}.get(n)
-    if st == 131:  # karşılıklı gol
-        var = toplam(lambda i, j: h + i > 0 and a + j > 0)
-        return {"Var": var, "Evet": var, "Yok": 1 - var, "Hayır": 1 - var}.get(n)
-    if st == 23:  # maçın kalanını kim kazanır
-        return {"1": lambda: toplam(lambda i, j: i > j), "0": lambda: toplam(lambda i, j: i == j),
-                "2": lambda: toplam(lambda i, j: i < j)}.get(n, lambda: None)()
-    return None
+        return {"1": D["ilk"][0], "2": D["ilk"][1], "Olmaz": J[0][0]}.get(str(n))
+    f = kosul(st, sov, n, h, a)
+    return sum(J[i][j] for i in range(EN_GOL) for j in range(EN_GOL) if f(h + i, a + j)) if f else None
+
+
+def sonuc_kumesi(st, sov, n, h, a):
+    """Seçeneğin tuttuğu skorların kümesi. Kümesi aynı olan iki seçenek aynı bahistir (adı ve oranı farklı olsa da)."""
+    if st == 34 and str(n) == "Olmaz":
+        return frozenset({(0, 0)})
+    f = kosul(st, sov, n, h, a)
+    return frozenset((i, j) for i in range(10) for j in range(10) if f(h + i, a + j)) if f else (st, str(sov), str(n))
+
+
+def canli_ihtimaller(sec, p, kat=1.0):
+    """Oranlardan İddaa'nın kendi ihtimali. 1.00 yazılan seçenek ya artık imkânsızdır (hesaba katılmaz) ya da neredeyse kesindir
+    (oranı bilinmez): o zaman canlı pazarın tipik payı (%24) düşülür. kat: çifte şansta 2 (her sonuç iki seçenekte tutar)."""
+    kalan = [i for i, (_, od) in enumerate(sec) if od > 1.0 or (p[i] is None or p[i] >= 0.01)]
+    if len(kalan) >= 2 and all(sec[i][1] > 1.0 for i in kalan):
+        q = dict(zip(kalan, adil([sec[i][1] for i in kalan])))
+        return [min(0.99, kat * q[i]) if i in q else None for i in range(len(sec))]
+    return [1 / (od * 1.24) if od > 1.0 else None for _, od in sec]
+
+
+def lehine(st, n):
+    """Seçenek hangi takımın lehine (0 ev, 1 deplasman) ya da None."""
+    n = str(n)
+    if st in (4, 23, 34, 12, 896, 708):
+        return {"1": 0, "2": 1}.get(n[:1])
+    if st == 129:
+        return {"1 ve 0": 0, "0 ve 2": 1}.get(n)
+    return {203: 0, 207: 1}.get(st) if n == "Üst" else None
 
 
 # --- kadro: ilk 11, oyuncu değerleri, değişiklikler (kullanıcı isteği 22.12) ---
@@ -357,6 +409,17 @@ def bahis_adi(st, sov, n, ev, dep, h, a):
         return "iki takım da gol atar" if n in ("Var", "Evet") else "iki takımdan biri gol atamaz"
     if st == 23:
         return {"1": f"maçın kalanını {ev} kazanır", "0": "maçın kalanı berabere", "2": f"maçın kalanını {dep} kazanır"}.get(n, n)
+    if st in (12, 896):
+        k = int(float(sov))
+        return f"Handikaplı maç sonucu ({ev} {k:+d}) {n}"
+    if st == 129:
+        return f"Çifte şans {n}"
+    if st in (203, 207):
+        return f"{ev if st == 203 else dep} {sov} {n} (maç boyu)"
+    if st == 708:
+        return f"Maç sonucu ve karşılıklı gol: {n}"
+    if st == 868:
+        return f"Maç skoru {n}"
     return n
 
 
@@ -575,18 +638,10 @@ def zaman_carpani(profil, ad, dk, yan):
 def sonuclandir(o, h, a, ilk):
     """Önerinin sonucu: son skor (h, a) ve öneriden sonraki ilk golü atan (ilk: '1', '2' ya da None)."""
     st, sov, n = o["st"], o.get("sov"), str(o["n"])
-    h0, a0 = o["skor"]
-    if st == 4:
-        return {"1": h > a, "0": h == a, "2": h < a}.get(n)
-    if st in (14, 18):
-        return (h + a > float(sov)) if n == "Üst" else (h + a < float(sov))
     if st == 34:
         return {"Olmaz": ilk is None, "1": ilk == "1", "2": ilk == "2"}.get(n)
-    if st == 131:
-        return (h > 0 and a > 0) if n in ("Var", "Evet") else not (h > 0 and a > 0)
-    if st == 23:
-        return {"1": h - h0 > a - a0, "0": h - h0 == a - a0, "2": h - h0 < a - a0}.get(n)
-    return None
+    f = kosul(st, sov, n, *o["skor"])
+    return f(h, a) if f else None
 
 
 def pazar_kimligi(st, sov, n, h, a):
@@ -838,36 +893,51 @@ def dongu(durum, simdi, konu):
         rh, ra = D["rh"], D["ra"]
         profil_notu = "; ".join(x for x in (n1, n2, n3, n4) if x)
         kadro_notu = kadro_yazisi(kd, ev_, dep_) or "Kadro: bu maçta İddaa ilk 11 vermiyor."
+        # 22.12: İddaa canlıda aynı bahsi farklı adla farklı oranla veriyor (3-0'da "KG Yok" 1.63, "1 ve Yok" 1.72; çifte şans 1.41,
+        # aynı sonuca handikap 1.47). Seçenekler tuttukları skorlara göre gruplanır, her gruptan en yüksek oranlısı alınır
+        grup = {}
         for m in e.get("m") or []:
             if m.get("s") != 1 or m.get("t") != 4:
                 continue
             st, sov = m.get("st"), m.get("sov")
             secenek = [(str(y.get("n")), y.get("odd") or 0) for y in m.get("o") or []]
-            if len(secenek) < 2 or any(od <= 1.0 for _, od in secenek):
+            if len(secenek) < 2:
                 continue
-            ip_ = adil([od for _, od in secenek])
-            for (n, od), ipi in zip(secenek, ip_):
-                p = ihtimal(st, sov, n, h, a, D)
-                if p is None or p < 0.08 or od < 1.15:
-                    continue
-                if agirlik < 1.0:
-                    q_ = min(0.99, max(0.01, ipi))
-                    l_ = math.log(q_ / (1 - q_))
-                    p = 1 / (1 + math.exp(-(l_ + agirlik * (math.log(min(0.99, p) / (1 - min(0.99, p))) - l_))))
-                g = p * od
-                yuksek = od >= 3.0
-                if st in (4, 23, 34) and n in ("1", "2") and rotasyon[int(n) - 1]:
-                    continue  # yedek ağırlıklı çıkan takımın lehine öneri yok
-                if g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
-                    aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
-                if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.15):
-                    continue
-                if not (0.03 <= p - ipi <= FARK_UST):
-                    continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
-                k = f"{kid}|{st}|{sov}|{n}"
-                if k in gonderilen and simdi.timestamp() - gonderilen[k] < 20 * 60:
-                    continue
-                yeni.append((g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu), k))
+            ps = [ihtimal(st, sov, n, h, a, D) for n, _ in secenek]
+            if all(x is None for x in ps):
+                continue
+            for (n, od), p, ipi in zip(secenek, ps, canli_ihtimaller(secenek, ps, 2.0 if st == 129 else 1.0)):
+                if p is not None and ipi and od > 1.0:
+                    grup.setdefault(sonuc_kumesi(st, sov, n, h, a), []).append((od, m, n, p, ipi))
+        sayac["es degerli"] += sum(1 for v in grup.values() if len(v) > 1 and max(x[0] for x in v) >= 1.02 * min(x[0] for x in v))
+        for v in grup.values():
+            od, m, n, p, _ = max(v, key=lambda x: x[0])
+            ipi = sum(x[4] for x in v) / len(v)
+            st, sov = m.get("st"), m.get("sov")
+            if p < 0.08 or od < 1.15:
+                continue
+            if agirlik < 1.0:
+                q_ = min(0.99, max(0.01, ipi))
+                l_ = math.log(q_ / (1 - q_))
+                p = 1 / (1 + math.exp(-(l_ + agirlik * (math.log(min(0.99, p) / (1 - min(0.99, p))) - l_))))
+            g = p * od
+            yuksek = od >= 3.0
+            yan_ = lehine(st, n)
+            if yan_ is not None and rotasyon[yan_]:
+                continue  # yedek ağırlıklı çıkan takımın lehine öneri yok
+            if g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
+                aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
+            if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.15):
+                continue
+            if not (0.03 <= p - ipi <= FARK_UST):
+                continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
+            k = f"{kid}|{st}|{sov}|{n}"
+            if k in gonderilen and simdi.timestamp() - gonderilen[k] < 20 * 60:
+                continue
+            ucuz = min(v, key=lambda x: x[0])
+            es = (f"Aynı bahis “{bahis_adi(ucuz[1].get('st'), ucuz[1].get('sov'), ucuz[2], ev_, dep_, h, a)}” adıyla {ucuz[0]:.2f}; bunu oyna."
+                  if ucuz[0] < od - 0.005 else "")
+            yeni.append((g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu, es), k))
     yeni.sort(key=lambda x: -x[0])
     ayni, tekil = set(), []
     for x in yeni:
@@ -879,11 +949,13 @@ def dongu(durum, simdi, konu):
             ayni.add(a_)
             tekil.append(x)
     yeni = tekil
-    for g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu), k in yeni:
+    tur_say = Counter()
+    for g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu, es), k in yeni:
         kid = str(e.get("i"))
         saatte = sum(1 for o in durum.get("oneriler", []) if o["canli"] == kid and simdi.timestamp() - o["t"] < 3600)
-        if saatte >= MAC_SAATTE:
+        if saatte >= MAC_SAATTE or tur_say[kid] >= TURDA_EN_COK:
             continue
+        tur_say[kid] += 1
         ev, dep = e.get("hn"), e.get("an")
         ad = bahis_adi(m.get("st"), m.get("sov"), n, ev, dep, h, a)
         kirmizi = (f", kırmızı kart: {ev} {kh}" if kh else "") + (f", {dep} {ka}" if ka else "")
@@ -891,6 +963,8 @@ def dongu(durum, simdi, konu):
                  f"Neden: maç öncesi oranlara göre beklenen skor {lh:.1f}-{la:.1f} idi; kalan sürede {rh:.1f}-{ra:.1f} gol "
                  f"bekleniyor. Hesabım %{100 * p:.0f} (adil oran {1 / p:.2f}); İddaa'nın oranı %{100 * ipi:.0f} diyor. "
                  f"Hesabım doğruysa 100 TL'den ortalama {100 * g:.0f} TL.")
+        if es:
+            metin += "\n" + es
         if sh is not None:
             usten = ev if sh >= 0.5 else dep
             metin += f"\nSon 10 dakikada baskı: {usten} %{100 * max(sh, 1 - sh):.0f} (İddaa baskı verisi)."
