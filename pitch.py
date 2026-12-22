@@ -59,24 +59,30 @@ def sekil(x, d=0):
     return json.dumps(x, ensure_ascii=False)[:40]
 
 
+def ac(x):
+    """{"data": {"leagues": [...]}} gibi zarfın içindeki ilk liste (ya da veri)."""
+    d = x.get("data") if isinstance(x, dict) and "data" in x else x
+    if isinstance(d, dict):
+        return next((v for v in d.values() if isinstance(v, list)), d)
+    return d
+
+
 def tani():
-    print(f"Anahtar: {'var' if ANAHTAR else 'YOK'}, uzunluk {len(ANAHTAR)}, pk_live_ ile başlıyor: {ANAHTAR.startswith('pk_live_')}")
-    L = al("/leagues")
-    v = L.get("data") if isinstance(L, dict) else L
-    print("LIGLER " + sekil(L)[:900])
-    if not isinstance(v, list):
-        return
-    print("LIGADLARI " + json.dumps([[x.get("id"), x.get("name"), x.get("country") or x.get("country_name")] for x in v], ensure_ascii=False)[:6000])
-    sl = next((x for x in v if "super lig" in str(x.get("name")).lower().replace("ü", "u") and "rk" in json.dumps(x, ensure_ascii=False).lower()), v[0])
+    print(f"Anahtar: {'var' if ANAHTAR else 'YOK'}, pk_live_ ile başlıyor: {ANAHTAR.startswith('pk_live_')}")
+    v = ac(al("/leagues"))
+    print("LIGADLARI " + json.dumps([[x.get("id"), x.get("name"), x.get("country_code"), x.get("seasons"), x.get("is_free")] for x in v
+                                     if x.get("country_code") in ("TUR", "ENG", "ESP", "ITA", "GER", "FRA", "INT", "EUR")], ensure_ascii=False)[:5000])
+    sl = next((x for x in v if x.get("country_code") == "TUR" and "super" in x["name"].lower().replace("ü", "u")), v[0])
+    d = []
     for par in ({}, {"season": "2025/2026"}, {"season": "2026/2027", "status": "finished"}):
         M = al(f"/leagues/{sl['id']}/matches", **par)
-        d = M.get("data") if isinstance(M, dict) else None
+        d = ac(M)
         print(f"MACLAR {par}: " + (f"{len(d)} maç " if isinstance(d, list) else "") + sekil(M)[:900])
-    d = [x for x in d or [] if str(x.get("status")).lower() in ("finished", "ft", "ended")]
+    d = [x for x in d if isinstance(x, dict) and str(x.get("status")).lower() in ("finished", "ft", "ended")] if isinstance(d, list) else []
     if not d:
         return
     i = d[-1]["id"]
-    for yol in ("", "/players", "/momentum", "/stats", "/events", "/lineups", "/live", "/players/halves"):
+    for yol in ("", "/players", "/momentum", "/stats", "/events", "/lineups", "/live"):
         print(f"UC {yol or '/'}: " + sekil(al(f"/matches/{i}{yol}"))[:3800])
     print("SAYAC", SAYAC)
 
