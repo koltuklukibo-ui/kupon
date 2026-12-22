@@ -14561,7 +14561,7 @@ def iddaa_kk_isle(ham, kayit, ligler):
             dizin[(r["Date"], r["AwayTeam"], "a")] = r
         n = 0
         for t_, hn, an, hc, ac, hy, ay in ((kayit.get("mac") or {}).get(lig) or {}).values():
-            if None in (t_, hc, ac, hy, ay):
+            if None in (t_, hc, ac, hy, ay) or not (hc or 0) + (ac or 0):  # 0-0 korner: İddaa o maçta korner tutmamış
                 continue
             r = None
             for kay in (0, -86400, 86400):
@@ -15779,6 +15779,7 @@ def pitch_yukle(havuz, simdi, klasor=None, ham=None):
         print(f"Oyuncu tablosu eski ({T['gun']}), kullanılmadı")
         return False
     PITCH.update(T)
+    print(f"Oyuncu tablosu: {T['mac']} maç, son gün {T['gun']}, {sum(len(v['oyuncu']) for v in T['lig'].values())} oyuncu")
     for lig, v in T["lig"].items():
         v["kadro"] = {}
         for x in v["oyuncu"]:
@@ -15786,23 +15787,27 @@ def pitch_yukle(havuz, simdi, klasor=None, ham=None):
             v["kadro"].setdefault(o["takim"], []).append(o)
         bizim = sorted({m[k] for m, _ in havuz if m["Div"] == lig for k in ("HomeTeam", "AwayTeam")}
                        | {r[k] for r in (ham or {}).get(lig, [])[-120:] for k in ("HomeTeam", "AwayTeam")})
-        es = {a: PITCH_ELLE[a] for a in bizim if PITCH_ELLE.get(a) in v["takim"]}
-        es.update({a: x[0] for a, x in ad_esle([a for a in bizim if a not in es], list(v["takim"])).items()})
-        diger = {x[0]: a for a, x in v["takim"].items() if x[0]}
-        es.update({a: diger[x[0]] for a, x in ad_esle([a for a in bizim if a not in es], list(diger)).items()})
-        for a in bizim:  # tek ortak belirgin kelime (Brighton - Brighton & Hove Albion)
-            if a not in es:
-                kel = {w for w in ad_anahtari(a).split() if len(w) >= 5}
-                uy = [n for n in v["takim"] if n not in es.values() and kel & set(ad_anahtari(n).split())]
-                if len(uy) == 1:
-                    es[a] = uy[0]
-        for a in bizim:
-            if a in es:
-                PITCH_AD[(lig, a)] = es[a]
-        if bizim:
-            print(f"Oyuncu tablosu {lig}: {len([a for a in bizim if a in es])}/{len(bizim)} takım eşleşti"
-                  + (", eşleşmeyen " + ", ".join(a for a in bizim if a not in es) if any(a not in es for a in bizim) else ""))
+        es = _pitch_esle(lig, bizim)
+        PITCH_AD.update({(lig, a): x for a, x in es.items()})
+        if bizim and len(es) < len(bizim):
+            print(f"Oyuncu tablosu {lig}: eşleşmeyen takım " + ", ".join(a for a in bizim if a not in es))
     return True
+
+
+def _pitch_esle(lig, bizim):
+    """Uygulamadaki takım adları -> tablodaki adlar: elle, birebir/tek belirgin eşleşme, tablodaki ikinci ad, tek ortak kelime."""
+    v = PITCH["lig"][lig]
+    es = {a: PITCH_ELLE[a] for a in bizim if PITCH_ELLE.get(a) in v["takim"]}
+    es.update({a: x[0] for a, x in ad_esle([a for a in bizim if a not in es], list(v["takim"])).items()})
+    diger = {x[0]: a for a, x in v["takim"].items() if x[0]}
+    es.update({a: diger[x[0]] for a, x in ad_esle([a for a in bizim if a not in es], list(diger)).items()})
+    for a in bizim:  # tek ortak belirgin kelime (Brighton - Brighton & Hove Albion)
+        if a not in es:
+            kel = {w for w in ad_anahtari(a).split() if len(w) >= 5}
+            uy = [n for n in v["takim"] if n not in es.values() and kel & set(ad_anahtari(n).split())]
+            if len(uy) == 1:
+                es[a] = uy[0]
+    return es
 
 
 def pitch_mac(m):
@@ -16143,11 +16148,34 @@ def ozel_pazarlar_ekle(havuz, ham):
     return yeni
 
 
+def erken_korner_tani():
+    """Canlı defterden: başından sonuna izlenen maçlarda ilk 5/10/15 dakikada korner olma sıklığı. İddaa'nın "ilk N dakikada
+    korner" özel bahisleri için veri birikiyor (22.12: tek örnekte 5 dk 2.39, 10 dk 1.47, 15 dk'da 2+ 2.07, 15 dk 1.15)."""
+    d = json.loads((Path.home() / "KuponCanli" / "defter.json").read_text(encoding="utf-8"))
+    v = []
+    for x in d.values():
+        if not (x.get("bitti") and x.get("bas") and x.get("en") and x.get("son")):
+            continue
+        k = sorted(o[0] for o in x["o"] if o[1] == "k")
+        if len(k) >= 3 and len(k) == sum(int(y.get("k") or 0) for y in x["son"]):
+            v.append(k)
+    if v:
+        n = len(v)
+        f = lambda dk, kac=1: sum(sum(z <= dk for z in k) >= kac for k in v) / n
+        print(f"Erken korner (canlı defter, {n} maç, maç başı {sum(map(len, v)) / n:.1f} korner): ilk 5 dk %{100 * f(5):.0f}, 10 dk %{100 * f(10):.0f}, "
+              f"15 dk %{100 * f(15):.0f}, 15 dk'da 2+ %{100 * f(15, 2):.0f}")
+
+
 def ozel_sonucu(ad, r):
     """Özel bahsin sonucu, oyuncu tablosundaki maç olaylarından; maç henüz tabloda yoksa None."""
     ad, ev, dep = ad[6:], r.get("HomeTeam"), r.get("AwayTeam")
     g = tarih(r.get("Date"))
     for lig, v in (PITCH.get("lig") or {}).items():
+        if r.get("Div") not in (None, "", lig):
+            continue
+        for t_ in (ev, dep):  # ligde yaklaşan maç yokken de geçmiş maçın takımı eşlensin
+            if (lig, t_) not in PITCH_AD:
+                PITCH_AD[(lig, t_)] = _pitch_esle(lig, [t_]).get(t_)
         a, b = PITCH_AD.get((lig, ev)), PITCH_AD.get((lig, dep))
         if not a or not b or not g:
             continue
@@ -18390,6 +18418,11 @@ def calistir(a):
         except Exception as h_:
             print(f"Takım istatistik pazarları eklenemedi: {type(h_).__name__}: {h_}")
         try:
+            if not a.klasor and (Path.home() / "KuponCanli" / "defter.json").exists():
+                erken_korner_tani()
+        except Exception as h_:
+            print(f"Erken korner tanısı yapılamadı: {type(h_).__name__}: {h_}")
+        try:
             havuz = ozel_pazarlar_ekle(havuz, ham)
         except Exception as h_:
             print(f"Özel bahisler eklenemedi: {type(h_).__name__}: {h_}")
@@ -18764,7 +18797,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221815"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221821"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

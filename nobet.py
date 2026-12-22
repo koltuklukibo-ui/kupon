@@ -213,7 +213,8 @@ def firsat_sonuclandir(durum, t0):
             ht, at = (sc or {}).get("ht") or {}, (sc or {}).get("at") or {}
             if int((sc or {}).get("s") or 0) >= 6 and ht.get("c") is not None and at.get("c") is not None:
                 v = (int(ht["c"]), int(at["c"]),
-                     (int(ht["co"]) + int(at["co"])) if ht.get("co") is not None and at.get("co") is not None else None)
+                     # İddaa korner tutmadığı maçlara 0-0 yazıyor (22.12): sayı değil, veri yok
+                     (int(ht["co"]) + int(at["co"])) if ht.get("co") is not None and at.get("co") is not None and int(ht["co"]) + int(at["co"]) else None)
                 x = harita.get(str(k)) or {}
                 for a_ in (str(k), str(x.get("mapId") or ""), f"{x.get('homeTeam')} - {x.get('awayTeam')}"):
                     if a_:
