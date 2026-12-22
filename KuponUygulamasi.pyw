@@ -3005,18 +3005,34 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
         UYARILAR.append(f"Geçmiş kuponlar okunamadı: {h}")
         return None
     # aynı kupon (aynı maçlar, aynı bahisler) ertesi gün yeniden kaydedilmesin: karnede iki kez sayılıyordu (21.12)
-    var_ = {frozenset((b["tarih"], b["ev"], b["dep"], b["ad"]) for b in k_["maclar"]) for k_ in gecmis.values()}
+    # 22.12 denetimi: karne günün İLK kuponunu (çoğu zaman gece yarısı, bayat oranla kurulan) saklıyordu; sayfada ise
+    # maçlardan önce güncel hali görünüyor ve oynanıyor. Artık kuponun ilk maçı başlayana kadar son hali kaydedilir
+    def baslamadi_(tarih_, saat_):
+        try:
+            return simdi < datetime.strptime(f"{tarih_} {saat_}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        except (TypeError, ValueError):
+            return False
+
+    yenilenen = 0
     for baslik, k in kayit:
         anahtar = f"{simdi:%Y-%m-%d} | {baslik}"
-        if frozenset((m["Date"], m["HomeTeam"], m["AwayTeam"], x[0]) for m, x in k[2]) in var_:
+        kume_ = frozenset((m["Date"], m["HomeTeam"], m["AwayTeam"], x[0]) for m, x in k[2])
+        if any(kume_ == frozenset((b["tarih"], b["ev"], b["dep"], b["ad"]) for b in k_["maclar"])
+               for a_, k_ in gecmis.items() if a_ != anahtar):
             continue
-        if anahtar not in gecmis:
+        eski_ = gecmis.get(anahtar)
+        degisir = (eski_ is not None and all(b.get("sonuc") is None and baslamadi_(b["tarih"], b.get("saat")) for b in eski_["maclar"])
+                   and all(baslamadi_(m["Date"], m.get("Time")) for m, _ in k[2]))
+        yenilenen += bool(degisir and kume_ != frozenset((b["tarih"], b["ev"], b["dep"], b["ad"]) for b in eski_["maclar"]))
+        if eski_ is None or degisir:
             gecmis[anahtar] = {"oran": k[1], "maclar": [
                 {"lig": m["Div"], "ev": m["HomeTeam"], "dep": m["AwayTeam"], "tarih": m["Date"],
                  "ad": x[0], "oran": x[1], "p": round(x[2], 4), "sonuc": None, "saat": m.get("Time"),
                  "tahmini": bool(x[7]), "piyasa": round(x[9], 4) if len(x) > 9 and x[9] and not x[7] else None,
                  **({"espn": OYUNCU_REF[(mac_no(m), x[0])]} if (mac_no(m), x[0]) in OYUNCU_REF else {})}
                 for m, x in k[2]]}
+    if yenilenen and not klasor:
+        print(f"Kupon karnesi: günün {yenilenen} kuponu maç başlamadan güncel haliyle yenilendi")
     sonuc_onbellek = dict(ham, **SONUC_HAM)
     for k in gecmis.values():
         for b in k["maclar"]:
@@ -9071,28 +9087,43 @@ def kupon_listesi(havuz, detay=None):
     # İddaa her bacaktan pay keser (5 oran: 2 bacak ~%14, 4 bacak ~%10). Yalnız %50+ bahisler alınınca 5 orana ancak
     # 3-4 düşük oranlı bacakla çıkılıyordu. Ana kupona %40-50 tutan ama fiyatı iyi (gerçekçi ihtimal × oran ≥ 0.92)
     # ve çizgiden uzak bahisler de aday olur; hangi yapının daha sık tuttuğuna yine ihtimallerin çarpımı karar verir.
+    # 22.12 denetimi: o eşik (0.92) fiilen hiçbir bahsi geçirmiyordu (kayıtlarda %40-50'lik 1.728 bahsin 7'si), yani 5 orana
+    # 2 maçla hiç çıkılamıyordu. Artık ihtimali en az %28 ve fiyatı İddaa ortalamasının üstünde (ihtimal × oran ≥ 0.86)
+    # olan bahisler aday. Arşivde aynı günlerde 4.9-7 oranlı kombine: eski süzgeç 1.468 günde %14.4 (3.3 maç), yeni süzgeç
+    # 1.476 günde %16.9 (2 maç) tuttu.
     ana_havuz = havuz
     if detay is not None:
+        ek_, ek_mac = {}, {}
+        kural_ = any(k_ in DERS_KURAL for k_ in ("rotasyon", "motivasyon"))
         var_ = {mac_no(m) for m, _ in havuz}
-        ek_ = {}
         for m, sec in tam:
-            if mac_no(m) not in var_:
+            if kural_ and mac_no(m) not in var_:
                 continue
             for s in sec:
                 x = IDDAA.get((mac_no(m), s[0]))
+                if not x or s[5] not in (0, 1, 2) or (mac_no(m), s[0]) in HAREKET_KOTU:
+                    continue
                 p_ = gercekci_p(s)
-                if (x and 0.40 <= p_ < P_GENEL and p_ * x[0] >= 0.92 and esikten_uzak(detay, m, s, p_min=0.40)
-                        and onayli(s) and not kotu_fiyat(m, s)):
-                    ek_.setdefault(mac_no(m), []).append(s)
+                if not (0.28 <= p_ < P_GENEL and 0.86 <= p_ * x[0] <= 1.03):
+                    continue
+                yd, yk = yorumcu_uyumu(detay, m, s)
+                if len(yk) > len(yd) or not onayli(s) or not esikten_uzak(detay, m, s, p_min=0.28):
+                    continue
+                ek_.setdefault(mac_no(m), []).append((s[0], x[0], p_) + tuple(s[3:]))
+                ek_mac[mac_no(m)] = m
         if ek_:
             ana_havuz = [(m, list(sec) + [s for s in ek_.get(mac_no(m), []) if s[0] not in {x[0] for x in sec}])
-                         for m, sec in havuz]
+                         for m, sec in havuz] + [(ek_mac[n_], v_) for n_, v_ in ek_.items() if n_ not in var_]
             if not ARG_KLASOR_TEST():
-                print(f"Ana kupon adayları: {sum(len(v) for v in ek_.values())} bahis %40-50 tutan ama fiyatı iyi "
-                      "(az bacakla 5 orana çıkmak için) eklendi")
+                print(f"Ana kupon adayları: {sum(len(v) for v in ek_.values())} bahis ({len(ek_)} maç) %28-50 tutan ama fiyatı iyi "
+                      "(az maçla 5 orana çıkmak için) eklendi")
     # Kullanıcı hedefi (21.12): "en azından 17'de 5-6 tutsun". İddaa'nın payıyla 5 oranlı kuponun tavanı ~%14-20;
     # 17'de 5-6 (%30-35) ancak 2.5-3.5 oranlı, 2-3 bacaklı kuponla gerçekçi: dengeli kupon bunun için
-    ana = kaydet(en_iyi_yapi(bos(ana_havuz)))
+    eski_, ana = en_iyi_yapi(bos(havuz)), en_iyi_yapi(bos(ana_havuz))
+    ana = kaydet(max((k_ for k_ in (ana, eski_) if k_), key=lambda k_: k_[0], default=None))  # hangisi daha sık tutarsa
+    if ana and detay is not None and not ARG_KLASOR_TEST():
+        print(f"Ana kupon yapısı: {len(ana[2])} maç, oran {ana[1]:.2f}, tutma %{100 * math.exp(ana[0]):.1f}"
+              + (f" (eski süzgeçle {len(eski_[2])} maç, oran {eski_[1]:.2f}, %{100 * math.exp(eski_[0]):.1f})" if eski_ else " (eski süzgeçle kurulamıyordu)"))
     dengeli = kaydet(en_iyi_yapi(bos(ana_havuz), 2.5, 3.5))
     # Yorumcu kuponu (21.12): kayıtlarımızda oranları geçen tek bilgi kaynağı maç önü yorumcuları (216 tahminde 120
     # tuttu, oranlar 110 bekliyordu). Yalnız yorumcuların desteklediği, karşı yorumu olmayan bahislerden 2-3 bacak.
@@ -17954,7 +17985,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221234"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221246"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
