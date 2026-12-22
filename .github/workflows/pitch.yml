@@ -3,8 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       is:
-        description: "tani ya da indir"
-        default: "tani"
+        description: "indir"
+        default: "indir"
 permissions:
   contents: read
 concurrency:
@@ -24,7 +24,7 @@ jobs:
       - name: Veriyi al
         env:
           PITCH_ANAHTAR: ${{ secrets.PITCH_ANAHTAR }}
-          IS: ${{ inputs.is || 'tani' }}
+          IS: ${{ inputs.is || 'indir' }}
         run: python3 pitch.py "$IS"
       - name: Kaydı sakla
         if: always()

@@ -1,5 +1,6 @@
 """PitchAPI (ücretsiz anahtar, kullanıcı 22.12.2026'da ekledi): 6 ligin oyuncu, baskı ve olay verisi. Anahtar yalnız ortam
-değişkeninden okunur, günlüğe yazılmaz. tani: alanların yapısını yazar; indir: iki sezonun biten maçlarını toplar (önbellekli)."""
+değişkeninden okunur, günlüğe yazılmaz. indir: iki sezonun biten maçlarını toplar (önbellekli)."""
+import gzip
 import json
 import os
 import sys
@@ -14,8 +15,9 @@ from pathlib import Path
 KOK = "https://api.pitchapi.dev/v1"
 KLASOR = Path(os.environ.get("PITCH_KLASOR") or (Path.home() / "KuponPitch"))
 ANAHTAR = os.environ.get("PITCH_ANAHTAR", "").strip()
-LIG = {"T1": ("super lig", "tur"), "E0": ("premier league", "eng"), "SP1": ("laliga", "spa"), "I1": ("serie a", "ita"),
-       "D1": ("bundesliga", "ger"), "F1": ("ligue 1", "fra")}
+LIG = {"T1": "l_0S1uaf", "E0": "l_4WFCIZ", "SP1": "l_0ErfuF", "I1": "l_0ALvwF", "D1": "l_1Isor4", "F1": "l_3FJFUl"}
+UCLAR = ("momentum", "events", "shots", "players")
+GUNLUK = 13800          # ücretsiz hak günde 15.000; canlıya pay kalsın
 _kilit, _son = threading.Lock(), [0.0]
 SAYAC = {"istek": 0, "hata": {}}
 
@@ -67,18 +69,76 @@ def ac(x):
     return d
 
 
-def tani():
-    print(f"Anahtar: {'var' if ANAHTAR else 'YOK'}")
-    M = al("/leagues/l_0S1uaf/matches", season="2026/2027", status="finished")
-    print("DURUMHATASI " + str(M.get("_metin"))[:300])
-    d = [x for x in ac(al("/leagues/l_0S1uaf/matches")) if x.get("status") == "finished"]
-    print("BITEN", len(d), d[-1]["date"], d[-1]["home_team"]["name"], d[-1]["away_team"]["name"])
-    i = d[-1]["id"]
-    for yol in ("", "/players", "/momentum", "/stats", "/events", "/lineups", "/shots", "/advanced"):
-        print(f"UC {yol or '/'}: " + sekil(al(f"/matches/{i}{yol}"))[:5000])
-    print("SAYAC", SAYAC)
+def temiz(x):
+    if isinstance(x, dict):
+        return {k: temiz(v) for k, v in x.items() if k not in ("image_url", "Shotmap")}
+    return [temiz(v) for v in x] if isinstance(x, list) else x
+
+
+def _oku(p, yoksa):
+    try:
+        return json.loads(p.read_text("utf-8"))
+    except Exception:
+        return yoksa
+
+
+def indir():
+    """İki sezonun biten maçları: momentum, olaylar, şutlar, oyuncular. Her maç bir dosya; eksik uç sonraki koşuda tamamlanır."""
+    depo = KLASOR / "mac"
+    depo.mkdir(parents=True, exist_ok=True)
+    gun = time.strftime("%Y-%m-%d", time.gmtime())
+    kota = _oku(KLASOR / "kota.json", {})
+    kota = kota if kota.get("gun") == gun else {"gun": gun, "n": 60}
+    bas = time.time()
+    liste = []
+    for lig, kod in LIG.items():
+        for sezon in ("2026/2027", "2025/2026"):
+            M = ac(al(f"/leagues/{kod}/matches", season=sezon, status="played"))
+            M = [m for m in M if isinstance(m, dict) and m.get("status") == "finished"] if isinstance(M, list) else []
+            print(f"LISTE {lig} {sezon}: {len(M)} biten maç")
+            liste += [(m["date"], lig, sezon, temiz(m)) for m in M]
+    liste.sort(key=lambda x: x[0], reverse=True)
+    dur = threading.Event()
+
+    def bir(x):
+        tarih, lig, sezon, m = x
+        p = depo / f"{m['id']}.json.gz"
+        try:
+            k = json.loads(gzip.decompress(p.read_bytes())) if p.exists() else {}
+        except Exception:
+            k = {}
+        eksik = [u for u in UCLAR if u not in k]
+        if not eksik or dur.is_set():
+            return 0
+        k.update(mac=m, lig=lig, sezon=sezon)
+        for u in eksik:
+            if kota["n"] + SAYAC["istek"] > GUNLUK or time.time() - bas > 70 * 60:
+                dur.set()
+                break
+            v = al(f"/matches/{m['id']}/{u}")
+            if isinstance(v, dict) and "data" in v:
+                k[u] = temiz(v["data"])
+            elif isinstance(v, dict) and v.get("_hata") == 404:
+                k[u] = None
+        p.write_bytes(gzip.compress(json.dumps(k, ensure_ascii=False, separators=(",", ":")).encode(), 6))
+        return 1
+
+    n = 0
+    with ThreadPoolExecutor(8) as h:
+        for s, r in enumerate(h.map(bir, liste), 1):
+            n += r
+            if s % 300 == 0:
+                print(f"{s}/{len(liste)} maç, {SAYAC['istek']} istek, {time.time() - bas:.0f} sn", flush=True)
+    kota["n"] += SAYAC["istek"]
+    (KLASOR / "kota.json").write_text(json.dumps(kota), "utf-8")
+    dosya = list(depo.glob("*.json.gz"))
+    print(f"BITTI: {n} maç yazıldı, depoda {len(dosya)} maç, {sum(f.stat().st_size for f in dosya) / 1e6:.0f} MB, günlük hak {kota['n']}, hata {SAYAC['hata']}, {'yarım kaldı' if dur.is_set() else 'tam'}")
+    if dosya:
+        k = json.loads(gzip.decompress(dosya[0].read_bytes()))
+        print("ORNEK " + json.dumps((k.get("players") or [None])[0], ensure_ascii=False)[:4500])
+        print("ORNEKOLAY " + json.dumps((k.get("events") or {}).get("events", [])[:12], ensure_ascii=False)[:2500])
 
 
 if __name__ == "__main__":
     KLASOR.mkdir(parents=True, exist_ok=True)
-    {"tani": tani}[sys.argv[1] if len(sys.argv) > 1 else "tani"]()
+    {"indir": indir}[sys.argv[1] if len(sys.argv) > 1 else "indir"]()
