@@ -8801,6 +8801,8 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
 
 DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3 denemede 1)"
 DENGELI2_BASLIK = "Dengeli kupon 2: başka maçlarla 2.5-3.5 oran (hedef: 3 denemede 1)"
+TEK_BASLIK = "Tek maç, 5 oran: tek bahisle 4.7-6.5 oran (hedef: 6 denemede 1)"
+TEK2_BASLIK = "Tek maç, 5 oran 2: başka maç, tek bahisle 4.7-6.5 oran"
 YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
@@ -9117,6 +9119,16 @@ def kupon_listesi(havuz, detay=None):
     # (en az %25 tutma) daha çok tutan kupon demek; 5+ ek kuponlar ondan sonra kalan maçlarla kurulur
     dengeli2 = bos(ana_havuz) and en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5)
     dengeli2 = kaydet(dengeli2 if dengeli2 and math.exp(dengeli2[0]) >= 0.25 else None)
+    # 5 orana tek maçla: öbür kuponlarda olmayan maçlardan en çok iki tane
+    tekler = []
+    if IDDAA:
+        aday_ = tek_mac_bes([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan], detay)
+        for p_, o_, m, s in aday_[:2]:
+            tekler.append(kaydet((math.log(p_), o_, [(m, s)])))
+        if not ARG_KLASOR_TEST():
+            print(f"Tek maç 5 oran: {len(aday_)} aday maç" + ("; " + " | ".join(
+                f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {o_:.2f} tutma %{100 * p_:.0f}" for p_, o_, m, s in aday_[:4]) if aday_ else ""))
+    tekler += [None, None]
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
               f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
@@ -9136,7 +9148,7 @@ def kupon_listesi(havuz, detay=None):
     # kuruluyordu ve yapıları gereği %5-8 tutuyordu. Tutma ihtimali %10'un altındaki 5+ oranlı ek kupon gösterilmez:
     # az ve iyi kupon, çok ve zayıf kupondan iyidir
     def _yeterli(k):
-        if k and math.exp(k[0]) < 0.10:
+        if k and math.exp(k[0]) < 0.12:
             if detay is not None and not ARG_KLASOR_TEST():
                 print(f"Zayıf ek kupon gösterilmedi: {len(k[2])} maç, oran {k[1]:.1f}, tutma %{100 * math.exp(k[0]):.0f}")
             return None
@@ -9155,7 +9167,7 @@ def kupon_listesi(havuz, detay=None):
                                     ("sağlam", saglam)] + [("az", k) for _, k in az] + [(b_, k) for b_, k in iddaa_])
         except Exception as h:
             print(f"Yön tanısı yapılamadı: {type(h).__name__}: {h}")
-    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DENGELI2_BASLIK, dengeli2), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
+    return [(RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DENGELI2_BASLIK, dengeli2), (TEK_BASLIK, tekler[0]), (TEK2_BASLIK, tekler[1]), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -9226,6 +9238,36 @@ def gercekci_p(s):
         p0, pm, pg = GORUS_SINAMA["karamsar" if d_ < 0 else "cok_iyimser" if d_ >= 0.08 else "iyimser"]
         return s[9] + max(0.0, (pg - p0) / (pm - p0)) * d_
     return s[2]
+
+
+def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
+    """Kullanıcı isteği (22.12): "5 oranlı kuponları tutturmak için". 5 orana 3-4 maç birleştirerek çıkmak İddaa'nın
+    payını 3-4 kez ödemek demek: gerçek 5+ kuponlarımız 56'da 7 (%12.5) tuttu. Aynı orana tek maçta, tek bahisle
+    ("Beraberlik ve KG Var", "Ev sahibi tam 1 farkla" gibi) çıkınca pay bir kez ödenir. Sonuçlanan İddaa kayıtlarında
+    (18-21.12, 195 maç) düzeltilmiş ihtimal × oranı en az 0.84 olan 4.3-6.5 oranlı tek bahislerin 98'de 20'si tuttu (%20.4;
+    ihtimaller %18.3 diyordu). Aday: tek başına oynanabilen (MBS 1), gerçek İddaa oranı olan gol/taraf bahisleri;
+    oranı yükselen ya da yorumcuların ters olduğu bahis alınmaz. Döner: tutma ihtimaline göre sıralı [(p, oran, m, s)]."""
+    v = []
+    for m, sec in tam:
+        en = None
+        for s in sec:
+            x = IDDAA.get((mac_no(m), s[0]))
+            if not x or (x[1] or 1) > 1 or not alt <= x[0] <= ust or s[5] not in (0, 1, 2):
+                continue
+            if s[3] in ("korner", "oyuncu", "kart", "takım") or (mac_no(m), s[0]) in HAREKET_KOTU:
+                continue
+            p = gercekci_p(s)
+            if not 0.84 <= p * x[0] <= 1.03:  # 1.03 üstü "fırsat" bu oranlarda çoğunlukla bizim hatamızdır
+                continue
+            if detay is not None:
+                yd, yk = yorumcu_uyumu(detay, m, s)
+                if len(yk) > len(yd):
+                    continue
+            if en is None or p > en[0]:
+                en = (p, x[0], m, (s[0], x[0], p) + tuple(s[3:]))
+        if en:
+            v.append(en)
+    return sorted(v, key=lambda z: -z[0])
 
 
 def degerli_kupon(havuz, detay, alt=3.0, ust=8.0):
@@ -9422,6 +9464,8 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
     except Exception as h:
         print(f"Alt/Üst tanısı yapılamadı: {type(h).__name__}: {h}")
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
+    # yan kuponlar kurulamadıysa boş kutuları gösterilmez
+    liste = [(b, k) for b, k in liste if k or b not in (DENGELI2_BASLIK, TEK_BASLIK, TEK2_BASLIK, YORUMCU_BASLIK)]
     parcalar = [tablo(b, k, detay) for b, k in liste]
     # sistem kuponu kupon_listesi içinde, ana kupondan hemen sonra kuruldu (ana kuponun bacaklarını kullanabilir)
     ana_mac = {mac_no(m) for b, k in liste if k and b.startswith("Ana kupon") for m, _ in k[2]}
@@ -17910,7 +17954,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221220"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221234"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
