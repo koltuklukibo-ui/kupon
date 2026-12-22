@@ -10483,6 +10483,102 @@ def _piyasa_lambda(ph, pa, pu):
     return s * tau, (1 - s) * tau
 
 
+def sifreli_yaz(paket, ad):
+    """Çözümleme verisini günlüğe şifreli yazar (kişisel veri ya da anahtar içermez). Döner: başarılı mı."""
+    import base64
+    import subprocess
+    ham_ = gzip.compress(json.dumps(paket, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)
+    pem = veri_klasoru() / "aktar.pem"
+    pem.write_text(AKTAR_PEM + "\n", encoding="utf-8")
+    s = subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(pem)], input=ham_, capture_output=True, timeout=120)
+    if s.returncode:
+        print(f"{ad}: şifrelenemedi")
+        return False
+    b = base64.b64encode(s.stdout).decode()
+    for i in range(0, len(b), 4000):
+        print(f"AKT{i // 4000:05d} {b[i:i + 4000]}")
+    print(f"{ad}: {len(ham_) // 1024} KB aktarıldı")
+    return True
+
+
+def canli_veri_aktar(kod, klasor=None):
+    """Kullanıcı isteği (22.12): "canlı bahislerde kadrolara bakılsın". Canlı hesabın dakika dakika sınanması ve oyuncu
+    değişikliği, kırmızı kart, ilk 11 etkisinin ölçülmesi için: 11 lig, 5 sezonun gol, kart ve değişiklik dakikaları (açık
+    veri seti, CC0), kapanış oranlarından gol beklentileri ve ilk 11'deki mevkiler. Bir kez çalışır."""
+    if klasor or os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    isaret = veri_klasoru() / "aktarildi_canli1.txt"
+    if isaret.exists():
+        return
+    t0, yil = time.time(), 2000 + int(kod[:2])
+    sezonlar, tm_lig, oyun = set(range(yil - 5, yil)), {v: l for l, v in EKSIK_LIG.items()}, {}
+    metin = gzip.decompress(_saklanan_indir(TM_OYUNLAR, "tm_games.csv.gz", 6 * 86400, 120)).decode("utf-8", "replace")
+    for x in csv.DictReader(io.StringIO(metin)):
+        l = tm_lig.get(x.get("competition_id"))
+        try:
+            s, g = int(x.get("season") or 0), date.fromisoformat((x.get("date") or "")[:10])
+        except ValueError:
+            continue
+        if l and s in sezonlar:
+            oyun[x["game_id"]] = (l, s, g, x.get("home_club_id"), x.get("away_club_id"), x.get("home_club_name") or "", x.get("away_club_name") or "")
+    del metin
+
+    def akis(ad):
+        istek = urllib.request.Request(TM_VERI + ad, headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+        with urllib.request.urlopen(istek, timeout=300) as r:
+            veri = r.read()
+        return csv.DictReader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(veri)), encoding="utf-8", errors="replace"))
+    no = {a_: i for i, a_ in enumerate(EKSIK_SIRA)}
+    mevki, ilk = {}, {}
+    for x in akis("game_lineups.csv.gz"):
+        gid = x.get("game_id")
+        if gid in oyun:
+            q = no.get(EKSIK_GRUP.get((x.get("position") or "").strip(), ""), 9)
+            mevki[(gid, x.get("player_id"))] = q
+            if (x.get("type") or "").startswith("starting"):
+                ilk.setdefault((gid, x.get("club_id")), []).append(q)
+    olay = {}
+    for x in akis("game_events.csv.gz"):
+        gid = x.get("game_id")
+        if gid not in oyun:
+            continue
+        tur = {"Goals": "g", "Cards": "k", "Substitutions": "d"}.get(x.get("type"))
+        ac = (x.get("description") or "").lower()
+        if not tur or tur == "k" and "red" not in ac and "second yellow" not in ac:
+            continue
+        try:
+            dk = int(float(x.get("minute") or -1))
+        except ValueError:
+            continue
+        yan = 0 if x.get("club_id") == oyun[gid][3] else 1 if x.get("club_id") == oyun[gid][4] else 2
+        olay.setdefault(gid, []).append([dk, tur, yan] + ([int("own" in ac)] if tur == "g" else [] if tur == "k" else [
+            mevki.get((gid, x.get("player_id")), 9), mevki.get((gid, x.get("player_in_id")), 9)]))
+    lig_sezon, paket = {}, []
+    for gid, (l, s, *_r) in oyun.items():
+        lig_sezon.setdefault((l, s), []).append(gid)
+    for (l, s), gl in lig_sezon.items():
+        s_kod = f"{s % 100:02d}{(s + 1) % 100:02d}"
+        try:
+            rs = _csv_coz(_saklanan_indir(f"{FDCO}/mmz4281/{s_kod}/{l}.csv", f"fdco_{l}_{s_kod}.csv", 300 * 86400))
+        except Exception:
+            continue
+        gun = {}
+        for r in rs:
+            if tarih(r.get("Date")):
+                gun.setdefault(tarih(r["Date"]), []).append(r)
+        for gid in gl:
+            _, _, g, ev, dep, ev_ad, dep_ad = oyun[gid]
+            r = _mac_bul([r for d in (-1, 0, 1) for r in gun.get(g + timedelta(days=d), [])], ev_ad, dep_ad, g,
+                         lambda r: (tarih(r["Date"]), r["HomeTeam"], r["AwayTeam"]))
+            v = [sayi((r or {}).get(c)) for c in ("FTHG", "FTAG", "HTHG", "HTAG", "AvgCH", "AvgCD", "AvgCA", "AvgC>2.5", "AvgC<2.5")]
+            if None in v or gid not in olay:
+                continue
+            paket.append([l, s, [int(z) for z in v[:4]], v[4:], sorted(olay[gid], key=lambda z: z[0]),
+                          ["".join(str(q) for q in sorted(ilk.get((gid, k_), []))) for k_ in (ev, dep)]])
+    if sifreli_yaz(paket, f"Canlı sınama verisi ({len(paket)} maç, {time.time() - t0:.0f} sn)"):
+        isaret.write_text("1", encoding="utf-8")
+
+
 def eksik_sinama(kod, klasor=None):
     """Kullanıcının sorusu: stoper eksikse takım daha çok gol yer mi, orta saha eksikse isabetli şut azalır mı, santrafor
     eksikse gol azalır mı? 11 lig, 5 sezon. Açık veri setindeki (CC0) ilk 11'ler ve maç kadrolarıyla her takımın düzenli
@@ -17894,6 +17990,10 @@ def calistir(a):
             penalti_tani(havuz)
     except Exception as h:
         print(f"Penaltı sınaması yapılamadı: {type(h).__name__}: {h}")
+    try:
+        canli_veri_aktar(kod, a.klasor)
+    except Exception as h:
+        print(f"Canlı sınama verisi aktarılamadı: {type(h).__name__}: {h}")
     try:  # eksik oyuncunun mevkiye göre etkisi (bir kez hesaplanır, saklanır)
         es_ = eksik_sinama(kod, a.klasor)
         if es_:
@@ -18228,7 +18328,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221450"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221520"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
