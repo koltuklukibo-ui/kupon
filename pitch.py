@@ -266,6 +266,138 @@ def aktar():
     print(f"AKTARILDI {len(M)} maç, {len(paket) / 1e6:.1f} MB, istatistik adları: {list(anahtarlar)}")
 
 
+# ---- Oyuncu tablosu: şut, isabetli şut, gol, sarı kart ----
+# 22.12: 6 ligin 2.946 maçından. Sezonun ilk ve ikinci yarısı birbirini görmeden sınandı (ilk 11'de başlayan 9.775 oyuncu-maç):
+# şut 1+ "%45" denince %44, "%65" denince %63, "%74"te %75; isabetli 1+ "%35"te %34, "%64"te %64; gol "%25"te %25. Eski yöntem
+# (bu sezonki sayı / ilk 11 maçı) bazı oyuncularda 10-13 puan yanılıyordu. Hız: 90 dakika başına, 200 günde yarılanan ağırlıkla,
+# az oynayanda rolün (rakip ceza sahası teması) ortalamasına çekilir.
+ROL_SINIR = (0.6, 1.3, 2.2, 3.5, 5.0)
+ROL_ORT = {"s": [0.4235, 0.6579, 1.0173, 1.5396, 2.359, 3.0214], "i": [0.107, 0.1818, 0.3109, 0.5223, 0.8971, 1.217],
+           "x": [0.0257, 0.0525, 0.088, 0.1531, 0.3058, 0.4366], "g": [0.0209, 0.046, 0.0875, 0.1608, 0.3102, 0.4608],
+           "k": [0.2026, 0.2005, 0.1825, 0.1683, 0.1498, 0.1433], "f": [1.0868, 1.0771, 1.1094, 1.1262, 1.2429, 1.1468]}
+CEKME = {"s": 4, "i": 5, "x": 5, "g": 8, "k": 12, "f": 5}
+ALAN = {"s": "Total shots", "i": "Shots on target", "g": "Goals", "f": "Fouls committed", "x": "Expected goals (xG)", "kt": "Touches in opposition box"}
+
+
+def _al(s, ad):
+    v = s.get(ad)
+    return (v[0] if isinstance(v, list) else v) or 0
+
+
+def tablo_kur(M, csvler, bitis=None):
+    """M: ozet() listesi; csvler: football-data dosyaları (gol beklentisi için kapanış oranları). bitis: sınama için son gün."""
+    import csv
+    import io
+    import math
+    from collections import Counter, defaultdict
+    from datetime import date, timedelta
+    import canli
+    gun = lambda x: date.fromisoformat(x["t"])
+    M = sorted((m for m in M if not bitis or m["t"] < bitis), key=lambda m: (m["t"], m.get("u") or ""))
+    if not M:
+        return {}
+    son_gun = date.fromisoformat(bitis) if bitis else gun(M[-1])
+    sezon = max(m["z"] for m in M)
+    fd = defaultdict(list)
+    for a, metin in csvler.items():
+        for r in csv.DictReader(io.StringIO(metin)):
+            try:
+                g = date(*(int(x) for x in reversed(r["Date"].split("/"))))
+                od = [float(r[k]) for k in ("AvgCH", "AvgCD", "AvgCA", "AvgC>2.5", "AvgC<2.5")]
+                fd[(a[4:], g)].append((r["HomeTeam"], r["AwayTeam"], [int(float(r["FTHG"])), int(float(r["FTAG"]))], od))
+            except Exception:
+                continue
+    ada = lambda m: [x for d in (-1, 0, 1) for x in fd.get((m["l"], gun(m) + timedelta(d)), []) if x[2] == m["s"]]
+    es = defaultdict(Counter)
+    for m in M:
+        for x in ada(m):
+            es[(m["l"], m["e"])][x[0]] += 1
+            es[(m["l"], m["d"])][x[1]] += 1
+    es = {k: v.most_common(1)[0][0] for k, v in es.items()}
+    H, TS, LO, ILK, TAKIM = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list), {}
+    for m in M:
+        x = [x for x in ada(m) if x[0] == es.get((m["l"], m["e"])) and x[1] == es.get((m["l"], m["d"]))]
+        od = x[0][3] if x else None
+        lb = canli.beklenti({"ms": od[:3], "au": {"2.5": [od[4], od[3]]}}) if od else (1.5, 1.2)
+        if sum(_al(p[4], "Minutes played") > 0 for p in m["pl"]) < 22:
+            continue
+        giren = {o[8] for o in m["ol"] if o[0] == "substitution" and len(o) > 8}
+        sari = {o[5] for o in m["ol"] if o[0] == "yellowcard"}
+        T = {1: [0] * 4, 0: [0] * 4}
+        ilkler = {1: set(), 0: set()}
+        for pid, ad, _, yan, st in m["pl"]:
+            for j, a in enumerate(("Total shots", "Shots on target", "Fouls committed", "Was fouled")):
+                T[yan][j] += _al(st, a)
+            dk = _al(st, "Minutes played")
+            if not dk or "Saves" in st:
+                continue
+            ilk = pid not in giren
+            if ilk:
+                ilkler[yan].add(pid)
+            v = {k: _al(st, a) for k, a in ALAN.items()}
+            H[pid].append(dict(v, k=int(pid in sari), dk=dk, ilk=ilk, z=m["z"], gn=gun(m), lam=lb[1 - yan], lamr=lb[yan]))
+            TAKIM[pid] = (m["l"], m["e"] if yan else m["d"], ad, m["t"])
+        for yan, t in ((1, m["e"]), (0, m["d"])):
+            TS[(m["l"], t)].append((T[1 - yan][0], T[1 - yan][1], T[yan][3]))
+            LO[m["l"]].append((T[yan][0], T[yan][1], T[yan][3]))
+            ILK[(m["l"], t)].append(ilkler[yan])
+    lig = {}
+    for (l, t), v in TS.items():
+        o = [sum(x[j] for x in LO[l][-400:]) / len(LO[l][-400:]) for j in range(3)]
+        v = v[-19:]
+        lig.setdefault(l, {"takim": {}, "oyuncu": []})["takim"][t] = [es.get((l, t))] + [
+            round(math.log((sum(x[j] for x in v) + 8 * o[j]) / ((len(v) + 8) * o[j])), 4) for j in range(3)]
+    for pid, h in H.items():
+        l, t, ad, son = TAKIM[pid]
+        h = h[-70:]
+        bu = [x for x in h if x["z"] == sezon]
+        bas = [x["dk"] for x in h if x["ilk"]][-15:]
+        if (son_gun - date.fromisoformat(son)).days > 75 or not bu or not bas:
+            continue
+        w = [0.5 ** ((son_gun - x["gn"]).days / 200) for x in h]
+        wd = sum(a * x["dk"] / 90 for a, x in zip(w, h))
+        kt = 90 * sum(x["kt"] for x in h) / sum(x["dk"] for x in h)
+        rol = sum(kt >= s for s in ROL_SINIR)
+        hiz = {a: (sum(b * x[a] for b, x in zip(w, h)) + CEKME[a] * ROL_ORT[a][rol]) / (wd + CEKME[a]) for a in CEKME}
+        ag = [a * x["dk"] for a, x in zip(w, h)]
+        gl = [sum(a * math.log(x[k]) for a, x in zip(ag, h)) / sum(ag) for k in ("lam", "lamr")]
+        son10 = ILK[(l, t)][-10:]
+        lig[l]["oyuncu"].append([ad, t] + [round(hiz[a], 4) for a in ("s", "i", "x", "g", "k", "f")]
+                                + [round(kt, 2), round(sum(bas) / len(bas), 1), round(gl[0], 4), round(gl[1], 4), len(bu), sum(x["ilk"] for x in bu),
+                                   round(sum(pid in x for x in son10) / max(1, len(son10)), 2), son]
+                                + [round(sum(x[a] for x in bu), 1) for a in ("s", "i", "g", "x", "k")] + [round(sum(x["dk"] for x in bu))])
+    return {"gun": M[-1]["t"], "mac": len(M), "sezon": sezon, "lig": lig}
+
+
+def tablo():
+    csvler = {}
+    for z in ("2526", "2627"):
+        for l in LIG:
+            try:
+                istek = urllib.request.Request(f"https://www.football-data.co.uk/mmz4281/{z}/{l}.csv", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(istek, timeout=40) as r:
+                    csvler[z + l] = r.read().decode("utf-8-sig", "replace")
+            except Exception as h:
+                print("oran dosyası alınamadı", z, l, type(h).__name__)
+    M = [ozet(json.loads(gzip.decompress(f.read_bytes()))) for f in sorted((KLASOR / "mac").glob("*.json.gz"))]
+    T = tablo_kur(M, csvler)
+    if not T or len(T["lig"]) < 6:
+        print("tablo kurulamadı")
+        return
+    hedef = Path.home() / "KuponPitchTablo"
+    hedef.mkdir(parents=True, exist_ok=True)
+    (hedef / "tablo.json").write_text(json.dumps(T, ensure_ascii=False, separators=(",", ":")), "utf-8")
+    print(f"TABLO: {T['mac']} maç, son gün {T['gun']}, " + ", ".join(f"{l} {len(v['takim'])} takım {len(v['oyuncu'])} oyuncu" for l, v in T["lig"].items())
+          + f", {(hedef / 'tablo.json').stat().st_size // 1024} KB")
+
+
+def gunluk():
+    """Her gün: yeni biten maçlar + oyuncu tablosu."""
+    if ANAHTAR:
+        indir()
+    tablo()
+
+
 if __name__ == "__main__":
     KLASOR.mkdir(parents=True, exist_ok=True)
-    {"indir": indir, "aktar": aktar, "yari": yari}[sys.argv[1] if len(sys.argv) > 1 else "indir"]()
+    {"indir": indir, "aktar": aktar, "yari": yari, "tablo": tablo, "gunluk": gunluk}[sys.argv[1] if len(sys.argv) > 1 else "gunluk"]()

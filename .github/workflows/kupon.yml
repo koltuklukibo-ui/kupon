@@ -43,6 +43,13 @@ jobs:
           path: ~/KuponCanli
           key: canli-veri-yok
           restore-keys: canli-veri-
+      - name: Oyuncu tablosunu al   # yalnız okunur: şut, gol ve kart ihtimalleri
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponPitchTablo
+          key: pitch-tablo-yok
+          restore-keys: pitch-tablo-
       - name: Kuponu hazırla
         env:
           SIFRE: ${{ secrets.SIFRE }}

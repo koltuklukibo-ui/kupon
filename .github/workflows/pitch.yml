@@ -1,10 +1,13 @@
 name: PitchAPI verisi
 on:
+  schedule:                 # her gün: yeni biten maçlar ve oyuncu tablosu (ikincisi, ilki atlanırsa diye)
+    - cron: "23 3 * * *"
+    - cron: "41 9 * * *"
   workflow_dispatch:
     inputs:
       is:
-        description: "indir"
-        default: "indir"
+        description: "gunluk, indir, yari, tablo ya da aktar"
+        default: "gunluk"
       yari:
         description: "aktar için: 1 = yalnız yarı yarı veri"
         default: ""
@@ -27,7 +30,7 @@ jobs:
       - name: Veriyi al
         env:
           PITCH_ANAHTAR: ${{ secrets.PITCH_ANAHTAR }}
-          IS: ${{ inputs.is || 'indir' }}
+          IS: ${{ inputs.is || 'gunluk' }}
           YALNIZ_YARI: ${{ inputs.yari || '' }}
         run: python3 pitch.py "$IS"
       - name: Kaydı sakla
@@ -37,3 +40,9 @@ jobs:
         with:
           path: ~/KuponPitch
           key: pitch-veri-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Oyuncu tablosunu sakla   # Kupon işi yalnız bu küçük dosyayı okur
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponPitchTablo
+          key: pitch-tablo-${{ github.run_id }}-${{ github.run_attempt }}

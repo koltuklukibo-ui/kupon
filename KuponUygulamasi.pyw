@@ -9405,6 +9405,8 @@ def kotu_fiyat(m, s):
     if not x:
         return False
     p = gercekci_p(s)
+    if s[3] in ("oyuncu", "takım"):  # 22.12: bu pazarlarda İddaa ortalama yarısını tutuyor; ihtimal yüksekse de fiyatı iyi olmalı
+        return p * x[0] < 0.86
     return p < 0.70 and p * x[0] < iddaa_tipik_deger() - 0.02
 
 
@@ -10005,7 +10007,78 @@ def oyuncu_iddaa(havuz, detay, simdi, klasor):
                   f"İddaa oranıyla 100 TL'den {100 * k_['don']:.0f}; modelin değerli dediği {k_['deg_n']} bahiste {100 * k_['deg_don']:.0f}")
 
 
+def oyuncu_sekmesi_tablo(havuz):
+    """6 ligde oyuncu bahisleri: gol, şut, isabetli şut, sarı kart. İddaa oranı varsa fiyatıyla birlikte."""
+    e, govde, fiyat = html.escape, "", []
+    for m, _ in havuz:
+        oyuncular = pitch_mac(m)
+        bek = piyasa_beklentisi(m) if oyuncular else None
+        if not bek:
+            continue
+        ay_ = IDDAA_AYR.get(mac_no(m)) or {}
+        kesin, ilk = pitch_ilk11(m, oyuncular)
+        aday = [(y, o) for y, o in oyuncular if id(o) in ilk and o["ilk"] >= 4]
+        lam = {id(o): pitch_beklenti(m, y, o, bek) for y, o in aday}
+        carp = {"k": m.get("hakem_carpan") or 1.0}
+        iddaa_ = {}
+        for a_, oran in ay_.items():
+            kod, _, sec_ = a_.split("|", 2)
+            alan = {"2_852": "s", "2_799": "i", "2_794": "k", "2_12": "g"}.get(kod)
+            if not alan or sec_ == "MBS" or not oran or oran <= 1.01:
+                continue
+            x = re.fullmatch(r"(.+?)(?: (\d+)\+)?", sec_)
+            e_ = _oyuncu_esle(x.group(1), aday)
+            if e_:
+                iddaa_[(alan, id(e_[1]), int(x.group(2) or 1))] = oran
+        satirlar = ""
+        for alan, baslik, n_oto, kac in (("g", "Gol atar", 1, 6), ("s", "Şut çeker", 2, 6), ("i", "Kaleyi bulan şut", 1, 6), ("k", "Sarı kart görür", 1, 4)):
+            liste = []
+            for y, o in aday:
+                cizgi = [n for (a, k, n) in iddaa_ if a == alan and k == id(o)] or [n_oto]
+                for n in cizgi:
+                    p = pitch_p(alan, lam[id(o)][alan] * carp.get(alan, 1.0), n) * (1.0 if kesin else min(0.95, o["ilk_pay"]))
+                    io_ = iddaa_.get((alan, id(o), n))
+                    if io_:
+                        fiyat.append(p * io_)
+                    if 0.04 <= p <= 0.95:
+                        liste.append((p, y, o, n, io_))
+            # İddaa oranı olanlarda fiyatı en iyi olanlar, oran yoksa ihtimali en yüksek olanlar önce
+            liste.sort(key=lambda z: (z[4] is None, -(z[0] * z[4] if z[4] else z[0])))
+            satir = ""
+            for p, y, o, n, io_ in liste[:kac]:
+                ad = {"g": f"{o['ad']} gol atar", "s": f"{o['ad']} {n}+ şut", "i": f"{o['ad']} {n}+ isabetli şut", "k": f"{o['ad']} sarı kart görür"}[alan]
+                karar_ = ("" if not io_ else f" · İddaa <b>{io_:.2f}</b>: " + (
+                    "<span class='cip iyi'>adil oranımızdan yüksek, değerli</span>" if p * io_ >= 1.05 else
+                    "<span class='cip kotu'>adil oranımızdan düşük, oynanmaz</span>" if p * io_ < 0.9 else
+                    "<span class='cip orta'>adil oranımıza yakın</span>"))
+                satir += (f"<div class='secenek' data-mac='{e(mac_no(m))}' data-ad='{e(ad, quote=True)}' data-p='{p:.4f}'>"
+                          f"<b>{e(ad)}</b> · tutma %{100 * p:.0f} · bizim adil oranımız {1 / p:.2f}{karar_}<br><small>"
+                          f"{e(m[('HomeTeam', 'AwayTeam')[y]])}. {e(pitch_neden(m, y, o, alan, lam[id(o)][alan] * carp.get(alan, 1.0)))}"
+                          "</small><br><button onclick='oyuncuEkle(this)'>Kuponuma ekle</button></div>")
+            if satir:
+                satirlar += f"<p><b>{baslik}</b></p>{satir}"
+        if satirlar:
+            govde += (f"<details><summary>{e(m['Date'])} {e(m['Time'])} · {e(m['HomeTeam'])} - {e(m['AwayTeam'])}</summary><p><small>"
+                      + ("İlk 11'ler açıklandı; yalnız ilk 11'dekiler." if kesin else "İlk 11 henüz açıklanmadı; düzenli oynayanlar gösteriliyor.")
+                      + f"</small></p>{satirlar}</details>")
+    if fiyat:
+        print(f"Oyuncu sekmesi: {len(fiyat)} İddaa oranı, 100 TL'den beklenen ortalama {100 * sum(fiyat) / len(fiyat):.0f} TL, "
+              f"0.90 üstü {sum(x >= 0.9 for x in fiyat)}, 1.05 üstü {sum(x >= 1.05 for x in fiyat)}")
+    k_ = MODEL_KARNE.get("oyuncu2")
+    return ("<section><h2>Oyuncu bahisleri</h2><p><small>Süper Lig ve 5 büyük lig. Hesap: oyuncunun iki sezonluk dakika başına şutu, "
+            "gol beklentisi, faulü ve kartı; bu maçta takımının gol beklentisi ve rakibin izin verdiği şut. <b>Sınama (9.775 oyuncu-maç):</b> "
+            "%45 dediğimiz şutların %44'ü, %75 dediklerimizin %74'ü tuttu; gol atar dediğimiz %25'lerin %25'i attı.</small></p>"
+            "<p><small><b>Dikkat:</b> İddaa oyuncu bahislerinde çok kesiyor: kaydettiğimiz oranlarda yatırılan paranın ortalama yarısı "
+            "geri dönüyor (maç sonucu ve alt/üstte yaklaşık %86'sı). Yeşil işaretli olmayanı oynama."
+            + (f" Bugünkü {len(fiyat)} oranda ortalama {100 * sum(fiyat) / len(fiyat):.0f} TL." if fiyat else "") + "</small></p>"
+            + (f"<p><small><b>Karne:</b> {k_[0]} sonuçlanan bahiste model %{100 * k_[5] / k_[0]:.0f} dedi, %{100 * k_[1] / k_[0]:.0f} tuttu.</small></p>"
+               if k_ and k_[0] else "")
+            + (govde or "<p>Önümüzdeki günlerde bu liglerde maç yok; maçlar listeye girince oyuncular burada görünür.</p>") + "</section>")
+
+
 def oyuncu_sekmesi(havuz, stats, detay):
+    if PITCH:
+        return oyuncu_sekmesi_tablo(havuz)
     e, govde = html.escape, ""
     for m, _ in havuz:
         if m["Div"] != "E0":
@@ -15454,6 +15527,11 @@ def harman(tur, pm, pi):
     öğrenilir (model_pazar_karnesi): model İddaa'dan isabetliyse artar, değilse azalır; veri azken model %35."""
     # karnesi olmayan türde modele %35 güvenilir (21.12: kart verisine dayanan modelimiz iyimser çıkmıştı; İddaa'nın
     # kendi fiyatı kanıtlanmamış modelden daha sağlam başlangıçtır); karne 100 bahse ulaşınca ağırlığı sonuçlar belirler
+    if tur == "oyuncu2":
+        # 9.775 oyuncu-maçta görülmemiş dönemde kalibre çıkan yeni hesap (pitch.py): başlangıçta ağırlığı %70 ve İddaa'nın
+        # payı ayıklanmış ihtimalinin üstüne çıkabilir; kendi karnesi dolunca ağırlığı o belirler
+        w = MODEL_AGIRLIK.get(tur, 0.70)
+        return min(0.97, (w * pm + (1 - w) * pi) * MODEL_KALIBRE.get(tur, 1.0))
     w = MODEL_AGIRLIK.get(tur, 0.35)
     # 22.12: oyuncu bahislerinin 95'inden %19'u tuttu; model %24, İddaa %33 diyordu. Ağırlık ayarı bunu düzeltemez
     # (ikisi de iyimser): türün gerçek tutma oranı / söylenen ihtimal çarpanı (MODEL_KALIBRE)
@@ -15517,10 +15595,11 @@ def model_pazar_karnesi(ham, simdi):
     for a_, v in kayit.items():
         if v[4] is None or v[4] == "iade":
             continue
-        farklar.setdefault(v[5], []).append((v[3] - v[4]) ** 2 - (v[2] - v[4]) ** 2)
-        kume_.setdefault(v[5], []).append((a_.rsplit("|", 1)[0], farklar[v[5]][-1]))
-        n, t_, bm, bi, don, pm_, pi_ = MODEL_KARNE.get(v[5], (0, 0, 0.0, 0.0, 0.0, 0.0, 0.0))
-        MODEL_KARNE[v[5]] = (n + 1, t_ + v[4], bm + (v[2] - v[4]) ** 2, bi + (v[3] - v[4]) ** 2, don + v[0] * v[4],
+        tur_ = "oyuncu2" if v[5] == "oyuncu" and v[6] and len(v[6]) > 5 else v[5]
+        farklar.setdefault(tur_, []).append((v[3] - v[4]) ** 2 - (v[2] - v[4]) ** 2)
+        kume_.setdefault(tur_, []).append((a_.rsplit("|", 1)[0], farklar[tur_][-1]))
+        n, t_, bm, bi, don, pm_, pi_ = MODEL_KARNE.get(tur_, (0, 0, 0.0, 0.0, 0.0, 0.0, 0.0))
+        MODEL_KARNE[tur_] = (n + 1, t_ + v[4], bm + (v[2] - v[4]) ** 2, bi + (v[3] - v[4]) ** 2, don + v[0] * v[4],
                              pm_ + v[2], pi_ + v[3])
     # 22.12: 167 oyuncu bahsinin hepsi tek gecenin 3 maçındandı; bahis sayısı çok görünse de aynı maçın bahisleri birlikte
     # tutar ya da yatar. Öğrenmek için en az 12 ayrı maç gerekir
@@ -15548,7 +15627,7 @@ def model_pazar_karnesi(ham, simdi):
     if MODEL_KARNE:
         print("Model pazarları karnesi (sonuçlanan; tuttu, model ort., İddaa ort., 100 TL'den, model ağırlığı): " + "; ".join(
             f"{tur} {n} ({mac_say.get(tur, 0)} maç): %{100 * t_ / n:.0f}, model %{100 * pm_ / n:.0f}, İddaa %{100 * pi_ / n:.0f}, {100 * don / n:.0f} TL, "
-            f"ağırlık {MODEL_AGIRLIK.get(tur, 0.35):.2f}" for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items()))
+            f"ağırlık {MODEL_AGIRLIK.get(tur, 0.7 if tur == 'oyuncu2' else 0.35):.2f}" for tur, (n, t_, bm, bi, don, pm_, pi_) in MODEL_KARNE.items()))
 
 
 def model_pazar_kaydet(havuz, simdi):
@@ -15673,6 +15752,160 @@ def _oyuncu_esle(ad, oyuncular):
     return v[0] if len(v) == 1 else None
 
 
+# ---- Oyuncu tablosu (22.12: kullanıcının eklediği ücretsiz veri kaynağı) ----
+PITCH = {}  # {"gun", "mac", "lig": {lig: {"takim": {ad: [diğer ad, rakip şut, rakip isabetli, rakibe yapılan faul]}, "oyuncu": [...]}}}
+PITCH_AD = {}  # (lig, uygulamadaki takım adı) -> tablodaki ad
+PITCH_ALAN = ("ad", "takim", "s", "i", "x", "g", "k", "f", "kt", "dk", "lam", "lamr", "mac", "ilk", "ilk_pay", "son",
+              "t_s", "t_i", "t_g", "t_x", "t_k", "t_dk")
+# Katsayılar 9.775 oyuncu-maçta öğrenildi, sezonun görülmeyen yarısında sınandı (pitch.py'deki not). Sıra: sabit, takımın bu
+# maçtaki gol beklentisi / alıştığı, (kartta rakibinki), rakip, ev sahibi ±0.5, rol; son sayı dağılımın yayıklığı
+PITCH_KAT = {"s": (0.0177, 0.3467, 0.5236, 0.1927, -0.0583, 1.172), "i": (-0.0717, 0.4741, 0.2374, 0.1709, 0.1052, 0.7217, 1.089),
+             "g": (-0.1098, 0.9856, 0.0511, 0.1763, 1.028), "k": (0.0103, -0.0845, 0.1609, -0.0946, 0.1731, 0.845, 1.0)}
+PITCH_ELLE = {"RC Deportivo": "Deportivo A Coruña"}
+
+
+def pitch_yukle(havuz, simdi, klasor=None):
+    """Günlük kurulan oyuncu tablosunu okur (yalnız GitHub'da vardır; yoksa ya da 10 günden eskiyse eski yöntem çalışır)."""
+    PITCH.clear()
+    PITCH_AD.clear()
+    dosya = Path(os.environ.get("PITCH_TABLO") or Path.home() / "KuponPitchTablo" / "tablo.json")
+    if klasor or not dosya.exists():
+        return False
+    T = json.loads(dosya.read_text(encoding="utf-8"))
+    if (simdi.date() - date.fromisoformat(T["gun"])).days > 40:  # kış arası uzun sürebilir
+        print(f"Oyuncu tablosu eski ({T['gun']}), kullanılmadı")
+        return False
+    PITCH.update(T)
+    for lig, v in T["lig"].items():
+        v["kadro"] = {}
+        for x in v["oyuncu"]:
+            o = dict(zip(PITCH_ALAN, x))
+            v["kadro"].setdefault(o["takim"], []).append(o)
+        bizim = sorted({m[k] for m, _ in havuz if m["Div"] == lig for k in ("HomeTeam", "AwayTeam")})
+        es = {a: PITCH_ELLE[a] for a in bizim if PITCH_ELLE.get(a) in v["takim"]}
+        es.update({a: x[0] for a, x in ad_esle([a for a in bizim if a not in es], list(v["takim"])).items()})
+        diger = {x[0]: a for a, x in v["takim"].items() if x[0]}
+        es.update({a: diger[x[0]] for a, x in ad_esle([a for a in bizim if a not in es], list(diger)).items()})
+        for a in bizim:  # tek ortak belirgin kelime (Brighton - Brighton & Hove Albion)
+            if a not in es:
+                kel = {w for w in ad_anahtari(a).split() if len(w) >= 5}
+                uy = [n for n in v["takim"] if n not in es.values() and kel & set(ad_anahtari(n).split())]
+                if len(uy) == 1:
+                    es[a] = uy[0]
+        for a in bizim:
+            if a in es:
+                PITCH_AD[(lig, a)] = es[a]
+        if bizim:
+            print(f"Oyuncu tablosu {lig}: {len([a for a in bizim if a in es])}/{len(bizim)} takım eşleşti"
+                  + (", eşleşmeyen " + ", ".join(a for a in bizim if a not in es) if any(a not in es for a in bizim) else ""))
+    return True
+
+
+def pitch_mac(m):
+    """Maçın iki takımının tablodaki oyuncuları: [(yan, oyuncu)] ya da []; ikisi de eşleşmeli."""
+    v = (PITCH.get("lig") or {}).get(m["Div"])
+    adlar = [PITCH_AD.get((m["Div"], m[k])) for k in ("HomeTeam", "AwayTeam")]
+    if not v or not all(adlar):
+        return []
+    return [(i, o) for i, a in enumerate(adlar) for o in v["kadro"].get(a, [])]
+
+
+def pitch_beklenti(m, yan, o, bek=None):
+    """Oyuncunun ilk 11'de başlarsa bu maçtaki beklenen şutu (s), isabetli şutu (i), golü (g), sarı kartı (k)."""
+    bek = bek or piyasa_beklentisi(m)
+    v = PITCH["lig"][m["Div"]]["takim"]
+    rk = v.get(PITCH_AD.get((m["Div"], m["AwayTeam" if yan == 0 else "HomeTeam"]))) or [None, 0, 0, 0]
+    guc, gucr = (math.log(max(0.2, bek[yan])) - o["lam"], math.log(max(0.2, bek[1 - yan])) - o["lamr"]) if bek else (0.0, 0.0)
+    ev, kl = 0.5 if yan == 0 else -0.5, math.log(o["kt"] + 0.3) - 0.6
+    x = {"s": (o["s"], (1, guc, rk[1], ev, kl)), "i": (o["i"], (1, guc, rk[2], ev, kl, math.log(o["s"] / o["i"]) - 1.1)),
+         "g": (o["x"], (1, guc, ev, math.log((o["g"] + 0.01) / (o["x"] + 0.01)))),
+         "k": (o["k"], (1, guc, gucr, ev, math.log(o["f"]) - 0.1, rk[3]))}
+    return {a: h * o["dk"] / 90 * math.exp(sum(b * c for b, c in zip(PITCH_KAT[a], z))) for a, (h, z) in x.items()}
+
+
+def pitch_p(alan, lam, n=1):
+    return max(0.0, 1 - sum(_nb_pmf(lam, PITCH_KAT[alan][-1], n)[:n]))
+
+
+def pitch_ilk11(m, oyuncular):
+    """Döner: (kesin mi, ilk 11'deki oyuncuların kimlikleri (id())). İlk 11 açıklanmadıysa takımının son 10 lig maçının en az
+    %80'ine ilk 11'de başlamış, eksik listesinde olmayan oyuncular."""
+    mn, adlar = mac_no(m), [[], []]
+    for i, k in enumerate(("HomeTeam", "AwayTeam")):
+        tv = OYUNCU_VERI.get((mn, m[k])) or {}
+        if len(tv.get("ilk11") or []) >= 11:
+            adlar[i] = [p["ad"] for p in tv["kadro"] if p["id"] in tv["ilk11"]]
+        else:
+            r_ = (IDDAA_ILK11.get(mn) or {}).get("ilk11") or [[], []]
+            adlar[i] = [str(a) for a in (r_[i] if i < len(r_) else [])]
+    if min(len(a) for a in adlar) >= 9:
+        ilk = set()
+        for i in (0, 1):
+            taraf = [x for x in oyuncular if x[0] == i]
+            ilk |= {id(e_[1]) for a in adlar[i] if (e_ := _oyuncu_esle(a, taraf))}
+        return True, ilk
+    ilk = set()
+    for i, k in enumerate(("HomeTeam", "AwayTeam")):
+        eks_ = {ad_anahtari(x[0]) for x in (KILIT.get((m["Div"], m[k])) or {}).get("eksik", [])}
+        eks_ |= {ad_anahtari(str(x[1])) for x in (IDDAA_ILK11.get(mn) or {}).get("eksik") or [] if len(x) > 1}
+        ilk |= {id(o) for y, o in oyuncular if y == i and o["ilk_pay"] >= 0.8 and o["ilk"] >= 5 and ad_anahtari(o["ad"]) not in eks_}
+    return False, ilk
+
+
+def _rakip_yazisi(m, yan, j):
+    """Rakibin rakiplerine izin verdiği şut / isabetli şut ya da rakiplerine yaptırdığı faul, lig ortalamasına göre."""
+    rakip = m["AwayTeam" if yan == 0 else "HomeTeam"]
+    y = 100 * (math.exp(PITCH["lig"][m["Div"]]["takim"][PITCH_AD[(m["Div"], rakip)]][j]) - 1)
+    ne = {1: "şuta", 2: "isabetli şuta"}.get(j)
+    if abs(y) < 6 or not ne:
+        return ""
+    return f" {rakip} lig ortalamasından %{abs(y):.0f} {'fazla' if y > 0 else 'az'} {ne} izin veriyor."
+
+
+def pitch_neden(m, yan, o, alan, lam):
+    ad_tr = {"s": "şut", "i": "isabetli şut", "g": "gol", "k": "sarı kart"}[alan]
+    t = (f"Bu sezon {o['mac']} maç ({o['ilk']} kez ilk 11), {o['t_dk']} dakikada {o['t_' + alan]:.0f} {ad_tr}"
+         + (f" ({o['t_x']:.1f} gol beklentisi)" if alan == "g" else "") + f". Bu maçta beklenen {lam:.2f}.")
+    return t + (_rakip_yazisi(m, yan, 1 if alan == "s" else 2) if alan in "si" else "")
+
+
+def pitch_oyuncu_secenekleri(m, v, ay_, olusan):
+    """Bir maçın İddaa'daki şut, isabetli şut ve kart seçeneklerini tablodan hesaplanan ihtimalle v'ye ekler."""
+    mn, oyuncular = mac_no(m), pitch_mac(m)
+    kesin, ilk = pitch_ilk11(m, oyuncular)
+    adaylar = [(y, o) for y, o in oyuncular if id(o) in ilk and o["ilk"] >= 4]
+    bek, lam_ = piyasa_beklentisi(m), {}
+    for a_, o in ay_.items():
+        kod, _, sec_ = a_.split("|", 2)
+        x = re.fullmatch(r"(.+) (\d+)\+", sec_) if kod in _OYUNCU_PAZAR and sec_ != "MBS" and 1.15 <= o <= 4.0 else None
+        e_ = _oyuncu_esle(x.group(1), adaylar) if x else None
+        if not e_:
+            continue
+        eski, ad_tr, _ = _OYUNCU_PAZAR[kod]
+        alan, n, (yan, p_) = {"sut": "s", "isut": "i", "sari": "k"}[eski], int(x.group(2)), e_
+        lam = lam_.setdefault(id(p_), pitch_beklenti(m, yan, p_, bek))[alan] * ((m.get("hakem_carpan") or 1.0) if alan == "k" else 1.0)
+        pm = pitch_p(alan, lam, n) * (1.0 if kesin else min(0.95, p_["ilk_pay"]))
+        pi = min(0.97, 0.88 / o)
+        ad = f"Oyuncu sarı kart: {x.group(1)} görür" if alan == "k" else f"Oyuncu {ad_tr}: {x.group(1)} {n}+"
+        if pm <= 0 or any(s[0] == ad for s in v):
+            continue
+        neden = (f"{x.group(1)} ({m[('HomeTeam', 'AwayTeam')[yan]]}): " + pitch_neden(m, yan, p_, alan, lam)
+                 + (" İlk 11'de." if kesin else f" İlk 11 henüz açıklanmadı; takımının son 10 lig maçının %{100 * p_['ilk_pay']:.0f}'"
+                    f"{_bulunma(round(100 * p_['ilk_pay']))} ilk 11'deydi.")
+                 + f" Modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği yaklaşık %{100 * pi:.0f}.")
+        pr = harman("oyuncu2", pm, pi)
+        v.append((ad, o, pr, "oyuncu", neden, KART if alan == "k" else 4, pr, False, pm, pi))
+        IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}||MBS", 1) or 1)
+        IDDAA_P[(mn, ad)] = pi
+        tv = OYUNCU_VERI.get((mn, m[("HomeTeam", "AwayTeam")[yan]]))
+        es_ = _oyuncu_esle(p_["ad"], [(yan, q) for q in tv["kadro"]]) if tv else None
+        if es_:  # sonucu ESPN'in maç özetinden yazılır; sondaki 2: yeni hesapla üretildi
+            OYUNCU_REF[(mn, ad)] = [tv["kod"], tv["eid"], es_[1]["id"], {"s": "totalShots", "i": "shotsOnTarget", "k": "yellowCards"}[alan], n, 2]
+        OYUNCU_EK[kod] += 1
+        olusan[(mn, ad)] = kod
+    return v
+
+
 def oyuncu_pazarlari_ekle(havuz, ham):
     """Kullanıcı isteği (21.12): "kart, korner, oyuncu, devre… aynı oranda daha garanti bahis olabilir". İddaa'nın oyuncu
     pazarları (şut çeker 2_852, kaleyi bulan şut 2_799, kart görür 2_794) seçenek olur; yalnız 5 büyük lig ve Süper
@@ -15687,6 +15920,9 @@ def oyuncu_pazarlari_ekle(havuz, ham):
     for m, sec in havuz:
         mn, v = mac_no(m), list(sec)
         ay_ = IDDAA_AYR.get(mn) or {}
+        if ay_ and pitch_mac(m):
+            yeni.append((m, pitch_oyuncu_secenekleri(m, v, ay_, olusan)))
+            continue
         taraf = [OYUNCU_VERI.get((mn, m["HomeTeam"])), OYUNCU_VERI.get((mn, m["AwayTeam"]))]
         if not ay_ or not all(taraf):
             yeni.append((m, v))
@@ -15778,6 +16014,8 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             OYUNCU_EK[kod] += 1
             olusan[(mn, ad)] = kod
         yeni.append((m, v))
+    # 22.12: kaydettiğimiz 167 oyuncu bahsinde İddaa'nın oranı ham %47 diyordu, %20'si tuttu; aynı oyuncuların iki sezonluk
+    # gerçek sıklığı %28. Yani pay ~%45; eski alt sınır (0.75) ölçümü %34'te kesiyor, ihtimaller şişiyordu
     # İddaa oyuncu pazarında yalnız "olur" oranı var; payı bilinmiyor. %12 varsayımı yerine: bugünkü bütün oyuncu
     # seçeneklerinde modelin ortalaması ile oranların ortalaması eşitlenir (pay ölçülür; göreli fark kalır)
     grup = {}
@@ -15786,7 +16024,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
             k_ = olusan.get((mac_no(m), s[0]))
             if k_:
                 grup.setdefault(k_, []).append((s[8], s[9]))
-    carpan = {k_: max(0.75, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
+    carpan = {k_: max(0.45, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
               for k_, x in grup.items()}
     if any(c_ != 1.0 for c_ in carpan.values()):
         yeni2 = []
@@ -15796,7 +16034,7 @@ def oyuncu_pazarlari_ekle(havuz, ham):
                 k_ = olusan.get((mac_no(m), s[0]))
                 if k_ and carpan[k_] != 1.0:
                     pi2 = min(0.97, s[9] * carpan[k_])
-                    pr2 = harman("oyuncu", s[8], pi2)
+                    pr2 = harman("oyuncu2" if pitch_mac(m) else "oyuncu", s[8], pi2)
                     neden2 = re.sub(r"İddaa oranının gösterdiği yaklaşık %\d+", f"İddaa oranının gösterdiği yaklaşık "
                                     f"%{100 * pi2:.0f} (oyuncu pazarının bugünkü payı ölçülerek)", s[4])
                     s = (s[0], s[1], pr2, s[3], neden2, s[5], pr2, s[7], s[8], pi2)
@@ -15873,7 +16111,7 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
             k_ = olusan.get((mac_no(m), s[0]))
             if k_:
                 grup.setdefault(k_, []).append((s[8], s[9]))
-    carpan = {k_: max(0.75, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
+    carpan = {k_: max(0.45, min(1.30, sum(a for a, _ in x) / sum(b for _, b in x))) if len(x) >= 15 else 1.0
               for k_, x in grup.items()}
     son = []
     for m, v in yeni:
@@ -15909,7 +16147,7 @@ def oyuncu_sonucu(b, klasor=None):
     """Oyuncu bahsinin sonucu: maç bitince ESPN maç özetindeki oyuncu sayısından (önbellekli). Oyuncu oynamadıysa None."""
     if klasor:
         return None
-    kod_, eid, aid, alan, n = b["espn"]
+    kod_, eid, aid, alan, n = b["espn"][:5]
     dosya = veri_klasoru() / "espn_oyuncu_sonuc.json"
     try:
         depo = json.loads(dosya.read_text(encoding="utf-8"))
@@ -18019,6 +18257,10 @@ def calistir(a):
         except Exception as h_:
             print(f"Takım istatistik pazarları eklenemedi: {type(h_).__name__}: {h_}")
         try:
+            pitch_yukle(havuz, simdi, a.klasor)
+        except Exception as h_:
+            print(f"Oyuncu tablosu okunamadı: {type(h_).__name__}: {h_}")
+        try:
             havuz = oyuncu_pazarlari_ekle(havuz, ham)
             if not a.klasor:
                 adlar_ = sorted({k for v_ in OYUNCU_VERI.values() for p in v_["kadro"][:3] for k in p if p.get(k) is not None})
@@ -18389,7 +18631,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221712"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221806"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

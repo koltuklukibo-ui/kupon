@@ -106,6 +106,12 @@ HIZ = (-0.0211, 0.0225, 0.0632, -0.0771, -0.0882, 0.1488, -0.041, 0.0167, -0.633
 # gollerin dakikalara payı: 1-44 doğrusal, 45 ve 90 uzatmalarıyla
 DK_PAY = ([0.0] + [0.00879 + (0.00975 - 0.00879) * i / 43 for i in range(44)] + [0.0401]
           + [0.01101 + (0.01038 - 0.01101) * i / 43 for i in range(44)] + [0.08137])
+# 22.12: 6 ligin son iki sezonunda (2.946 maç, 8.396 gol) goller eskiye göre geç geliyor: 76. dakikadan sonra %24.4 (eski pay %22.8),
+# ilk 15 dakikada %12.5 (%13.4). Bir sezondan öğrenilip ötekinde sınandı: 60, 75 ve 85. dakikada sonuç, 0.5 ve 1.5 kalan gol hesaplarının
+# 18'inde 16'sı iyileşti (küçük ama tutarlı). Gözlenen pay ile eski pay 3.000 gollük ağırlıkla ortalandı.
+for _a, _b, _k in ((1, 15, 0.9472), (16, 30, 0.966), (31, 44, 0.9902), (45, 45, 1.075), (46, 60, 0.9974), (61, 75, 0.9923), (76, 89, 1.0464), (90, 90, 1.0612)):
+    for _i in range(_a, _b + 1):
+        DK_PAY[_i] *= _k
 EN_GOL = 7
 
 
