@@ -372,6 +372,14 @@ def baski(kid, dk):
     return h_ / (h_ + a_) if len(son) >= 5 and h_ + a_ > 0 else None
 
 
+def baski_toplam(kid, dk):
+    """Maçın başından bu yana ev sahibinin baskı payı (0-1); 15 dakikadan az veri varsa None. Önce baski() çağrılmış olmalı."""
+    x = _BASKI.get(kid)
+    v = [y for y in (x[1] if x else []) if isinstance(y, dict) and 0 < (y.get("m") or 0) <= dk]
+    h_, a_ = sum(y.get("h") or 0 for y in v), sum(y.get("a") or 0 for y in v)
+    return h_ / (h_ + a_) if len(v) >= 15 and h_ + a_ > 0 else None
+
+
 def icgoruler(kid):
     """İddaa'nın maç içi veri notları (Opta benzeri, Türkçe): en yeni 3 not."""
     x = _ICGORU.get(kid)
@@ -662,7 +670,7 @@ OLCUM_AD = {4: "maç sonucu", 14: "alt/üst", 18: "alt/üst", 23: "maçın kalan
 def olcum_karne(durum):
     """Hesabım İddaa'nın canlı oranından daha mı isabetli? ağırlık: İddaa'nın ihtimaline benim farkımın ne kadarı eklenince
     log-kayıp en düşük (0: İddaa her şeyi biliyor, 1: fark bütünüyle doğru); z maç bazında kümelenir."""
-    kume, fark, tur = {}, {}, {}
+    kume, fark, tur, bask = {}, {}, {}, {}
     n_mac = 0
     for kid, m_ in durum.get("_olcum", {}).items():
         v = [(o, x) for x in m_["s"] if x.get("sr") == OLCUM_SURUM for o in x["o"] if len(o) > 6 and o[6] is not None] if m_.get("son") else []
@@ -673,6 +681,14 @@ def olcum_karne(durum):
             d_ = p - q
             ad = "-5'ten az" if d_ < -0.05 else "-5/-2" if d_ < -0.02 else "-2/+2" if d_ < 0.02 else "+2/+5" if d_ < 0.05 else "+5/+10" if d_ < 0.10 else "+10 üstü"
             grup_ = [(fark, ad), (tur, OLCUM_AD.get(st, str(st)))]
+            # kullanıcının fikri (22.12): "favori çok atağa çıkamıyorsa veriye yansır". Favorinin maç başından beri baskı payı,
+            # gücüne göre beklenenden az mı çok mu; favorinin kazanması ve sıradaki golü atması oranın dediği kadar mı oluyor
+            lb_, bt_ = x.get("lb"), x.get("bt")
+            if lb_ and bt_ is not None and x["dk"] >= 20 and abs(lb_[0] - lb_[1]) >= 0.4 and st in (4, 34):
+                ev_fav = lb_[0] > lb_[1]
+                if n == ("1" if ev_fav else "2"):
+                    s_ = (bt_ if ev_fav else 1 - bt_) - max(lb_) / sum(lb_)
+                    grup_.append((bask, "favori az baskılı" if s_ <= -0.12 else "favori çok baskılı" if s_ >= 0.12 else "favori beklendiği gibi"))
             if x.get("kupa"):
                 grup_.append((tur, "kupa maçları"))
             if x.get("k"):
@@ -702,6 +718,7 @@ def olcum_karne(durum):
     z_ = ort / (sd / math.sqrt(len(kz))) if sd > 0 else 0.0
     durum["olcum_karne"] = {"mac": n_mac, "agirlik": en, "z": round(z_, 2),
                             "fark": {k: [y[0], y[1], round(y[2], 1), round(y[3], 1), round(y[4], 1), len(y[5])] for k, y in fark.items()},
+                            "baski": {k: [y[0], y[1], round(y[2], 1), round(y[3], 1), round(y[4], 1), len(y[5])] for k, y in bask.items()},
                             "tur": {k: [y[0], y[1], round(y[2], 1), round(y[3], 1), round(y[4], 1), len(y[5])] for k, y in tur.items()}}
 
 
@@ -778,8 +795,13 @@ def dongu(durum, simdi, konu):
         sayac["kadrosu bilinen"] += bool(kd)
         sayac["değeri bilinen"] += bool(kd and any(k_["pay"] is not None for k_ in kd))
         sayac["kupa"] += kupa
+        sh = baski(kid, dk)
+        bt = baski_toplam(kid, dk)
+        sayac["baskı verisi olan"] += bt is not None
         try:
-            olcum_yaz(durum, kid, e, dk, h, a, kh + ka, D, simdi, {"kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var)})
+            olcum_yaz(durum, kid, e, dk, h, a, kh + ka, D, simdi, {
+                "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
+                "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3)})
         except Exception as h_:
             print(f"Canlı ölçüm yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         if not onceki or (h, a) != (onceki[0], onceki[1]):
@@ -796,7 +818,6 @@ def dongu(durum, simdi, konu):
             sayac["oran kadrodan önce"] += 1
             continue  # maç öncesi oran ilk 11'ler açıklanmadan alınmış: yedek ağırlıklı takımın gücü bilinmiyor
         # son 10 dakikanın baskısı (etkisi arşivde ölçülemedi; en çok ±%10) ve maç defterindeki dakika profili
-        sh = baski(kid, dk)
         ev_, dep_ = e.get("hn"), e.get("an")
         c1, n1 = zaman_carpani(profil, ev_, dk, "at")
         c2, n2 = zaman_carpani(profil, dep_, dk, "ye")
@@ -1105,6 +1126,8 @@ def main():
         print(f"Canlı ölçüm: {ok_['mac']} maç; hesabımın farkına verilmesi gereken ağırlık {ok_['agirlik']}, yarı ağırlıkla kazanç z {ok_['z']:+.1f}")
         print("Canlı ölçüm, farka göre: " + yaz(ok_["fark"]))
         print("Canlı ölçüm, türe göre: " + yaz(ok_["tur"]))
+        if ok_.get("baski"):
+            print("Canlı ölçüm, favorinin baskısına göre: " + yaz(ok_["baski"]))
     df_ = durum["_defter"]
     print(f"Maç defteri bu nöbette: {sum(1 for v in df_.values() if v.get('st', 0) >= bas)} maç izlendi, "
           f"{sum(len(v['o']) for v in df_.values() if v.get('st', 0) >= bas)} olay (gol/korner/kart) yazıldı, "

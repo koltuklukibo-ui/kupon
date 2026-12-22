@@ -11187,7 +11187,13 @@ def canli_olcum_html(k):
     sira = ("-5'ten az", "-5/-2", "-2/+2", "+2/+5", "+5/+10", "+10 üstü", "hesaba göre kârlı")
     satir = "".join(f"<tr><td>{html.escape(a)}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{y[3]:.0f}</td>"
                     f"<td>{100 * y[4] / y[0]:.0f} TL</td></tr>" for a in sira for y in [(k.get("fark") or {}).get(a)] if y and y[0])
-    return (f"<div class='karne'><p><b>Canlı ölçüm: kim daha isabetli?</b> ({k['mac']} maç)</p><p><small>Satırlar: hesabın ihtimali "
+    bas_ = "".join(f"<tr><td>{html.escape(a[0].upper() + a[1:])}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{100 * y[4] / y[0]:.0f} TL</td></tr>"
+                   for a in ("favori az baskılı", "favori beklendiği gibi", "favori çok baskılı") for y in [(k.get("baski") or {}).get(a)] if y and y[0])
+    bas_ = ("<div class='karne'><p><b>Favorinin baskısı veriye yansıyor mu?</b></p><p><small>Favori, gücüne göre beklenenden az ya da çok bastırıyorsa "
+            "kazanması ve sıradaki golü atması İddaa'nın canlı oranının dediği kadar mı oluyor? “Tuttu” İddaa'nınkinden belirgin farklı çıkarsa "
+            "orada bir açık var demektir.</small></p><table><tr><th>Durum</th><th>Oran / maç</th><th>Tuttu</th><th>İddaa'ya göre</th><th>100 TL'den</th></tr>"
+            + bas_ + "</table></div>") if bas_ else ""
+    return bas_ + (f"<div class='karne'><p><b>Canlı ölçüm: kim daha isabetli?</b> ({k['mac']} maç)</p><p><small>Satırlar: hesabın ihtimali "
             "İddaa'nınkinden kaç puan yüksek. “Tuttu” hesaba yakınsa hesap, İddaa'ya yakınsa İddaa haklı.</small></p>"
             "<table><tr><th>Fark (puan)</th><th>Oran / maç</th><th>Tuttu</th><th>İddaa'ya göre</th><th>Hesaba göre</th>"
             "<th>100 TL'den</th></tr>" + satir + "</table></div>")
@@ -18383,7 +18389,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221608"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221712"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
