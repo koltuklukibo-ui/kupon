@@ -14241,6 +14241,106 @@ def taze_oranlar(havuz, detay):
     return yeni
 
 
+HAREKET_DUZ = {}  # (maç no, bahis) -> (bayat ihtimal, güncel ihtimal): İddaa'nın oran hareketiyle güncellenenler
+HAREKET_DUZ_DURUM = {"acik": True, "n": 0, "mac": 0, "z": 0.0}
+HAREKET_KATSAYI = 0.95
+
+
+def _lojit(p):
+    p = min(0.98, max(0.02, p))
+    return math.log(p / (1 - p))
+
+
+def hareketle_guncelle(havuz, detay, ham, simdi, klasor):
+    """22.12 bulgusu: ihtimallerimizin kaynağı (İngiliz şirketleri ortalaması) günde bir kez geliyor, Pinnacle ise ancak
+    maça 3 saatten az kalınca. Arada geçen saatlerde sistem bayat ihtimalle seçiyordu. Arşivde (5 sezon, 31.355 maç)
+    bayat ihtimale göre oranı düşen bahis 2.7 puan sık, yükselen 3.0 puan seyrek tuttu (z = 17); güncel ihtimalde bu
+    fark yok. Bir şirketin payı ayıklanmış ihtimalindeki değişim bayat ihtimale lojit olarak eklenince katsayı 4 şirkette
+    ve 5 sezonun hepsinde 0.85-1.08 çıktı. 2.5-3.5 oranlı 2 maçlık kuponlarda (851 + 759 gün) bayat ihtimal %32 deyip
+    %25 tuttu; hareketle düzeltilmiş ihtimal %30 deyip %30-32 tuttu. Burada İddaa'nın her çalışmada taze gelen oranı
+    kullanılır: kaynağın oranı yenilendiğinde İddaa'nın ihtimali çapa olarak saklanır, sonraki değişim ihtimale eklenir.
+    Pinnacle'dan taze ihtimali gelen bahse dokunulmaz. Sonuçlar ölçülür; zararı kanıtlanırsa kendini kapatır."""
+    HAREKET_DUZ.clear()
+    dosya = (Path(tempfile.gettempdir()) if klasor else veri_klasoru()) / "hareket_capa.json"
+    try:
+        kayit = json.loads(dosya.read_text(encoding="utf-8"))
+    except Exception:
+        kayit = {}
+    # sonuçlanan düzeltmelerin karnesi
+    gunluk, fark = {}, []
+    for a_, v in kayit.items():
+        if v[5] is None and v[3] is not None:
+            gun, lig, ev, dep, bahis = a_.split("|", 4)
+            if (tarih(gun) or simdi.date()) <= simdi.date():
+                if lig not in gunluk:
+                    gunluk[lig] = {(r["HomeTeam"], r["AwayTeam"], tarih(r.get("Date"))): r for r in sonuc_satirlari(lig, ham)
+                                   if sayi(r.get("FTHG")) is not None}
+                r = gunluk[lig].get((ev, dep, tarih(gun)))
+                s_ = bahis_sonucu(bahis, r) if r else None
+                v[5] = None if s_ is None else int(bool(s_))
+        if v[5] is not None and v[3] is not None:
+            p0, p1 = (min(0.98, max(0.02, x)) for x in (v[3], v[4]))
+            fark.append((a_.rsplit("|", 1)[0], math.log((p1 if v[5] else 1 - p1) / (p0 if v[5] else 1 - p0))))
+    z = kumeli_z(fark)
+    mac_ = len({m_ for m_, _ in fark})
+    HAREKET_DUZ_DURUM.update(n=len(fark), mac=mac_, z=z, acik=not (mac_ >= 60 and z <= -1.64))
+    if fark:
+        print(f"Oran hareketi düzeltmesi karnesi: {len(fark)} bahis ({mac_} maç) sonuçlandı; log-kayıp kazancı binde "
+              f"{1000 * sum(d for _, d in fark) / len(fark):+.2f}, z {z:+.1f}" + ("" if HAREKET_DUZ_DURUM["acik"] else " → KAPATILDI"))
+    taze_, yeni, en_buyuk = {k for k in KESKIN_P} | set(TAZE), [], []
+    for m, sec in havuz:
+        bas = datetime.strptime(f"{m['Date']} {m['Time']}", "%d/%m/%Y %H:%M").replace(tzinfo=TR)
+        v = []
+        for s in sec:
+            ip = IDDAA_P.get((mac_no(m), s[0]))
+            if ip is None or simdi >= bas or s[3] in ("korner", "oyuncu", "kart", "takım"):
+                v.append(s)
+                continue
+            a_ = f"{m['Date']}|{m['Div']}|{m['HomeTeam']}|{m['AwayTeam']}|{s[0]}"
+            surum = str(m.get("guncelleme") or "")[:16]
+            k = kayit.get(a_)
+            if not k or k[0] != surum:  # kaynağın oranı yenilendi: çapa = İddaa'nın şu anki ihtimali
+                k = kayit[a_] = [surum, round(ip, 4), f"{simdi:%Y-%m-%dT%H:%M}", None, None, None]
+            d = _lojit(ip) - _lojit(k[1])
+            if (mac_no(m), s[0]) in taze_:
+                # Pinnacle'dan taze ihtimal var: düzeltme gerekmiyor; önceki saatlerde yapılan düzeltme karnede kalır
+                v.append(s)
+                continue
+            if abs(d) < 0.02:
+                v.append(s)
+                continue
+            lo_ = _lojit(s[2]) + HAREKET_KATSAYI * max(-0.5, min(0.5, d))
+            p1 = 1 / (1 + math.exp(-lo_))
+            k[3], k[4] = round(s[2], 4), round(p1, 4)
+            if not HAREKET_DUZ_DURUM["acik"]:
+                v.append(s)
+                continue
+            HAREKET_DUZ[(mac_no(m), s[0])] = (s[2], p1)
+            en_buyuk.append((abs(p1 - s[2]), f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} %{100 * s[2]:.0f}→%{100 * p1:.0f}"))
+            s = list(s)
+            if abs(p1 - s[2]) >= 0.01:
+                s[4] = s[4] + (f" İddaa sabahtan beri bu bahsin oranını {'düşürdü' if d > 0 else 'yükseltti'}; ihtimal buna göre "
+                               f"%{100 * s[2]:.0f} yerine %{100 * p1:.0f} alındı.")
+            s[6] = min(max(s[6] + (p1 - s[2]), 0.01), 0.99)
+            if len(s) > 9 and s[9]:
+                s[9] = 1 / (1 + math.exp(-(_lojit(s[9]) + HAREKET_KATSAYI * max(-0.5, min(0.5, d)))))
+            s[2] = p1
+            v.append(tuple(s))
+        yeni.append((m, v))
+        detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
+    sinir = simdi.date() - timedelta(days=90)
+    kayit = {a_: v for a_, v in kayit.items() if (tarih(a_.split("|")[0]) or simdi.date()) >= sinir}
+    try:
+        dosya.write_text(json.dumps(kayit, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    except Exception:
+        pass
+    print(f"Oran hareketiyle güncelleme: {len(HAREKET_DUZ)} bahsin bayat ihtimali İddaa'nın sabahtan beri yaptığı değişimle yenilendi"
+          + (f" (ortalama {100 * statistics.mean(x for x, _ in en_buyuk):.1f} puan; en büyük: "
+             + ", ".join(y for _, y in sorted(en_buyuk, reverse=True)[:4]) + ")" if en_buyuk else "")
+          + f"; çapa {len(kayit)} bahis")
+    return yeni
+
+
 KESKIN_KARNE = {}  # "genel" / "aile:..." -> [bahis, sabah log-kayıp, keskin log-kayıp, sabah Brier, keskin Brier]
 
 
@@ -17408,6 +17508,10 @@ def calistir(a):
         print(f"Keskin oran: {len(KESKIN_P)} bahis için maça yakın keskin ihtimal alındı ("
               + ", ".join(f"{a} {n}" for a, n in sorted(__import__('collections').Counter(KESKIN_KAYNAK.values()).items()))
               + ")")
+    try:  # Pinnacle'ı henüz gelmemiş bahislerin bayat ihtimali İddaa'nın kendi oran hareketiyle yenilenir
+        havuz = hareketle_guncelle(havuz, detay, ham, an_, a.klasor)
+    except Exception as h:
+        print(f"Oran hareketiyle güncelleme yapılamadı: {type(h).__name__}: {h}")
     try:
         yari_golge_kaydet(havuz, detay, ham, an_, a.klasor)
     except Exception as h:
@@ -17806,7 +17910,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612221211"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612221220"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
