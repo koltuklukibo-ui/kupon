@@ -133,12 +133,81 @@ def indir():
     (KLASOR / "kota.json").write_text(json.dumps(kota), "utf-8")
     dosya = list(depo.glob("*.json.gz"))
     print(f"BITTI: {n} maç yazıldı, depoda {len(dosya)} maç, {sum(f.stat().st_size for f in dosya) / 1e6:.0f} MB, günlük hak {kota['n']}, hata {SAYAC['hata']}, {'yarım kaldı' if dur.is_set() else 'tam'}")
-    if dosya:
-        k = json.loads(gzip.decompress(dosya[0].read_bytes()))
-        print("ORNEK " + json.dumps((k.get("players") or [None])[0], ensure_ascii=False)[:4500])
-        print("ORNEKOLAY " + json.dumps((k.get("events") or {}).get("events", [])[:12], ensure_ascii=False)[:2500])
+
+
+def _deger(v):
+    """İstatistik değeri: sayı ya da [sayı, toplam] (iç içe sözlükten)."""
+    while isinstance(v, dict) and "value" not in v:
+        v = v.get("stat") or next((y for y in v.values() if isinstance(y, dict)), None)
+    if not isinstance(v, dict):
+        return v if isinstance(v, (int, float)) else None
+    a, b = v.get("value"), v.get("total")
+    return [a, b] if b not in (None, 0) else a
+
+
+def ozet(k):
+    """Bir maçın çözümlemeye yeten özeti: yan 1 = ev, 0 = deplasman."""
+    m = k["mac"]
+    ev = m["home_team"]["id"]
+    mo = ((k.get("momentum") or {}).get("points")) or []
+    ol = ((k.get("events") or {}).get("events")) or []
+    su = [(p.get("period"), s) for p in ((k.get("shots") or {}).get("periods") or []) for s in p.get("shots") or []]
+    oy = k.get("players") or []
+    oy = oy if isinstance(oy, list) else next((v for v in oy.values() if isinstance(v, list)), [])
+    pl = []
+    for o in oy:
+        s = {}
+        for g in o.get("stats") or []:
+            for ad, v in (g.get("stats") or {}).items():
+                d = _deger(v)
+                if d is not None and ad not in s:
+                    s[ad] = d
+        if s:
+            pl.append([o["player"]["id"], o["player"]["name"], o["player"].get("position_id"), int(o.get("team_id") == ev), s])
+    return {"i": m["id"], "l": k["lig"], "z": k["sezon"], "t": m["date"], "u": m.get("time_utc"), "e": m["home_team"]["name"], "d": m["away_team"]["name"],
+            "s": [m.get("score_home"), m.get("score_away")], "mo": [[round(x["minute"], 2), x["value"]] for x in mo],
+            "ol": [[x.get("event_type"), x.get("minute"), x.get("minute_added"), x.get("period"), int(x.get("team_id") == ev), (x.get("player") or {}).get("id"),
+                    int(bool(x.get("is_own_goal"))), int(bool(x.get("is_penalty"))), (x.get("sub_in_player") or {}).get("id")] for x in ol],
+            "su": [[p, s.get("minute"), int(s.get("team_id") == ev), s.get("expected_goals"), s.get("expected_goals_on_target"), int(bool(s.get("is_on_target"))),
+                    s.get("event_type"), s.get("situation"), int(bool(s.get("is_inside_box")))] for p, s in su], "pl": pl}
+
+
+def aktar():
+    """Özetleri ve aynı iki sezonun sonuç + kapanış oranı dosyalarını (football-data.co.uk) günlüğe ŞİFRELİ yazar."""
+    import base64
+    import re
+    import subprocess
+    M = [ozet(json.loads(gzip.decompress(f.read_bytes()))) for f in sorted((KLASOR / "mac").glob("*.json.gz"))]
+    anahtarlar = {}
+    for m in M:
+        for p in m["pl"]:
+            for ad in p[4]:
+                anahtarlar.setdefault(ad, len(anahtarlar))
+    for m in M:
+        for p in m["pl"]:
+            p[4] = {anahtarlar[a]: v for a, v in p[4].items()}
+    csvler = {}
+    for z in ("2526", "2627"):
+        for l in LIG:
+            try:
+                istek = urllib.request.Request(f"https://www.football-data.co.uk/mmz4281/{z}/{l}.csv", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(istek, timeout=40) as r:
+                    csvler[z + l] = r.read().decode("utf-8-sig", "replace")
+            except Exception as h:
+                print("oran dosyası alınamadı", z, l, h)
+    paket = gzip.compress(json.dumps({"mac": M, "ad": list(anahtarlar), "csv": csvler}, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)
+    pem = KLASOR / "aktar.pem"
+    pem.write_text(re.search(r'AKTAR_PEM = """(.+?)"""', Path("KuponUygulamasi.pyw").read_text("utf-8"), re.S)[1] + "\n", "utf-8")
+    s = subprocess.run(["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(pem)], input=paket, capture_output=True, timeout=300)
+    if s.returncode:
+        print("şifrelenemedi")
+        return
+    b = base64.b64encode(s.stdout).decode()
+    for i in range(0, len(b), 30000):
+        print(f"AKT{i // 30000:05d} {b[i:i + 30000]}")
+    print(f"AKTARILDI {len(M)} maç, {len(paket) / 1e6:.1f} MB, istatistik adları: {list(anahtarlar)}")
 
 
 if __name__ == "__main__":
     KLASOR.mkdir(parents=True, exist_ok=True)
-    {"indir": indir}[sys.argv[1] if len(sys.argv) > 1 else "indir"]()
+    {"indir": indir, "aktar": aktar}[sys.argv[1] if len(sys.argv) > 1 else "indir"]()
