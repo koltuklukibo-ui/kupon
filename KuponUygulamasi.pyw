@@ -2688,6 +2688,57 @@ def ogren(gecmis, simdi):
     return v
 
 
+def _iddaa_gun_sonuclari(gun):
+    """İddaa sonuç servisinin o günkü bütün futbol maçları: [(ev, dep, skor kutusu)]."""
+    ymd = f"{gun:%Y%m%d}"
+    if ymd not in _IDDAA_SONUC:
+        try:
+            istek = urllib.request.Request(f"https://statisticsv2.iddaa.com/live-results?sportId=1&date={ymd}",
+                                           headers={"User-Agent": "Mozilla/5.0 kupon-uygulamasi"})
+            with urllib.request.urlopen(istek, timeout=20) as r_:
+                _IDDAA_SONUC[ymd] = json.loads(r_.read()).get("data") or {}
+        except Exception:
+            _IDDAA_SONUC[ymd] = {}
+    d = _IDDAA_SONUC[ymd]
+    olay = d.get("events") or []
+    olay = olay if isinstance(olay, list) else list(olay.values())
+    sc = d.get("sc") or {}
+    return [(x.get("homeTeam", ""), x.get("awayTeam", ""), sc.get(str(x.get("eventId"))) or {}) for x in olay if isinstance(x, dict)]
+
+
+def iddaa_sonucu_tamamla(gun, ev, dep, r):
+    """Kaynağımızda devre skoru (ya da devre korneri) olmayan biten maçın eksik alanlarını İddaa'nın sonuç servisinden
+    doldurur. 22.12 denetimi: 143 kupon bacağının 43'ü "sonuç bilinmiyor" kalmıştı; bir bacağı yatan kupon yine de
+    "tutmadı" sayılıyor, bilinen bacakları tutan kupon ise hiç sayılmıyordu: karne olduğundan kötü çıkıyordu.
+    Yanlış eşleşme olmasın: iki takımın adı benzemeli ve (biliniyorsa) maç sonucu aynı olmalı. Döner: satır ya da None."""
+    fh, fa = sayi((r or {}).get("FTHG")), sayi((r or {}).get("FTAG"))
+    en, puan = None, 0.0
+    for g_ in (gun, gun + timedelta(days=1), gun - timedelta(days=1)):
+        for h_, a_, sc in _iddaa_gun_sonuclari(g_):
+            ht, at = sc.get("ht") or {}, sc.get("at") or {}
+            if int(sc.get("s") or 0) < 6 or ht.get("r") is None or at.get("r") is None:
+                continue
+            if fh is not None and (ht["r"], at["r"]) != (fh, fa):
+                continue
+            b1, b2 = _benzerlik(h_, ev), _benzerlik(a_, dep)
+            esik = 0.45 if fh is not None else 0.75  # skor da tutuyorsa ad benzerliğinde daha az katı olunabilir
+            # bir takım günde tek maç oynar: adı birebir tutuyor ve skor aynıysa öbür ad Türkçe yazılmış olabilir (Kızılyıldız)
+            tek = fh is not None and max(b1, b2) >= 0.9
+            if (tek or min(b1, b2) >= esik and (b1 + b2) / 2 >= esik + 0.15) and b1 + b2 > puan:
+                en, puan = (ht, at), b1 + b2
+        if en:
+            break
+    if not en:
+        return None
+    ht, at = en
+    yeni = dict(r or {"HomeTeam": ev, "AwayTeam": dep, "Date": f"{gun:%d/%m/%Y}"})
+    for alan, x, k in (("FTHG", ht, "r"), ("FTAG", at, "r"), ("HTHG", ht, "ht"), ("HTAG", at, "ht"), ("HC", ht, "co"),
+                       ("AC", at, "co"), ("HC1", ht, "hco"), ("AC1", at, "hco")):
+        if sayi(yeni.get(alan)) is None and x.get(k) is not None:
+            yeni[alan] = x[k]
+    return yeni
+
+
 def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
     """Geçmiş kuponları okur, günün kuponlarını ekler (ilk hali değişmez), sonuçlanan bahislerin sonucunu ve
     yatanların nedenini yazar, kaydeder. Dönüş: geçmiş sözlüğü ya da None."""
@@ -2734,6 +2785,34 @@ def gecmisi_guncelle(kayit, ham, sezon, klasor, simdi):
                         except Exception:
                             b["neden"] = None
     if not klasor:
+        # sonucu hâlâ bilinmeyen (çoğu devre bahsi) bacaklar: eksik alanlar İddaa'nın sonuç servisinden
+        say_, kalan_ = 0, []
+        for k in gecmis.values():
+            for b in k["maclar"]:
+                gun = tarih(b["tarih"])
+                if b["sonuc"] is not None or b.get("espn") or not gun or gun > simdi.date() or (simdi.date() - gun).days > 21:
+                    continue
+                r = next((r for r in sonuc_onbellek.get(b["lig"]) or [] if (r["HomeTeam"], r["AwayTeam"]) == (b["ev"], b["dep"])
+                          and abs((tarih(r["Date"]) - gun).days) <= 1 and sayi(r.get("FTHG")) is not None), None)
+                try:
+                    r2 = iddaa_sonucu_tamamla(gun, b["ev"], b["dep"], r)
+                    x = bahis_sonucu(b["ad"], r2) if r2 else None
+                except Exception as h:
+                    print(f"İddaa'dan sonuç tamamlanamadı: {type(h).__name__}: {h}")
+                    continue
+                if x is None:
+                    if gun < simdi.date():
+                        kalan_.append(f"{b['ev']}-{b['dep']} {b['ad']}")
+                    continue
+                b["sonuc"], say_ = x, say_ + 1
+                b["skor"] = f"{sayi(r2['FTHG']):.0f}-{sayi(r2['FTAG']):.0f}"
+                if x is False:
+                    try:
+                        b["neden"] = tutmama_nedeni(b["ad"], r2)
+                    except Exception:
+                        b["neden"] = None
+        if say_ or kalan_:
+            print(f"Eksik sonuçlar İddaa'dan tamamlandı: {say_} bacak; hâlâ bilinmeyen {len(kalan_)}: " + ", ".join(kalan_[:12]))
         try:
             ders_cikar(gecmis, simdi)
         except Exception as h:
@@ -17419,7 +17498,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612220331"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612220337"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
