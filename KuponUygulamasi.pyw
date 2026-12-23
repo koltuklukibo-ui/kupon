@@ -9505,7 +9505,8 @@ def kupon_listesi(havuz, detay=None):
             if mac_no(m) in kullanilan:
                 continue
             v = [s for s in sec if gercekci_p(s) >= 0.40 and not kotu_fiyat(m, s)
-                 and (lambda u: u[0] and not u[1])(yorumcu_uyumu(detay, m, s))]
+                 and (lambda u: u[0] and not u[1])(yorumcu_uyumu(detay, m, s))
+                 and not mantik_kontrolu(detay, m, s)[0]]  # 23.12: yorumcu desteği, sistemin kendi "oynamam" gerekçesini geçersiz kılmaz
             if v:
                 yh.append((m, v))
         for n_ in (2, 3):
@@ -19077,7 +19078,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612231143"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612231149"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
