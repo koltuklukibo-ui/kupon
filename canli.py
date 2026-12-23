@@ -806,6 +806,8 @@ def olcum_notu(durum):
 def dongu(durum, simdi, konu):
     """Bir tur: canlı maçlar, öneriler, sonuçlar."""
     canli = al(f"{SITE}/live-events-for-widget?sportId=1").get("data") or []
+    # 23.12: bu uç sportId=1 istense de basketbolu da veriyor (gece 12 "canlı maçın" 11'i basketboldu); sayıya ve maç defterine karışıyordu
+    canli = [e for e in canli if (e.get("sid") or (e.get("sc") or {}).get("sid") or 1) == 1]
     on = durum.get("on", {})
     gonderilen = durum.setdefault("gonderilen", {})
     gun = f"{simdi:%Y-%m-%d}"
@@ -815,13 +817,25 @@ def dongu(durum, simdi, konu):
     aday5 = []  # canlı 5'lik için: hesabın İddaa'dan 3+ puan olası gördüğü, en kötü ihtimalle başa baş görünen seçenekler
     agirlik = olcum_agirligi(durum)
     defter = durum.setdefault("_defter", {})
+    for k_ in [k_ for k_, m_ in defter.items() if m_.get("son") and sum(int(x.get("g") or 0) for x in m_["son"]) > 20]:
+        del defter[k_]  # 23.12 öncesi deftere girmiş basketbol maçları (futbolda 20'den çok gol olmaz)
     profil = durum.get("_profil") or {}
+    huni = durum.get("huni") or {}
+    if huni.get("gun") != gun:
+        huni = {"gun": gun}
+    durum["huni"] = huni
+
+    def say(ad, kid_):  # günün maç hunisi: kaç maç görüldü, kaçı niçin elendi (sayfadaki "neden az öneri var?")
+        v_ = huni.setdefault(ad, [])
+        if kid_ not in v_:
+            v_.append(kid_)
     for e in canli:
         sk = skor_oku(e.get("sc"))
         if not sk:
             continue
         h, a, dk, kh, ka, durum_kodu = sk
         kid = str(e.get("i"))
+        say("futbol", kid)
         try:
             mp_ = str(e.get("mpi") or "")
             b_ = on.get(mp_) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
@@ -839,7 +853,11 @@ def dongu(durum, simdi, konu):
                     o["ilk_gol"] = kim
         mp = str(e.get("mpi") or "")
         bilgi = on.get(mp) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
-        if not bilgi or not 8 <= dk <= 85:
+        if not bilgi:
+            sayac["maç öncesi oranı yok"] += 1
+            say("oransiz", kid)
+            continue
+        if not 8 <= dk <= 85:
             continue
         lb = beklenti(bilgi)
         if not lb:
@@ -872,15 +890,18 @@ def dongu(durum, simdi, konu):
             continue  # skor bu turda değişti: oranlar ve skor aynı ana ait olmayabilir
         if not kart_var:
             sayac["kart bilgisi yok"] += 1
+            say("kartsiz", kid)
             continue  # bu sağlayıcı kırmızı kartı yazmıyor; kart hızı x0.5/x1.7 değiştirir, bilmeden öneri verilmez
         # kupa maçı (kullanıcı şartı 22.12): kadro kalitesi bilinmeden öneri yok
         if kupa and not (kd and any(k_["pay"] is not None or k_.get("bilinen") for k_ in kd)):
             sayac["kupa, kadro kalitesi bilinmiyor"] += 1
+            say("kadrosuz", kid)
             continue
         rotasyon = [yedek_agirlikli(k_) for k_ in (kd or ({}, {}))]
         if any(rotasyon) and (bilgi.get("d") or 0) - (bilgi.get("t") or 0) > 3000:
             sayac["oran kadrodan önce"] += 1
             continue  # maç öncesi oran ilk 11'ler açıklanmadan alınmış: yedek ağırlıklı takımın gücü bilinmiyor
+        say("bakilan", kid)
         # son 10 dakikanın baskısı (etkisi arşivde ölçülemedi; en çok ±%10) ve maç defterindeki dakika profili
         ev_, dep_ = e.get("hn"), e.get("an")
         c1, n1 = zaman_carpani(profil, ev_, dk, "at")
