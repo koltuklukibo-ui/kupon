@@ -222,6 +222,45 @@ def dislayan_ciftler(satirlar, simdi, alt=4.4, ust=7.0, en_az=0.83, adet=4):
     return sorted(v, key=lambda z: -z[0])[:adet]
 
 
+_CANLI = []
+
+
+def canli_modulu():
+    """Canlı nöbetin kadro okuyucusu (canli.py); bir kez yüklenir."""
+    if not _CANLI:
+        os.environ["CANLI_KLASOR"] = "/tmp/canli_tani"
+        os.makedirs("/tmp/canli_tani", exist_ok=True)
+        L_ = SourceFileLoader("canli_tani", str(KOK / "canli.py"))
+        c_ = module_from_spec(spec_from_loader("canli_tani", L_))
+        L_.exec_module(c_)
+        _CANLI.append(c_)
+    return _CANLI[0]
+
+
+def uyari_yorumu(ie, kod, sov, n):
+    """Kullanıcı isteği (23.12): bildirimde yalnız oran farkı değil, kadro yorumu da olsun. İlk 11'ler maça ~1 saat kala açıklanır."""
+    try:
+        if (ie.get("d") or 0) - time.time() > 100 * 60:
+            return "İlk 11'ler henüz açıklanmadı."
+        c_ = canli_modulu()
+        kd = c_.kadro_oku(str(ie.get("i")), str(ie.get("mpi") or ""))
+        if not kd:
+            return "Bu maçın ilk 11'i İddaa'da yok (henüz açıklanmamış olabilir)."
+        ev, dep = ie.get("hn"), ie.get("an")
+        st = {"1_1": 4, "2_89": 131, "2_92": 129}.get(kod)
+        ad = bahis_adi(kod, sov, n)
+        if st is None and ad.startswith(("Ev sahibi", "Deplasman")):
+            st = 203 if ad.startswith("Ev") else 207
+        elif st is None and kod == "2_101":
+            st = 14
+        y = c_.yorum_kur(st, sov, str(n), ev, dep, {"kd": kd, "sh": None, "bt": None, "lb": None, "gidis": None, "kirmizi": (0, 0),
+                                                    "skor": (0, 0), "dk": 0}) if st else {"arti": [], "eksi": []}
+        return "\n".join(x for x in (c_.yorum_metni(y), c_.kadro_yazisi(kd, ev, dep)) if x)
+    except Exception as h:
+        print(f"Uyarı yorumu yazılamadı: {type(h).__name__}: {str(h)[:80]}")
+        return ""
+
+
 def genis_yaz(durum, satirlar, simdi, n_mac):
     """Sayfadaki "geniş havuz" bölümü: İddaa'nın Pinnacle'la doğrulanabilen bütün maçlarından en iyi kombineler."""
     gen = {"an": round(simdi.timestamp()), "mac": n_mac, "k": {}}
@@ -822,10 +861,10 @@ def main():
                             + (f" · Pinnacle'da 3 saatte %{100 * h_[0][2]:.0f} → %{100 * p:.0f}" if abs(kayma) >= 0.02 else ""),
                      {"k": k, "mac": f"{ie.get('hn')} - {ie.get('an')}", "ad": bahis_adi(kod, sov, n), "bas": ie.get("d"),
                       "an": ts, "oran": odd, "p": round(p, 4), "getiri": round(g, 4), "mbs": mbs,
-                      "kayma": round(kayma, 4)}))
+                      "kayma": round(kayma, 4)}, uyari_yorumu(ie, kod, sov, n) if len(yeni) < 5 else ""))
     if yeni:
         konu = os.environ.get("NTFY_KONU", "").strip()
-        metin = "\n".join(t for _, _, t, _ in yeni[:5]) + ("\n…" if len(yeni) > 5 else "") + \
+        metin = "\n".join(t + ("\n" + y_ if y_ else "") for _, _, t, _, y_ in yeni[:5]) + ("\n…" if len(yeni) > 5 else "") + \
             "\nOynamadan önce İddaa'daki oranın aynı olduğuna bak; oran düşmüşse değer kalmamıştır."
         tamam = True
         if konu:
@@ -838,18 +877,15 @@ def main():
         else:
             print("Bildirim konusu (NTFY_KONU) yok; uyarılar yalnız kayda yazıldı")
         if tamam:
-            for k, g, _, kayit in yeni:
+            for k, g, _, kayit, y_ in yeni:
+                kayit["yorum"] = y_[:400]
                 gonderilen[k] = [round(g, 4), ts]
                 durum["uyarilar"].append(kayit)
-        print("Uyarı: " + " | ".join(t for _, _, t, _ in yeni[:5]))
+        print("Uyarı: " + " | ".join(t + (f" [{y_[:200]}]" if y_ else "") for _, _, t, _, y_ in yeni[:5]).replace("\n", " / "))
     if durum.get("kadro_tani") != 2:  # bir kez: canlı nöbetin kadro okuyucusunu gerçek veriyle dene
         durum["kadro_tani"] = 2
         try:
-            L_ = SourceFileLoader("canli_tani", str(KOK / "canli.py"))
-            c_ = module_from_spec(spec_from_loader("canli_tani", L_))
-            os.environ["CANLI_KLASOR"] = "/tmp/canli_tani"
-            os.makedirs("/tmp/canli_tani", exist_ok=True)
-            L_.exec_module(c_)
+            c_ = canli_modulu()
             c_.oyuncu_deposu()
             for e in (c_.al(f"{c_.SITE}/live-events-for-widget?sportId=1").get("data") or []) + sorted(gelecek, key=lambda z: z.get("d") or 0)[:12]:
                 k_ = c_.kadro_oku(str(e.get("i")), str(e.get("mpi") or ""))

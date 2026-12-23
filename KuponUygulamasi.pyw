@@ -11446,6 +11446,9 @@ def canli_html(simdi):
         f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):%H:%M} · dk {o['dk']}, "
         f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(bas_harf(o['ad']))} · İddaa <b>{o['oran']:.2f}</b> "
         f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small>"
+        + ("" if o.get("dayanak") is None else "<br>" + "<br>".join(
+            [f"<small>✔ {e(bas_harf(y))}</small>" for y in o.get("arti") or []] + [f"<small>✖ {e(bas_harf(y))}</small>" for y in o.get("eksi") or []]
+            + ([] if o["dayanak"] else [f"<small><b>Telefona gitmedi:</b> {'oran bu bahsin tersine gidiyor' if o.get('ters') else 'yalnız oran farkı var, maç yorumu desteklemiyor'}.</small>"])))
         + (f"<br><small>{e(o['kadro'])}</small>" if o.get("kadro") else "") + "</li>" for o in bugun[:60])
     srp = [k for k in d.get("surpriz") or [] if k.get("gun") == gun]
     srp_b = [k for k in d.get("surpriz") or [] if k.get("sonuc") in (True, False)]
@@ -11453,7 +11456,9 @@ def canli_html(simdi):
             f"(hesap {sum(k['p'] for k in srp_b):.2f} bekliyordu)" if srp_b else "") + "</p><ul class='ms-liste'>" + "".join(
             f"<li><span class='cip'>{isaret[k.get('sonuc')]}</span> <b>Oran {k['oran']:.0f}</b> <small>{datetime.fromtimestamp(k['t'], TR):%H:%M} · tutma "
             f"%{100 * k['p']:.1f} (hesap), %{100 * k['iddaa_p']:.1f} (İddaa)</small><br>" + "<br>".join(
-                f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}" for b in k["b"])
+                f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}"
+                + "".join(f"<br><small>✔ {e(bas_harf(y))}</small>" for y in b.get("arti") or [])
+                + "".join(f"<br><small>✖ {e(bas_harf(y))}</small>" for y in b.get("eksi") or []) for b in k["b"])
             + "</li>" for k in reversed(srp)) + "</ul></div>") if srp or srp_b else ""
     bes = [k for k in d.get("beslik") or [] if k.get("gun") == gun]
     bes_b = [k for k in d.get("beslik") or [] if k.get("sonuc") in (True, False)]
@@ -11464,7 +11469,9 @@ def canli_html(simdi):
         "5 tane. 30 kupon bitmeden bu sayıya güvenme, parasız izle.</small></p>" + ("<ul class='ms-liste'>" + "".join(
             f"<li><span class='cip'>{isaret[k.get('sonuc')]}</span> <b>Oran {k['oran']:.2f}</b> <small>{datetime.fromtimestamp(k['t'], TR):%H:%M} · tutma "
             f"%{100 * k['p']:.0f} (hesap), %{100 * k['iddaa_p']:.0f} (İddaa)</small><br>" + "<br>".join(
-                f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}" for b in k["b"])
+                f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}"
+                + "".join(f"<br><small>✔ {e(bas_harf(y))}</small>" for y in b.get("arti") or [])
+                + "".join(f"<br><small>✖ {e(bas_harf(y))}</small>" for y in b.get("eksi") or []) for b in k["b"])
             + "</li>" for k in reversed(bes)) + "</ul>" if bes else "<p><small>Bugün henüz yok.</small></p>") + "</div>")
     k_ = d.get("karne") or {}
     karne_ = "".join(f"<li>{e(a)}: {n} öneri, <b>{t_}</b> tuttu (hesap {x:.1f} bekliyordu), 100 TL'den {100 * dn / n:.0f} TL</li>"
@@ -11487,7 +11494,8 @@ def canli_html(simdi):
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
-            "İddaa'nın oranı bu hesaptan belirgin yüksekse telefona gerekçeli bildirim gönderir. 3.00 ve üstü oranlar "
+            "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
+            "telefona yorumlu bildirim gönderir; yalnız oran farkı varsa burada sessizce izler. 3.00 ve üstü oranlar "
             "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -11517,7 +11525,7 @@ def canli_olcum_html(k):
     satir = "".join(f"<tr><td>{html.escape(a)}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{y[3]:.0f}</td>"
                     f"<td>{100 * y[4] / y[0]:.0f} TL</td></tr>" for a in sira for y in [(k.get("fark") or {}).get(a)] if y and y[0])
     bas_ = "".join(f"<tr><td>{html.escape(bas_harf(a))}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{100 * y[4] / y[0]:.0f} TL</td></tr>"
-                   for a in ("favori az baskılı", "favori beklendiği gibi", "favori çok baskılı", "favori geride") for y in [(k.get("baski") or {}).get(a)] if y and y[0])
+                   for a in ("favori az baskılı", "favori beklendiği gibi", "favori çok baskılı", "favori geride", "gol yokken oranı eriyen", "gol yokken oranı açılan") for y in [(k.get("baski") or {}).get(a)] if y and y[0])
     bas_ = ("<div class='karne'><p><b>Favorinin baskısı veriye yansıyor mu?</b></p><p><small>Favori, gücüne göre beklenenden az ya da çok bastırıyorsa "
             "kazanması ve sıradaki golü atması İddaa'nın canlı oranının dediği kadar mı oluyor? “Tuttu” İddaa'nınkinden belirgin farklı çıkarsa "
             "orada bir açık var demektir.</small></p><table><tr><th>Durum</th><th>Oran / maç</th><th>Tuttu</th><th>İddaa'ya göre</th><th>100 TL'den</th></tr>"
@@ -19069,7 +19077,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612230351"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612231143"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
