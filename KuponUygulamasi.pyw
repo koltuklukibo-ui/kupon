@@ -11460,6 +11460,7 @@ def canli_html(simdi):
                 f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}"
                 + "".join(f"<br><small>✔ {e(bas_harf(y))}</small>" for y in b.get("arti") or [])
                 + "".join(f"<br><small>✖ {e(bas_harf(y))}</small>" for y in b.get("eksi") or []) for b in k["b"])
+            + ("<br><small><b>Telefona gitmedi:</b> bütün bacaklarını destekleyen bir maç yorumu yok.</small>" if k.get("dayanak") is False else "")
             + "</li>" for k in reversed(srp)) + "</ul></div>") if srp or srp_b else ""
     bes = [k for k in d.get("beslik") or [] if k.get("gun") == gun]
     bes_b = [k for k in d.get("beslik") or [] if k.get("sonuc") in (True, False)]
@@ -11473,6 +11474,7 @@ def canli_html(simdi):
                 f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}"
                 + "".join(f"<br><small>✔ {e(bas_harf(y))}</small>" for y in b.get("arti") or [])
                 + "".join(f"<br><small>✖ {e(bas_harf(y))}</small>" for y in b.get("eksi") or []) for b in k["b"])
+            + ("<br><small><b>Telefona gitmedi:</b> bütün bacaklarını destekleyen bir maç yorumu yok.</small>" if k.get("dayanak") is False else "")
             + "</li>" for k in reversed(bes)) + "</ul>" if bes else "<p><small>Bugün henüz yok.</small></p>") + "</div>")
     k_ = d.get("karne") or {}
     karne_ = "".join(f"<li>{e(a)}: {n} öneri, <b>{t_}</b> tuttu (hesap {x:.1f} bekliyordu), 100 TL'den {100 * dn / n:.0f} TL</li>"
@@ -19078,7 +19080,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612231149"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612231209"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

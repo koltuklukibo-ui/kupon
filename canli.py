@@ -1156,7 +1156,7 @@ def dongu(durum, simdi, konu):
         # kullanıcı isteği (23.12): yalnız oran farkına dayanan öneri telefona gitmez; sayfada ve karnede ayrı izlenir
         if konu and dayanak and bugun_gonderilen < GUNLUK_EN_COK:
             try:
-                u.bildirim_gonder(konu, f"Canlı: {ev} - {dep} ({dk}')", metin, 4, "stopwatch")
+                u.bildirim_gonder(konu, f"DENEME · {ev} - {dep} ({dk}')", metin, 4, "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
@@ -1196,23 +1196,34 @@ def canli_surpriz(durum, aday, simdi, konu, alt=100.0, ust=500.0):
     bugun = [k for k in liste if k["gun"] == gun]
     if len(bugun) >= SURPRIZ_GUNLUK or any(simdi.timestamp() - k["t"] < 45 * 60 for k in bugun):
         return
-    mac = {}
-    for x in sorted(aday, key=lambda z: -z[0]):
-        v = mac.setdefault(str(x[4].get("i")), [])
-        if len(v) < 3 and not any(pazar_kimligi(x[5].get("st"), x[5].get("sov"), x[6], *x[7][:2]) ==
-                                  pazar_kimligi(y[5].get("st"), y[5].get("sov"), y[6], *y[7][:2]) for y in v):
-            v.append(x)
-    if len(mac) < 3:
-        return
-    en = None
-    for r in (3, 4, 5):
-        for ms in itertools.combinations(sorted(mac, key=lambda k: -mac[k][0][0])[:9], r):
-            for c in itertools.product(*(mac[k] for k in ms)):
-                o = math.prod(x[2] for x in c)
-                if alt <= o <= ust and all((x[5].get("mbc") or x[4].get("mbc") or 1) <= r for x in c):
-                    p = math.prod(x[1] for x in c)
-                    if not en or p > en[0]:
-                        en = (p, o, c)
+    yorumlar = durum.get("_yorum") or {}
+    yr = lambda x: yorumlar.get((str(x[4].get("i")), x[5].get("st"), x[5].get("sov"), str(x[6]))) or {"arti": [], "eksi": [], "puan": 0, "ters": False}
+
+    def kur(havuz, dayanakli_en_az=0):
+        mac = {}
+        for x in sorted(havuz, key=lambda z: -z[0]):
+            v = mac.setdefault(str(x[4].get("i")), [])
+            if len(v) < 3 and not any(pazar_kimligi(x[5].get("st"), x[5].get("sov"), x[6], *x[7][:2]) ==
+                                      pazar_kimligi(y[5].get("st"), y[5].get("sov"), y[6], *y[7][:2]) for y in v):
+                v.append(x)
+        en = None
+        for r in (3, 4, 5):
+            for ms in itertools.combinations(sorted(mac, key=lambda k: -mac[k][0][0])[:9], r):
+                for c in itertools.product(*(mac[k] for k in ms)):
+                    o = math.prod(x[2] for x in c)
+                    if alt <= o <= ust and all((x[5].get("mbc") or x[4].get("mbc") or 1) <= r for x in c) \
+                            and sum(dayanakli(yr(x)) for x in c) >= dayanakli_en_az * r:
+                        p = math.prod(x[1] for x in c)
+                        if not en or p > en[0]:
+                            en = (p, o, c)
+        return en
+    # kullanıcı isteği (23.12): "mantıklı gelen sürprizleri atsın". Her bacağın orandan bağımsız bir dayanağı olacak, en az yarısınınki
+    # güçlü; öyle kupon çıkmazsa günde en çok bir tanesi yalnız karne için sessizce kurulur
+    dayanak, en = True, kur([x for x in aday if yr(x)["puan"] >= 0.5 and not yr(x)["ters"]], 0.5)
+    if not en:
+        if any(k.get("dayanak") is False for k in bugun):
+            return
+        dayanak, en = False, kur(aday)
     if not en:
         return
     p, o, c = en
@@ -1223,18 +1234,18 @@ def canli_surpriz(durum, aday, simdi, konu, alt=100.0, ust=500.0):
     for b, x in zip(bacak, c):
         y = (durum.get("_yorum") or {}).get((str(x[4].get("i")), x[5].get("st"), x[5].get("sov"), str(x[6]))) or {}
         b["arti"], b["eksi"] = (y.get("arti") or [])[:1], (y.get("eksi") or [])[:1]
-    kayit = {"t": simdi.timestamp(), "gun": gun, "oran": round(o, 1), "p": round(p, 5), "iddaa_p": round(ip, 5), "b": bacak}
+    kayit = {"t": simdi.timestamp(), "gun": gun, "oran": round(o, 1), "p": round(p, 5), "iddaa_p": round(ip, 5), "b": bacak, "dayanak": dayanak}
     metin = "\n".join(f"• {b['mac']} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {b['ad']} · {b['oran']:.2f}"
                       + "".join(f"\n   ✔ {bas_buyuk(y)}" for y in b["arti"]) + "".join(f"\n   ✖ {bas_buyuk(y)}" for y in b["eksi"]) for b in bacak) + (
         f"\nToplam oran {o:.0f}. Hesabıma göre tutma ihtimali %{100 * p:.1f} (yaklaşık {1 / p:.0f} denemede 1), İddaa'ya göre %{100 * ip:.1f}."
         "\nDeneme aşamasında, parasız izle: canlı hesabın İddaa'yı geçtiği henüz kanıtlanmadı.")
-    if konu:
+    if konu and dayanak:
         try:
-            u.bildirim_gonder(konu, f"Canlı sürpriz: oran {o:.0f}", metin, 4, "game_die")
+            u.bildirim_gonder(konu, f"DENEME · Canlı sürpriz: oran {o:.0f}, {1 / p:.0f} denemede 1", metin, 4, "game_die")
         except Exception as h_:
             print(f"Sürpriz bildirimi gönderilemedi: {type(h_).__name__}")
     liste.append(kayit)
-    print(f"{simdi:%H:%M} canlı sürpriz: oran {o:.0f}, hesap %{100 * p:.2f}, İddaa %{100 * ip:.2f}: " + " | ".join(
+    print(f"{simdi:%H:%M} canlı sürpriz ({'telefona' if dayanak else 'sessiz'}): oran {o:.0f}, hesap %{100 * p:.2f}, İddaa %{100 * ip:.2f}: " + " | ".join(
         f"{b['mac']} {b['ad']} {b['oran']:.2f}" for b in bacak))
 
 
@@ -1269,6 +1280,8 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
                             and (not en or p > en[0]):
                         en = (p, o, c)
         return en
+    if sum(k.get("dayanak", True) for k in bugun) >= 3:  # 23.12: telefona günde en çok 3; kullanıcı hepsine para yatırıyordu
+        return
     # önce yalnız maç yorumu destekleyen bacaklarla; kurulamazsa hepsiyle, ama o kupon telefona gitmez (kullanıcı isteği 23.12)
     dayanak = True
     en = kur([x for x in aday if dayanakli(yr(x))])
@@ -1295,7 +1308,7 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
         + "\nDeneme aşamasında, parasız izle: canlı hesabın İddaa'yı geçtiği henüz kanıtlanmadı.")
     if konu and dayanak:
         try:
-            u.bildirim_gonder(konu, f"Canlı 5'lik: oran {o:.2f}, tutma %{100 * p:.0f}", metin, 4, "ticket")
+            u.bildirim_gonder(konu, f"DENEME · Canlı 5'lik: oran {o:.2f}, tutma %{100 * p:.0f}", metin, 4, "ticket")
         except Exception as h_:
             print(f"Canlı 5'lik bildirimi gönderilemedi: {type(h_).__name__}")
     print(f"{simdi:%H:%M} canlı 5'lik ({'telefona' if dayanak else 'sessiz'}): oran {o:.2f}, hesap %{100 * p:.0f}, İddaa %{100 * ip:.0f}: " + " | ".join(
