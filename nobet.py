@@ -368,7 +368,7 @@ def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunl
     if p < esik_ or len(bugun) >= gunluk_ or any(sorted(b["k"] for b in k_["b"]) == anahtar for k_ in bugun) \
             or (bugun and p < bugun[-1]["p"] + 0.01 and {b["i"] for b in bugun[-1]["b"]} & {x[4].get("i") for x in c}):
         return
-    konu = os.environ.get("NTFY_KONU", "").strip()
+    konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM else ""
     if konu:
         try:
             u.bildirim_gonder(konu, f"Fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
@@ -863,7 +863,7 @@ def main():
                       "an": ts, "oran": odd, "p": round(p, 4), "getiri": round(g, 4), "mbs": mbs,
                       "kayma": round(kayma, 4)}, uyari_yorumu(ie, kod, sov, n) if len(yeni) < 5 else ""))
     if yeni:
-        konu = os.environ.get("NTFY_KONU", "").strip()
+        konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM else ""
         metin = "\n".join(t + ("\n" + y_ if y_ else "") for _, _, t, _, y_ in yeni[:5]) + ("\n…" if len(yeni) > 5 else "") + \
             "\nOynamadan önce İddaa'daki oranın aynı olduğuna bak; oran düşmüşse değer kalmamıştır."
         tamam = True
@@ -875,7 +875,7 @@ def main():
                 tamam = False  # bir sonraki çalışmada yeniden denenir
                 print(f"Bildirim gönderilemedi: {type(h).__name__}")
         else:
-            print("Bildirim konusu (NTFY_KONU) yok; uyarılar yalnız kayda yazıldı")
+            print("Anlık bildirim kapalı ya da NTFY_KONU yok; uyarılar yalnız kayda yazıldı")
         if tamam:
             for k, g, _, kayit, y_ in yeni:
                 kayit["yorum"] = y_[:400]

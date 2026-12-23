@@ -3557,13 +3557,13 @@ def nobet_aktif(simdi):
 
 def nobet_html(simdi):
     """Oran nöbeti: İddaa'nın bütün oranları 15 dakikada bir Pinnacle'ın adil oranıyla karşılaştırılır; değerli
-    oranlar telefona bildirilir. Burada: son kontrol, açık uyarılar, uyarıların maç başındaki değeri (karne) ve
+    oranlar listelenir (23.12'den beri anlık telefon bildirimi yok). Burada: son kontrol, açık uyarılar, uyarıların maç başındaki değeri (karne) ve
     bu yolun neden seçildiğini gösteren araştırma."""
     e = html.escape
     d = nobet_durumu()
     yazi = ["<section><h2>Oran nöbeti</h2><p>Her gün 09:00-23:45 arası 15 dakikada bir İddaa'daki bütün maçların "
             "oranları (maç sonucu, çifte şans, bütün alt/üst çizgileri, takım golleri, ilk yarı, korner) Pinnacle'ın o "
-            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse telefona bildirim gelir.</p>"]
+            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse burada görünür.</p>"]
     if not d or not d.get("ozet"):
         yazi.append("<p><small>Nöbet henüz çalışmadı.</small></p>")
     else:
@@ -11442,15 +11442,17 @@ def canli_html(simdi):
             gor_.add(a_)
             bugun.append(o)
     isaret = {True: "✅", False: "❌", None: "⏳"}
-    satir = "".join(
+    satir_ = lambda v: "".join(
         f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
         f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):%H:%M} · dk {o['dk']}, "
         f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(bas_harf(o['ad']))} · İddaa <b>{o['oran']:.2f}</b> "
         f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small>"
         + ("" if o.get("dayanak") is None else "<br>" + "<br>".join(
             [f"<small>✔ {e(bas_harf(y))}</small>" for y in o.get("arti") or []] + [f"<small>✖ {e(bas_harf(y))}</small>" for y in o.get("eksi") or []]
-            + ([] if o["dayanak"] else [f"<small><b>Telefona gitmedi:</b> {'oran bu bahsin tersine gidiyor' if o.get('ters') else 'yalnız oran farkı var, maç yorumu desteklemiyor'}.</small>"])))
-        + (f"<br><small>{e(o['kadro'])}</small>" if o.get("kadro") else "") + "</li>" for o in bugun[:60])
+            + ([] if o["dayanak"] else [f"<small>{'✖ Oran bu bahsin tersine gidiyor' if o.get('ters') else 'Yalnız oran farkı var, maç yorumu desteklemiyor'}.</small>"])))
+        + (f"<br><small>{e(o['kadro'])}</small>" if o.get("kadro") else "") + "</li>" for o in v[:60])
+    # kullanıcı isteği (23.12): düşük oranlılar öneri olarak öne çıkmasın, yalnız ölçülsün
+    satir, dusuk_ = satir_([o for o in bugun if o["oran"] >= 3.0]), [o for o in bugun if o["oran"] < 3.0]
     srp = [k for k in d.get("surpriz") or [] if k.get("gun") == gun]
     srp_b = [k for k in d.get("surpriz") or [] if k.get("sonuc") in (True, False)]
     srp_ = ("<div class='karne'><p><b>Canlı sürpriz kuponlar (100+ oran)</b>" + (f" · biten {len(srp_b)}, tutan {sum(k['sonuc'] is True for k in srp_b)} "
@@ -11460,7 +11462,7 @@ def canli_html(simdi):
                 f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}"
                 + "".join(f"<br><small>✔ {e(bas_harf(y))}</small>" for y in b.get("arti") or [])
                 + "".join(f"<br><small>✖ {e(bas_harf(y))}</small>" for y in b.get("eksi") or []) for b in k["b"])
-            + ("<br><small><b>Telefona gitmedi:</b> bütün bacaklarını destekleyen bir maç yorumu yok.</small>" if k.get("dayanak") is False else "")
+            + ("<br><small>Bütün bacaklarını destekleyen bir maç yorumu yok.</small>" if k.get("dayanak") is False else "")
             + "</li>" for k in reversed(srp)) + "</ul></div>") if srp or srp_b else ""
     bes = [k for k in d.get("beslik") or [] if k.get("gun") == gun]
     bes_b = [k for k in d.get("beslik") or [] if k.get("sonuc") in (True, False)]
@@ -11474,7 +11476,7 @@ def canli_html(simdi):
                 f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}"
                 + "".join(f"<br><small>✔ {e(bas_harf(y))}</small>" for y in b.get("arti") or [])
                 + "".join(f"<br><small>✖ {e(bas_harf(y))}</small>" for y in b.get("eksi") or []) for b in k["b"])
-            + ("<br><small><b>Telefona gitmedi:</b> bütün bacaklarını destekleyen bir maç yorumu yok.</small>" if k.get("dayanak") is False else "")
+            + ("<br><small>Bütün bacaklarını destekleyen bir maç yorumu yok.</small>" if k.get("dayanak") is False else "")
             + "</li>" for k in reversed(bes)) + "</ul>" if bes else "<p><small>Bugün henüz yok.</small></p>") + "</div>")
     k_ = d.get("karne") or {}
     karne_ = "".join(f"<li>{e(a)}: {n} öneri, <b>{t_}</b> tuttu (hesap {x:.1f} bekliyordu), 100 TL'den {100 * dn / n:.0f} TL</li>"
@@ -11491,18 +11493,20 @@ def canli_html(simdi):
             " Elenenler: " + "; ".join(elenen_) + "." if elenen_ else "") + " " if n_.get("futbol") else "")
         + (f"Şimdiye dek ölçülen {tum_} canlı orandan yalnız {karli_} tanesi hesaba göre kârlıydı: fırsat gerçekten seyrek. " if tum_ >= 200 else "")
         + "Eşik de bilerek yüksek: oranın hesaba göre en az %10 (3.00 üstünde %20) ucuz olması gerekir. Hesap küçük farklarda İddaa'dan iyi "
-          "olduğunu gösteremedi; eşiği indirmek çok bildirim, az isabet demek.</small></p></details>")
+          "olduğunu gösteremedi; eşiği indirmek çok öneri, az isabet demek.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "telefona yorumlu bildirim gönderir; yalnız oran farkı varsa burada sessizce izler. 3.00 ve üstü oranlar "
+            "burada sebebiyle yazar. Gün içinde telefona bildirim gelmez; gece tek bir özet gelir. 3.00 ve üstü oranlar "
             "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
-            + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz canlı öneri yok.</p>") + neden_az
+            + (f"<ul class='ms-liste'>{satir}</ul>" if satir else "<p>Bugün henüz 3.00 ve üstü oranlı canlı öneri yok.</p>")
+            + (f"<details><summary><b>Düşük oranlılar ({len(dusuk_)}, yalnız ölçüm)</b></summary><ul class='ms-liste'>{satir_(dusuk_)}</ul></details>" if dusuk_ else "")
+            + neden_az
             + "<details open><summary><b>Aynı bahis, daha yüksek oran</b></summary><p><small>İddaa canlıda birebir aynı bahsi farklı "
               "adla farklı oranla veriyor. 22 Aralık akşamı 14 canlı maçta gördüklerimiz:</small></p><ul class='ms-liste'>"
               "<li>Bir takım öndeyse ve öbürü henüz gol atmadıysa <b>“KG Yok” yerine “öndeki takım kazanır ve KG Yok”</b>: 6 maçın 6'sında "
@@ -13818,11 +13822,15 @@ def bildirim_gonder(konu, baslik, metin, oncelik=3, etiket="soccer"):
             time.sleep(bekle)
 
 
+# 23.12, kullanıcı isteği: gün boyu telefona bahis bildirimi yok; canlı nöbet gece tek özet gönderir (canli.py gunluk_ozet)
+ANLIK_BILDIRIM = False
+
+
 def bildirimler(kayit, havuz, simdi, klasor):
     """Günde bir kez “kuponlar hazır”; gün içinde kupondaki bir bahis haberle ya da oran hareketiyle zayıflarsa ve
     İddaa'da geride kalan oran çıkarsa haber verir. Aynı şey aynı gün iki kez gönderilmez."""
     konu = ntfy_konu()
-    if not konu or klasor:
+    if not konu or klasor or not ANLIK_BILDIRIM:
         return 0
     dosya = veri_klasoru() / "bildirim.json"
     try:
@@ -19001,7 +19009,7 @@ def calistir(a):
                       " ".join(w for w in ad_.split() if not w.replace('.', '').isdigit()) for x in IDDAA_OYNANIR for ad_ in x[3]).most_common(12)))
         try:
             n_ = bildirimler(kayit, havuz, simdi, a.klasor)
-            print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi'}")
+            print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi' if ANLIK_BILDIRIM else 'gün içinde kapalı (gece özeti)'}")
         except Exception as h:
             print(f"Telefona bildirim yapılamadı: {h}")
     # sayfadaki her oran İddaa'nın oranı (kullanıcı İddaa'da oynuyor); İddaa'da yoksa yabancı oran "≈" ile kalır
@@ -19080,7 +19088,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612231209"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612231427"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

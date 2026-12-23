@@ -1393,6 +1393,49 @@ def yeni_surum_var():
         return False
 
 
+def gunluk_ozet(durum, simdi, konu):
+    """Kullanıcı isteği (23.12): gün boyu bildirim yerine gece tek özet; düşük oranlılar özette yok. 01.15'ten sonra (sonuçlanmayan
+    kaldıysa en geç 02.45'te) bir önceki günün yüksek oranlı önerileri, canlı 5'likleri ve sürprizleri sonuçlarıyla."""
+    if (simdi.hour, simdi.minute) < (1, 15):
+        return False
+    gun = f"{simdi - timedelta(days=1):%Y-%m-%d}"
+    if not durum.get("ozet_gun"):  # ilk kurulum: geçmiş gün için özet atılmaz
+        durum["ozet_gun"] = gun
+        return False
+    if durum["ozet_gun"] >= gun:
+        return False
+    yk = [o for o in durum.get("oneriler", []) if o.get("gun") == gun and o["oran"] >= 3.0]
+    kup = {a_: [k for k in durum.get(b_, []) if k.get("gun") == gun] for a_, b_ in (("Canlı 5'lik", "beslik"), ("Canlı sürpriz", "surpriz"))}
+    if any(x.get("sonuc") is None for x in yk + kup["Canlı 5'lik"] + kup["Canlı sürpriz"]) and (simdi.hour, simdi.minute) < (2, 45):
+        return False
+    if not yk and not any(kup.values()):
+        durum["ozet_gun"] = gun
+        return False
+    isaret, tut = {True: "✅", False: "❌"}, lambda v: sum(x.get("sonuc") is True for x in v)
+    satir = []
+    if yk:
+        satir.append(f"3.00 ve üstü: {len(yk)} öneri ({len({o.get('canli') for o in yk})} ayrı maç), {tut(yk)} tuttu; hesap {sum(o['p'] for o in yk):.1f} bekliyordu.")
+        satir += [f"{isaret.get(o.get('sonuc'), '⏳')} {o['mac']}: {o['ad']} · {o['oran']:.2f}" for o in sorted(yk, key=lambda o: (o.get("sonuc") is not True, -o["oran"]))[:8]]
+        if len(yk) > 8:
+            satir.append(f"… ve {len(yk) - 8} öneri daha (sayfada)")
+    satir += [f"{a_}: {len(v)} kupon, {tut(v)} tuttu" + (f" (oranı {', '.join(f'{k_:.2f}' for k_ in [k['oran'] for k in v if k.get('sonuc')])})" if tut(v) else "") + "."
+              for a_, v in kup.items() if v]
+    hep = [o for o in durum.get("oneriler", []) if o.get("sonuc") in (True, False) and o["oran"] >= 3.0]
+    if hep:
+        satir.append(f"Başından beri 3.00 üstü: {len(hep)} öneri ({len({(o.get('gun'), o.get('canli')) for o in hep})} maç), {tut(hep)} tuttu, hesap "
+                     f"{sum(o['p'] for o in hep):.1f} bekliyordu. Bu bir karne, oyna çağrısı değil.")
+    if konu:
+        try:
+            u.bildirim_gonder(konu, f"Günün özeti: {len(yk) + sum(map(len, kup.values()))} öneri, {tut(yk) + sum(map(tut, kup.values()))} tuttu",
+                              "\n".join(satir), 3, "bar_chart")
+        except Exception as h_:
+            print(f"Günlük özet gönderilemedi: {type(h_).__name__}")
+            return False
+    durum["ozet_gun"] = gun
+    print(f"{simdi:%H:%M} günlük özet ({gun}): " + " | ".join(satir))
+    return True
+
+
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     try:
@@ -1412,7 +1455,8 @@ def main():
     print(f"Maç defteri: {len(durum['_defter'])} maç kayıtlı, başından sonuna izlenen ve gücü bilinen {pr_['mac']}; "
           f"profili olan takım (5+ maç) {sum(1 for x in pr_['takim'].values() if x['mac'] >= 5)}; gollerin dilim payları "
           f"(0-15…75-90+): {', '.join(f'%{100 * x:.0f}' for x in pr_['pay'])}")
-    konu = os.environ.get("NTFY_KONU", "").strip()
+    ozet_konu = os.environ.get("NTFY_KONU", "").strip()
+    konu = ozet_konu if u.ANLIK_BILDIRIM else ""  # 23.12, kullanıcı isteği: gün içinde bildirim yok, gece tek özet
     sure = float(os.environ.get("CANLI_SURE", "280")) * 60
     bas = time.time()
     son_on = son_sonuc = 0.0
@@ -1428,6 +1472,7 @@ def main():
                 sonuclari_isle(durum, simdi)
                 olcum_karne(durum)
                 son_sonuc = time.time()
+                gunluk_ozet(durum, simdi, ozet_konu)
         except Exception as h:
             print(f"{simdi:%H:%M} tur hatası: {type(h).__name__}: {str(h)[:120]}")
             n_canli = 0
