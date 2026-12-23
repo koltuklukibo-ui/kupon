@@ -368,7 +368,7 @@ def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunl
     if p < esik_ or len(bugun) >= gunluk_ or any(sorted(b["k"] for b in k_["b"]) == anahtar for k_ in bugun) \
             or (bugun and p < bugun[-1]["p"] + 0.01 and {b["i"] for b in bugun[-1]["b"]} & {x[4].get("i") for x in c}):
         return
-    konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM else ""
+    konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM and tur_ == "5" else ""  # 3 oranlısı yalnız sayfada (kullanıcı isteği)
     if konu:
         try:
             u.bildirim_gonder(konu, f"Fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",

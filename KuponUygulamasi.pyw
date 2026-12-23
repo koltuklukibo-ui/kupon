@@ -3557,13 +3557,13 @@ def nobet_aktif(simdi):
 
 def nobet_html(simdi):
     """Oran nöbeti: İddaa'nın bütün oranları 15 dakikada bir Pinnacle'ın adil oranıyla karşılaştırılır; değerli
-    oranlar listelenir (23.12'den beri anlık telefon bildirimi yok). Burada: son kontrol, açık uyarılar, uyarıların maç başındaki değeri (karne) ve
+    oranlar telefona bildirilir. Burada: son kontrol, açık uyarılar, uyarıların maç başındaki değeri (karne) ve
     bu yolun neden seçildiğini gösteren araştırma."""
     e = html.escape
     d = nobet_durumu()
     yazi = ["<section><h2>Oran nöbeti</h2><p>Her gün 09:00-23:45 arası 15 dakikada bir İddaa'daki bütün maçların "
             "oranları (maç sonucu, çifte şans, bütün alt/üst çizgileri, takım golleri, ilk yarı, korner) Pinnacle'ın o "
-            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse burada görünür.</p>"]
+            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse telefona bildirim gelir.</p>"]
     if not d or not d.get("ozet"):
         yazi.append("<p><small>Nöbet henüz çalışmadı.</small></p>")
     else:
@@ -11500,7 +11500,7 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Gün içinde telefona bildirim gelmez; gece tek bir özet gelir. 3.00 ve üstü oranlar "
+            "burada sebebiyle yazar. Telefona günde en çok 3 yüksek oranlı öneri, 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; gece yarısından sonra öneri gelmez. 3.00 ve üstü oranlar "
             "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -13822,15 +13822,17 @@ def bildirim_gonder(konu, baslik, metin, oncelik=3, etiket="soccer"):
             time.sleep(bekle)
 
 
-# 23.12, kullanıcı isteği: gün boyu telefona bahis bildirimi yok; canlı nöbet gece tek özet gönderir (canli.py gunluk_ozet)
-ANLIK_BILDIRIM = False
+# 23.12, kullanıcı isteği: gün içinde telefona yalnız yüksek oranlı canlı öneriler, canlı 5'lik/sürpriz, 5 oranlı fırsat kuponu ve
+# değerli oran gelir (sayıları sınırlı, canli.py), gece de özet. Sayfanın kendi mesajları (kuponlar hazır, bahis zayıfladı...) kapalı.
+ANLIK_BILDIRIM = True
+SAYFA_BILDIRIM = False
 
 
 def bildirimler(kayit, havuz, simdi, klasor):
     """Günde bir kez “kuponlar hazır”; gün içinde kupondaki bir bahis haberle ya da oran hareketiyle zayıflarsa ve
     İddaa'da geride kalan oran çıkarsa haber verir. Aynı şey aynı gün iki kez gönderilmez."""
     konu = ntfy_konu()
-    if not konu or klasor or not ANLIK_BILDIRIM:
+    if not konu or klasor or not SAYFA_BILDIRIM:
         return 0
     dosya = veri_klasoru() / "bildirim.json"
     try:
@@ -19009,7 +19011,7 @@ def calistir(a):
                       " ".join(w for w in ad_.split() if not w.replace('.', '').isdigit()) for x in IDDAA_OYNANIR for ad_ in x[3]).most_common(12)))
         try:
             n_ = bildirimler(kayit, havuz, simdi, a.klasor)
-            print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi' if ANLIK_BILDIRIM else 'gün içinde kapalı (gece özeti)'}")
+            print(f"Telefona bildirim: {'konu yok' if not ntfy_konu() else str(n_) + ' mesaj gönderildi' if SAYFA_BILDIRIM else 'sayfa mesajları kapalı'}")
         except Exception as h:
             print(f"Telefona bildirim yapılamadı: {h}")
     # sayfadaki her oran İddaa'nın oranı (kullanıcı İddaa'da oynuyor); İddaa'da yoksa yabancı oran "≈" ile kalır
@@ -19088,7 +19090,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612231427"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612231437"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

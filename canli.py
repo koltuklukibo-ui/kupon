@@ -43,7 +43,7 @@ TR = timezone(timedelta(hours=3))
 ESIK = 1.10           # normal öneri
 ESIK_YUKSEK = 1.20    # oran 3.00 ve üstü ("yüksek oran" öneri): model hatasına karşı daha temkinli
 FARK_UST = 0.15       # hesabım İddaa'nın kendi ihtimalinden 15 puandan fazla yüksekse bilmediğim bir şey vardır
-GUNLUK_EN_COK = 120   # günde en çok bildirim (kullanıcı isteği 22.12: "her avantajı atabilir her maçta")
+GUNLUK_EN_COK = 3     # telefona günde en çok yüksek oranlı öneri (23.12; önce 120'ydi, öbürleri sayfada)
 TURDA_EN_COK = 3      # aynı anda aynı maçtan en çok öneri (yeni pazarlar aynı yöne bakabiliyor; en iyi fiyatlılar)
 MAC_SAATTE = 12       # bir maç için saatte en çok bildirim
 
@@ -755,6 +755,13 @@ def yorum_kur(st, sov, n, ev, dep, b):
     return {"arti": [y for w, y in v if w > 0], "eksi": [y for w, y in v if w < 0], "puan": sum(w for w, _ in v), "ters": ters}
 
 
+def gercek_olcum(durum):
+    """Bildirimin sonuna gerçek ölçüm: hesabın İddaa'dan 5-10 puan yüksek gördüğü canlı oranlar şimdiye dek ne döndürdü."""
+    y = ((durum.get("olcum_karne") or {}).get("fark") or {}).get("+5/+10")
+    return (f"Gerçek ölçüm: bu tür canlı oranlar şimdiye dek 100 TL'den {100 * y[4] / y[0]:.0f} TL döndürdü ({y[5]} maç). Kazandırdığı kanıtlı değil."
+            if y and y[0] >= 50 else "Deneme aşamasında: kazandırdığı kanıtlı değil.")
+
+
 def dayanakli(y):
     return bool(y) and y["puan"] >= 1 and not y["ters"]
 
@@ -1132,7 +1139,7 @@ def dongu(durum, simdi, konu):
         kirmizi = (f", kırmızı kart: {ev} {kh}" if kh else "") + (f", {dep} {ka}" if ka else "")
         yrm = yorumlar.get((kid, m.get("st"), m.get("sov"), str(n))) or {"arti": [], "eksi": [], "puan": 0, "ters": False}
         dayanak = dayanakli(yrm)
-        metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorum_metni(yrm)}\n"
+        metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorum_metni(yrm) or 'Maç yorumu yok: yalnız oran farkı.'}\n"
                  f"Hesap: tutma %{100 * p:.0f} (adil oran {1 / p:.2f}), İddaa'nın oranı %{100 * ipi:.0f} diyor. "
                  f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}. Hesap doğruysa 100 TL'den ortalama {100 * g:.0f} TL.")
         if es:
@@ -1147,14 +1154,16 @@ def dongu(durum, simdi, konu):
             metin += "\nVeri notu: " + notlar[0]
         if od >= 3.0:
             metin += f"\nYüksek oran: tutarsa 100 TL'den {100 * od:.0f} TL döner."
-        metin += "\nDeneme aşamasında: bu hesabın İddaa'yı geçtiği henüz kanıtlanmadı, parasız izle." + olcum_notu(durum)
+        metin += "\n" + gercek_olcum(durum) + olcum_notu(durum)
         kayit = {"t": simdi.timestamp(), "gun": f"{simdi:%Y-%m-%d}", "canli": kid, "mpi": str(e.get("mpi") or ""),
                  "mac": f"{ev} - {dep}", "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": ad, "oran": od,
                  "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None, "bildirildi": False,
                  "baski": round(sh, 3) if sh is not None else None, "dayanak": dayanak, "ters": yrm["ters"],
                  "arti": yrm["arti"][:3], "eksi": yrm["eksi"][:2], "not": (notlar[0] if notlar else ""), "kadro": kadro_notu}
         # kullanıcı isteği (23.12): yalnız oran farkına dayanan öneri telefona gitmez; sayfada ve karnede ayrı izlenir
-        if konu and dayanak and bugun_gonderilen < GUNLUK_EN_COK:
+        # 23.12 akşamı: "düşük oran atmasın, yüksek oran atabilir". Yalnız 3.00 ve üstü; oranı ters yöne gidenler gitmez
+        gonder = od >= 3.0 and not yrm["ters"] and bugun_gonderilen < GUNLUK_EN_COK
+        if konu and gonder:
             try:
                 u.bildirim_gonder(konu, f"DENEME · {ev} - {dep} ({dk}')", metin, 4, "stopwatch")
                 kayit["bildirildi"] = True
@@ -1165,7 +1174,7 @@ def dongu(durum, simdi, konu):
         gonderilen[k] = simdi.timestamp()
         print(f"{simdi:%H:%M} öneri: {ev} - {dep} dk {dk} {h}-{a}: {ad} @ {od:.2f}, hesap %{100 * p:.0f}, "
               f"İddaa %{100 * ipi:.0f}, dönüş {100 * g:.0f}; "
-              + ("telefona" if dayanak else "sessiz (oran ters yönde)" if yrm["ters"] else "sessiz (yalnız oran farkı)")
+              + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if yrm["ters"] else "sessiz (düşük oran)" if od < 3.0 else "sessiz (günlük sınır)")
               + f"; lehte: {' | '.join(yrm['arti']) or '-'}; aleyhte: {' | '.join(yrm['eksi']) or '-'}; {kadro_notu[:160]}")
     durum["_sayac"] = sayac
     try:
@@ -1219,6 +1228,8 @@ def canli_surpriz(durum, aday, simdi, konu, alt=100.0, ust=500.0):
         return en
     # kullanıcı isteği (23.12): "mantıklı gelen sürprizleri atsın". Her bacağın orandan bağımsız bir dayanağı olacak, en az yarısınınki
     # güçlü; öyle kupon çıkmazsa günde en çok bir tanesi yalnız karne için sessizce kurulur
+    if any(k.get("dayanak") for k in bugun):  # telefona günde bir sürpriz
+        return
     dayanak, en = True, kur([x for x in aday if yr(x)["puan"] >= 0.5 and not yr(x)["ters"]], 0.5)
     if not en:
         if any(k.get("dayanak") is False for k in bugun):
@@ -1238,7 +1249,7 @@ def canli_surpriz(durum, aday, simdi, konu, alt=100.0, ust=500.0):
     metin = "\n".join(f"• {b['mac']} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {b['ad']} · {b['oran']:.2f}"
                       + "".join(f"\n   ✔ {bas_buyuk(y)}" for y in b["arti"]) + "".join(f"\n   ✖ {bas_buyuk(y)}" for y in b["eksi"]) for b in bacak) + (
         f"\nToplam oran {o:.0f}. Hesabıma göre tutma ihtimali %{100 * p:.1f} (yaklaşık {1 / p:.0f} denemede 1), İddaa'ya göre %{100 * ip:.1f}."
-        "\nDeneme aşamasında, parasız izle: canlı hesabın İddaa'yı geçtiği henüz kanıtlanmadı.")
+        "\n" + gercek_olcum(durum))
     if konu and dayanak:
         try:
             u.bildirim_gonder(konu, f"DENEME · Canlı sürpriz: oran {o:.0f}, {1 / p:.0f} denemede 1", metin, 4, "game_die")
@@ -1280,7 +1291,7 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
                             and (not en or p > en[0]):
                         en = (p, o, c)
         return en
-    if sum(k.get("dayanak", True) for k in bugun) >= 3:  # 23.12: telefona günde en çok 3; kullanıcı hepsine para yatırıyordu
+    if sum(k.get("dayanak", True) for k in bugun) >= 2:  # 23.12: telefona günde en çok 2; kullanıcı hepsine para yatırıyordu
         return
     # önce yalnız maç yorumu destekleyen bacaklarla; kurulamazsa hepsiyle, ama o kupon telefona gitmez (kullanıcı isteği 23.12)
     dayanak = True
@@ -1305,7 +1316,7 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
                       + "".join(f"\n   ✔ {bas_buyuk(y)}" for y in b["arti"]) + "".join(f"\n   ✖ {bas_buyuk(y)}" for y in b["eksi"]) for b in bacak) + (
         f"\nToplam oran {o:.2f}. Hesabıma göre tutma %{100 * p:.0f}, İddaa'ya göre %{100 * ip:.0f}."
         + (f"\nŞimdiye dek {len(biten)} canlı 5'likten {sum(k['sonuc'] is True for k in biten)} tuttu." if biten else "")
-        + "\nDeneme aşamasında, parasız izle: canlı hesabın İddaa'yı geçtiği henüz kanıtlanmadı.")
+        + "\n" + gercek_olcum(durum))
     if konu and dayanak:
         try:
             u.bildirim_gonder(konu, f"DENEME · Canlı 5'lik: oran {o:.2f}, tutma %{100 * p:.0f}", metin, 4, "ticket")
@@ -1456,7 +1467,7 @@ def main():
           f"profili olan takım (5+ maç) {sum(1 for x in pr_['takim'].values() if x['mac'] >= 5)}; gollerin dilim payları "
           f"(0-15…75-90+): {', '.join(f'%{100 * x:.0f}' for x in pr_['pay'])}")
     ozet_konu = os.environ.get("NTFY_KONU", "").strip()
-    konu = ozet_konu if u.ANLIK_BILDIRIM else ""  # 23.12, kullanıcı isteği: gün içinde bildirim yok, gece tek özet
+    konu = ozet_konu if u.ANLIK_BILDIRIM else ""
     sure = float(os.environ.get("CANLI_SURE", "280")) * 60
     bas = time.time()
     son_on = son_sonuc = 0.0
@@ -1467,7 +1478,7 @@ def main():
             if time.time() - son_on > 600:
                 on_mac_topla(durum, simdi)
                 son_on = time.time()
-            n_canli = dongu(durum, simdi, konu)
+            n_canli = dongu(durum, simdi, konu if 10 <= simdi.hour < 24 else "")  # gece yarısından sonra telefona öneri gitmez
             if time.time() - son_sonuc > 300:
                 sonuclari_isle(durum, simdi)
                 olcum_karne(durum)
