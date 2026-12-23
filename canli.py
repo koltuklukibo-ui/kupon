@@ -499,6 +499,21 @@ def skor_oku(sc):
     return int(ht["c"]), int(at["c"]), int(sc.get("min") or 0), int(ht.get("rc") or 0), int(at.get("rc") or 0), sc.get("s")
 
 
+def bitis_oku(sc):
+    """Bitmiş maçın 90 dakikalık skoru. "r" normal sürenin, "c" ekrandaki skor. Uzatma golü varsa ve ikisi aynıysa hangisinin 90
+    dakika olduğu bilinmez: None (bahis sonuçlandırılmaz). Penaltılar "pe"de, skora karışmıyor (22.12 Notts County - Blackpool)."""
+    sk = skor_oku(sc)
+    if not sk or (sk[5] or 0) < 6:
+        return None
+    ht, at = sc.get("ht") or {}, sc.get("at") or {}
+    r = (ht.get("r"), at.get("r"))
+    if None in r:
+        return None if int(ht.get("et") or 0) + int(at.get("et") or 0) else sk
+    if int(ht.get("et") or 0) + int(at.get("et") or 0) and (int(r[0]), int(r[1])) == sk[:2]:
+        return None
+    return (int(r[0]), int(r[1]), *sk[2:])
+
+
 def sayilar(sc):
     """Skor kutusundan iki takımın sayıları: {"g": gol, "s": sarı, "r": kırmızı, "k": korner} (olmayan None)."""
     v = []
@@ -640,11 +655,26 @@ def zaman_carpani(profil, ad, dk, yan):
                f"{'attı' if yan == 'at' else 'yedi'} (beklenen {beklenen:.1f})")
 
 
+def gercek_ilk(skor, son, gorulen):
+    """Öneriden sonraki ilk golü atan. 23.12 hatası (kullanıcı buldu): Rasisalai 1-0'dan 2-0 kazandı, "sıradaki golü Rasisalai atar"
+    yattı yazıldı; canlı skorda bir an görünen (iptal edilen) rakip gol ilk gol sayılmıştı. Bitiş skoru yalnız bir takımın attığını
+    gösteriyorsa cevap kesindir; iki takım da attıysa görülen ilk gol kullanılır. "?": bilinmiyor, sonuçlandırılmaz."""
+    ev, dep = son[0] - skor[0], son[1] - skor[1]
+    if ev < 0 or dep < 0:
+        return "?"
+    if not ev and not dep:
+        return None
+    if not dep or not ev:
+        return "1" if ev else "2"
+    return gorulen if gorulen in ("1", "2") else "?"
+
+
 def sonuclandir(o, h, a, ilk):
     """Önerinin sonucu: son skor (h, a) ve öneriden sonraki ilk golü atan (ilk: '1', '2' ya da None)."""
     st, sov, n = o["st"], o.get("sov"), str(o["n"])
     if st == 34:
-        return {"Olmaz": ilk is None, "1": ilk == "1", "2": ilk == "2"}.get(n)
+        ilk = gercek_ilk(o["skor"], (h, a), ilk)
+        return None if ilk == "?" else {"Olmaz": ilk is None, "1": ilk == "1", "2": ilk == "2"}.get(n)
     f = kosul(st, sov, n, *o["skor"])
     return f(h, a) if f else None
 
@@ -841,9 +871,16 @@ def olcum_gol(durum, kid, kim):
 
 def olcum_sonuclandir(durum, biten, son, simdi):
     for kid, m_ in durum.get("_olcum", {}).items():
-        if m_.get("son"):
-            continue
         sk = biten.get(kid) or biten.get(m_.get("mpi") or "-")
+        if m_.get("son"):  # sonuçlanmış maç: bitiş skoru sonradan değiştiyse ya da "sıradaki gol" yanlış yazıldıysa düzelt
+            yeni = [sk[0], sk[1]] if sk else m_["son"]
+            for x in m_["s"]:
+                for o in x["o"]:
+                    if len(o) >= 7 and (o[0] == 34 or yeni != m_["son"]):
+                        r = sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, yeni[0], yeni[1], x["ilk"])
+                        o[-1] = None if r is None else int(bool(r))
+            m_["son"] = yeni
+            continue
         s_ = son.get(kid)
         if not sk and s_ and s_[2] >= 88 and simdi.timestamp() - s_[3] > 15 * 60:
             sk = (s_[0], s_[1])
@@ -852,8 +889,7 @@ def olcum_sonuclandir(durum, biten, son, simdi):
         m_["son"] = [sk[0], sk[1]]
         for x in m_["s"]:
             for o in x["o"]:
-                eksik = o[0] == 34 and (x["ilk"] == "?" or x["ilk"] is None and (sk[0], sk[1]) != (x["h"], x["a"]))
-                r = None if eksik else sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, sk[0], sk[1], x["ilk"])
+                r = sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, sk[0], sk[1], x["ilk"])
                 o.append(None if r is None else int(bool(r)))
 
 
@@ -981,6 +1017,13 @@ def dongu(durum, simdi, konu):
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         onceki = son.get(kid)
         son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or "")]
+        if onceki and (h < onceki[0] or a < onceki[1]):  # gol geri alındı (VAR ya da veri hatası): o gol ilk gol sayılmaz
+            for o in acik_bahisler(durum):
+                if o["canli"] == kid and [h, a] == list(o["skor"]):
+                    o["ilk_gol"] = None
+            for x in (durum.get("_olcum", {}).get(kid) or {}).get("s", []):
+                if (x["h"], x["a"]) == (h, a):
+                    x["ilk"] = None
         # açık önerilerin "sıradaki gol" sonucu için ilk gol değişimi
         if onceki and (h, a) != (onceki[0], onceki[1]) and h >= onceki[0] and a >= onceki[1]:
             kim = "1" if h > onceki[0] else "2"
@@ -1328,6 +1371,30 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
         f"{b['mac']} dk {b['dk']} {b['ad']} {b['oran']:.2f}" for b in bacak))
 
 
+def sonuclari_duzelt(durum, biten):
+    """Sonuçlanmış bahislerin yeniden kontrolü: bitiş skoru resmî sonuçtan farklıysa ya da "sıradaki gol" kesin kurala uymuyorsa."""
+    n = 0
+    kup = durum.get("surpriz", []) + durum.get("beslik", [])
+    for o in durum.get("oneriler", []) + [b for k in kup for b in k["b"]]:
+        if o.get("sonuc") is None or not o.get("son_skor"):
+            continue
+        sk = biten.get(o["canli"]) or biten.get(o.get("mpi") or "-")
+        yeni = [sk[0], sk[1]] if sk else o["son_skor"]
+        if o["st"] != 34 and yeni == o["son_skor"]:
+            continue
+        r = sonuclandir(o, yeni[0], yeni[1], o.get("ilk_gol"))
+        if r is not None and bool(r) != o["sonuc"]:
+            print(f"Sonuç düzeltildi: {o['mac']}, {o['ad']} · {o['oran']:.2f} ({o['skor'][0]}-{o['skor'][1]} → {yeni[0]}-{yeni[1]}): "
+                  f"{'tuttu' if r else 'yattı'} (önce {'tuttu' if o['sonuc'] else 'yattı'} yazıyordu)")
+            o["sonuc"], n = bool(r), n + 1
+        o["son_skor"] = yeni
+    if n:
+        for k in kup:
+            s_ = [b.get("sonuc") for b in k["b"]]
+            k["sonuc"] = False if False in s_ else True if all(x is True for x in s_) else None
+    return n
+
+
 def sonuclari_isle(durum, simdi):
     """Bitmiş maçların önerilerini sonuçlandırır: İddaa'nın canlı sonuç servisi (biten maç) ya da canlı bültenden
     düşmüş, son görüldüğünde 88. dakikayı geçmiş ve 15 dakikadır görünmeyen maç."""
@@ -1335,20 +1402,23 @@ def sonuclari_isle(durum, simdi):
     defter = durum.get("_defter", {})
     bekleyen = [k for k, v in defter.items() if not v.get("bitti")]
     olcum_acik = any(not m_.get("son") for m_ in durum.get("_olcum", {}).values())
-    if not acik and not bekleyen and not olcum_acik:
+    yakin = any(o.get("sonuc") is not None and o["t"] >= simdi.timestamp() - 36 * 3600 for o in durum.get("oneriler", []))
+    if not acik and not bekleyen and not olcum_acik and not yakin:
         return
     biten = {}
     try:
-        d = al(SKOR).get("data") or {}
-        olay = d.get("events") or []
-        olay = olay if isinstance(olay, list) else list(olay.values())
-        harita = {str(x.get("eventId")): str(x.get("mapId") or "") for x in olay if isinstance(x, dict)}
-        for k, sc in (d.get("sc") or {}).items():
-            sk = skor_oku(sc)
-            if sk and (sk[5] or 0) >= 6:  # 6+: maç bitti
-                biten[str(k)] = sk
-                if harita.get(str(k)):
-                    biten[harita[str(k)]] = sk
+        # gece yarısından sonra liste yeni güne geçiyor: öğlene dek bir önceki günün sonuçları da okunur
+        for url in [SKOR] + ([f"{SKOR}&date={simdi - timedelta(days=1):%Y-%m-%d}"] if simdi.hour < 14 else []):
+            d = al(url).get("data") or {}
+            olay = d.get("events") or []
+            olay = olay if isinstance(olay, list) else list(olay.values())
+            harita = {str(x.get("eventId")): str(x.get("mapId") or "") for x in olay if isinstance(x, dict)}
+            for k, sc in (d.get("sc") or {}).items():
+                sk = bitis_oku(sc)
+                if sk:
+                    biten[str(k)] = sk
+                    if harita.get(str(k)):
+                        biten[harita[str(k)]] = sk
     except Exception as h:
         print(f"Canlı sonuç servisi okunamadı: {type(h).__name__}")
     son = durum.get("son_skor", {})
@@ -1358,6 +1428,7 @@ def sonuclari_isle(durum, simdi):
                 or simdi.timestamp() - v.get("st", 0) > 3 * 3600:
             defter_bitir(defter, kid, simdi)
     olcum_sonuclandir(durum, biten, son, simdi)
+    sonuclari_duzelt(durum, biten)
     for o in acik:
         sk = biten.get(o["canli"]) or biten.get(o.get("mpi") or "-")
         if not sk:
@@ -1367,8 +1438,6 @@ def sonuclari_isle(durum, simdi):
         if sk:
             h, a = sk[0], sk[1]
             ilk = o.get("ilk_gol")
-            if o["st"] == 34 and ilk is None and (h, a) != tuple(o["skor"]):
-                continue  # gol olmuş ama kimin attığını görmedik: sonuçlandırılmaz
             r = sonuclandir(o, h, a, ilk)
             if r is not None:
                 o["sonuc"] = bool(r)
