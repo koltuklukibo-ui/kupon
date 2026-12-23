@@ -749,6 +749,8 @@ def olcum_karne(durum):
                 ev_fav = lb_[0] > lb_[1]
                 if n == ("1" if ev_fav else "2"):
                     s_ = (bt_ if ev_fav else 1 - bt_) - max(lb_) / sum(lb_)
+                    if (x["a"] - x["h"] if ev_fav else x["h"] - x["a"]) > 0 and st == 4:
+                        grup_.append((bask, "favori geride"))  # 23.12, kullanıcının 27 oranlı Inter bahsi: "büyük takım döner" fiyatlı mı
                     grup_.append((bask, "favori az baskılı" if s_ <= -0.12 else "favori çok baskılı" if s_ >= 0.12 else "favori beklendiği gibi"))
             if x.get("kupa"):
                 grup_.append((tur, "kupa maçları"))
@@ -810,6 +812,7 @@ def dongu(durum, simdi, konu):
     bugun_gonderilen = sum(1 for o in durum.get("oneriler", []) if o.get("gun") == gun and o.get("bildirildi"))
     son = durum.setdefault("son_skor", {})
     yeni, aday100, sayac = [], [], Counter()
+    aday5 = []  # canlı 5'lik için: hesabın İddaa'dan 3+ puan olası gördüğü, en kötü ihtimalle başa baş görünen seçenekler
     agirlik = olcum_agirligi(durum)
     defter = durum.setdefault("_defter", {})
     profil = durum.get("_profil") or {}
@@ -927,6 +930,8 @@ def dongu(durum, simdi, konu):
                 continue  # yedek ağırlıklı çıkan takımın lehine öneri yok
             if g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
+            if g >= 0.98 and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
+                aday5.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.15):
                 continue
             if not (0.03 <= p - ipi <= FARK_UST):
@@ -997,13 +1002,17 @@ def dongu(durum, simdi, konu):
         canli_surpriz(durum, aday100, simdi, konu)
     except Exception as h_:
         print(f"Canlı sürpriz kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
+    try:
+        canli_beslik(durum, aday5, simdi, konu)
+    except Exception as h_:
+        print(f"Canlı 5'lik kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
     return len(canli)
 
 
 def acik_bahisler(durum):
     """Sonuçlanmamış bütün canlı bahisler: tek öneriler ve sürpriz kuponların bacakları."""
     return [o for o in durum.get("oneriler", []) if o.get("sonuc") is None] + [
-        b for k in durum.get("surpriz", []) for b in k["b"] if b.get("sonuc") is None]
+        b for k in durum.get("surpriz", []) + durum.get("beslik", []) for b in k["b"] if b.get("sonuc") is None]
 
 
 SURPRIZ_GUNLUK = 3
@@ -1055,6 +1064,55 @@ def canli_surpriz(durum, aday, simdi, konu, alt=100.0, ust=500.0):
         f"{b['mac']} {b['ad']} {b['oran']:.2f}" for b in bacak))
 
 
+BESLIK_GUNLUK = 5
+
+
+def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
+    """Kullanıcı isteği (23.12): 5 oranlı kupon. Maç öncesinde hiçbir bahis türü 100 TL'den 87'nin üstüne çıkmıyor (31.390 maç); 22.12
+    canlı ölçümünde ise hesabın İddaa'dan 5-10 puan yüksek gördüğü 46 oran 100 TL'den 114 döndürdü (12 maç, kanıt değil). Aynı anda
+    oynanan maçlardan (maç başına bir bahis) 1-3 bacaklı, toplam 4.5-8 oranlı, hesaba göre başa başın üstünde, en sık tutacak kupon."""
+    gun, an = f"{simdi:%Y-%m-%d}", simdi.timestamp()
+    liste = durum.setdefault("beslik", [])
+    bugun = [k for k in liste if k["gun"] == gun]
+    if len(bugun) >= BESLIK_GUNLUK or any(an - k["t"] < 20 * 60 for k in bugun):
+        return
+    dolu = {b["canli"] for k in bugun if k.get("sonuc") is None for b in k["b"]}  # açık kupondaki maça ikinci kupon yok
+    mac = {}
+    for x in sorted(aday, key=lambda z: -z[0]):
+        kid = str(x[4].get("i"))
+        if kid not in dolu and len(mac.setdefault(kid, [])) < 4:
+            mac[kid].append(x)
+    mac = {k: v for k, v in mac.items() if v}
+    en = None
+    for r in (1, 2, 3):
+        for ms in itertools.combinations(sorted(mac, key=lambda k: -mac[k][0][0])[:9], r):
+            for c in itertools.product(*(mac[k] for k in ms)):
+                o, p = math.prod(x[2] for x in c), math.prod(x[1] for x in c)
+                if alt <= o <= ust and p * o >= 1.03 and all((x[5].get("mbc") or x[4].get("mbc") or 1) <= r for x in c) \
+                        and (not en or p > en[0]):
+                    en = (p, o, c)
+    if not en:
+        return
+    p, o, c = en
+    ip = math.prod(x[3] for x in c)
+    bacak = [{"t": an, "canli": str(e.get("i")), "mpi": str(e.get("mpi") or ""), "mac": f"{e.get('hn')} - {e.get('an')}",
+              "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": bahis_adi(m.get("st"), m.get("sov"), n, e.get("hn"), e.get("an"), h, a),
+              "oran": od, "p": round(q, 4), "dk": dk, "skor": [h, a], "sonuc": None} for g, q, od, _, e, m, n, (h, a, dk) in c]
+    liste.append({"t": an, "gun": gun, "oran": round(o, 2), "p": round(p, 4), "iddaa_p": round(ip, 4), "b": bacak, "sonuc": None})
+    biten = [k for k in liste if k.get("sonuc") in (True, False)]
+    metin = "\n".join(f"• {b['mac']} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {b['ad']} · {b['oran']:.2f}" for b in bacak) + (
+        f"\nToplam oran {o:.2f}. Hesabıma göre tutma %{100 * p:.0f}, İddaa'ya göre %{100 * ip:.0f}."
+        + (f"\nŞimdiye dek {len(biten)} canlı 5'likten {sum(k['sonuc'] is True for k in biten)} tuttu." if biten else "")
+        + "\nDeneme aşamasında, parasız izle: canlı hesabın İddaa'yı geçtiği henüz kanıtlanmadı.")
+    if konu:
+        try:
+            u.bildirim_gonder(konu, f"Canlı 5'lik: oran {o:.2f}, tutma %{100 * p:.0f}", metin, 4, "ticket")
+        except Exception as h_:
+            print(f"Canlı 5'lik bildirimi gönderilemedi: {type(h_).__name__}")
+    print(f"{simdi:%H:%M} canlı 5'lik: oran {o:.2f}, hesap %{100 * p:.0f}, İddaa %{100 * ip:.0f}: " + " | ".join(
+        f"{b['mac']} dk {b['dk']} {b['ad']} {b['oran']:.2f}" for b in bacak))
+
+
 def sonuclari_isle(durum, simdi):
     """Bitmiş maçların önerilerini sonuçlandırır: İddaa'nın canlı sonuç servisi (biten maç) ya da canlı bültenden
     düşmüş, son görüldüğünde 88. dakikayı geçmiş ve 15 dakikadır görünmeyen maç."""
@@ -1100,7 +1158,7 @@ def sonuclari_isle(durum, simdi):
             if r is not None:
                 o["sonuc"] = bool(r)
                 o["son_skor"] = [h, a]
-    for k in durum.get("surpriz", []):
+    for k in durum.get("surpriz", []) + durum.get("beslik", []):
         if k.get("sonuc") is None:
             s_ = [b.get("sonuc") for b in k["b"]]
             k["sonuc"] = False if False in s_ else True if all(x is True for x in s_) else None
@@ -1177,6 +1235,7 @@ def main():
                                                                                 simdi.timestamp() - 400 * 86400)]
         durum["kadro_g"] = {a_: v for a_, v in durum.get("kadro_g", {}).items() if v and v[-1][2] >= simdi.timestamp() - 120 * 86400}
         durum["surpriz"] = [k for k in durum.get("surpriz", []) if k["t"] >= simdi.timestamp() - 400 * 86400]
+        durum["beslik"] = [k for k in durum.get("beslik", []) if k["t"] >= simdi.timestamp() - 400 * 86400]
         durum["son_skor"] = {k: v for k, v in durum.get("son_skor", {}).items() if v[3] >= sinir}
         durum["gonderilen"] = {k: v for k, v in durum.get("gonderilen", {}).items() if v >= sinir}
         karne(durum)

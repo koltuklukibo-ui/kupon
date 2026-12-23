@@ -8493,7 +8493,50 @@ bahis alınır. İddaa'daki oranı yazıp <b>Oynadım</b> dersen takibe girer.</
 <div id='ozet'></div><div id='oynanan'></div>
 <p><small>Sonuçlar, veri geldikçe (genelde ertesi akşam) sayfa açılınca kendiliğinden işlenir. Oyuncu bahislerini
 elle işaretle. Kayıtlar bu bilgisayardaki tarayıcıda durur; tarayıcı verilerini silersen kayıtlar da silinir.</small></p>
-</section>"""
+</section>
+<section id='sezgi'><h2>Sezgi defteri</h2>
+<p><small>Bir takım hakkında "bu maçta şöyle olur" dediğinde buraya yaz; para yatırman gerekmez. Sebebi de seç: zamanla hangi
+okumanın orandan daha iyi çıktığı görünür. Yatanları da yaz, yoksa defter seni kandırır.</small></p>
+<div class='sezgi-form'><input id='sz-mac' placeholder='Maç (ör. Inter - Lazio)' aria-label='Maç'>
+<input id='sz-bahis' placeholder='Tahminin (ör. Lazio gol atar)' aria-label='Tahmin'>
+<input id='sz-oran' inputmode='decimal' placeholder='Oran' aria-label='Oran'>
+<select id='sz-sebep' aria-label='Sebep'><option>Kadro, rotasyon</option><option>Çok gol yer, savunması zayıf</option>
+<option>Moral, motivasyon</option><option>Canlıda gördüğüm oyun</option><option>Oyuncu özelliği</option><option>Oran yüksek geldi</option>
+<option>Diğer</option></select><button type='button' id='sz-yaz'>Deftere yaz</button></div>
+<div id='sz-ozet'></div><div id='sz-liste'></div>
+<p><small>Defter bu tarayıcıda durur.</small></p></section>"""
+
+SEZGI_BETIK = """
+(function(){
+ var y=document.getElementById('sz-yaz'); if(!y) return;
+ var G=function(i){return document.getElementById(i)}, v=[];
+ try{v=JSON.parse(localStorage.getItem('sezgi'))||[]}catch(e){}
+ function sakla(){try{localStorage.setItem('sezgi',JSON.stringify(v))}catch(e){alert('Tarayıcı kaydetmeye izin vermiyor.')}}
+ function el(a,t,c){var x=document.createElement(a);if(t!==undefined)x.textContent=t;if(c)x.className=c;return x}
+ function hesap(z){var n=z.length,t=0,b=0,d=0;z.forEach(function(k){b+=0.9/k.o;if(k.s===1){t++;d+=k.o}});return {n:n,t:t,b:b,d:n?100*d/n:0}}
+ function ciz(){
+  var oz=G('sz-ozet'),li=G('sz-liste');oz.innerHTML='';li.innerHTML='';
+  var bit=v.filter(function(k){return k.s===1||k.s===0});
+  if(bit.length){
+   var h=hesap(bit),p=el('p');p.appendChild(el('b',h.n+' sonuçlanan, '+h.t+' tuttu'));
+   p.appendChild(document.createTextNode(' (oranlara göre yaklaşık '+h.b.toFixed(1)+' beklenirdi). Hepsine eşit oynasaydın 100 TL\u2019den '+h.d.toFixed(0)+' TL.'));oz.appendChild(p);
+   oz.appendChild(el('small',h.n<30?'Karar için erken: 30 kayda '+(30-h.n)+' kaldı.':(h.t>h.b+2*Math.sqrt(h.b)?'Sezgin orandan belirgin iyi görünüyor.':'Orandan belirgin bir fark henüz yok.')));
+   var g={};bit.forEach(function(k){(g[k.r]=g[k.r]||[]).push(k)});var ul=el('ul');
+   Object.keys(g).forEach(function(r){var q=hesap(g[r]);ul.appendChild(el('li',r+': '+q.n+' kayıt, '+q.t+' tuttu (beklenen '+q.b.toFixed(1)+'), 100 TL\u2019den '+q.d.toFixed(0)+' TL'))});oz.appendChild(ul);
+  }
+  v.slice().reverse().forEach(function(k){
+   var d=el('div',undefined,'secenek');d.appendChild(el('div',k.t+' · '+k.m));d.appendChild(el('b',k.b+' · '+k.o.toFixed(2)));d.appendChild(el('div','Sebep: '+k.r));
+   var dg=el('div');[['Tuttu',1],['Yattı',0]].forEach(function(x){var b=el('button',(k.s===x[1]?'✔ ':'')+x[0]);b.type='button';b.onclick=function(){k.s=k.s===x[1]?null:x[1];sakla();ciz()};dg.appendChild(b)});
+   var s=el('button','Sil');s.type='button';s.onclick=function(){if(s.dataset.e){v.splice(v.indexOf(k),1);sakla();ciz()}else{s.dataset.e=1;s.textContent='Silinsin mi?'}};dg.appendChild(s);d.appendChild(dg);li.appendChild(d)});
+ }
+ y.onclick=function(){
+  var m=G('sz-mac').value.trim(),b=G('sz-bahis').value.trim(),o=parseFloat(G('sz-oran').value.replace(',','.'));
+  if(!m||!b||!(o>1)){y.textContent='Maç, tahmin ve oranı yaz';setTimeout(function(){y.textContent='Deftere yaz'},1800);return}
+  var t=new Date();v.push({t:('0'+t.getDate()).slice(-2)+'.'+('0'+(t.getMonth()+1)).slice(-2),m:m,b:b,o:o,r:G('sz-sebep').value,s:null});sakla();
+  G('sz-mac').value=G('sz-bahis').value=G('sz-oran').value='';ciz()};
+ ciz();
+})();
+"""
 
 KENDI_BETIK = """
 (function(){
@@ -11412,6 +11455,17 @@ def canli_html(simdi):
             f"%{100 * k['p']:.1f} (hesap), %{100 * k['iddaa_p']:.1f} (İddaa)</small><br>" + "<br>".join(
                 f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}" for b in k["b"])
             + "</li>" for k in reversed(srp)) + "</ul></div>") if srp or srp_b else ""
+    bes = [k for k in d.get("beslik") or [] if k.get("gun") == gun]
+    bes_b = [k for k in d.get("beslik") or [] if k.get("sonuc") in (True, False)]
+    bes_ = ("<div class='karne'><p><b>Canlı 5'likler (deneme)</b>" + (
+        f" · biten {len(bes_b)}, tutan {sum(k['sonuc'] is True for k in bes_b)} (hesap {sum(k['p'] for k in bes_b):.1f}, İddaa "
+        f"{sum(k['iddaa_p'] for k in bes_b):.1f} bekliyordu), 100 TL'den {100 * sum(k['oran'] for k in bes_b if k['sonuc']) / len(bes_b):.0f} TL"
+        if bes_b else "") + "</p><p><small>Aynı anda oynanan maçlardan, hesabın İddaa'dan olası gördüğü bahislerle 4.5-8 oranlı kupon. Günde en çok "
+        "5 tane. 30 kupon bitmeden bu sayıya güvenme, parasız izle.</small></p>" + ("<ul class='ms-liste'>" + "".join(
+            f"<li><span class='cip'>{isaret[k.get('sonuc')]}</span> <b>Oran {k['oran']:.2f}</b> <small>{datetime.fromtimestamp(k['t'], TR):%H:%M} · tutma "
+            f"%{100 * k['p']:.0f} (hesap), %{100 * k['iddaa_p']:.0f} (İddaa)</small><br>" + "<br>".join(
+                f"{isaret[b.get('sonuc')]} {e(b['mac'])} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {e(b['ad'])} · {b['oran']:.2f}" for b in k["b"])
+            + "</li>" for k in reversed(bes)) + "</ul>" if bes else "<p><small>Bugün henüz yok.</small></p>") + "</div>")
     k_ = d.get("karne") or {}
     karne_ = "".join(f"<li>{e(a)}: {n} öneri, <b>{t_}</b> tuttu (hesap {x:.1f} bekliyordu), 100 TL'den {100 * dn / n:.0f} TL</li>"
                      for a, (n, t_, x, dn) in k_.items() if n)
@@ -11434,7 +11488,7 @@ def canli_html(simdi):
               "<li>0-0'da <b>“0.5 Alt” yerine “berabere ve KG Yok”</b> ya da “sıradaki gol olmaz”: %4-5 yüksek olabiliyor.</li></ul>"
               "<p><small>Bu, bahsi kârlı yapmaz; aynı bahiste cebinde daha çok para bırakır. Canlı öneriler en yüksek oranlısını kendisi "
               "seçer.</small></p></details>"
-            + srp_
+            + bes_ + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
             + canli_olcum_html(d.get("olcum_karne") or {})
@@ -11450,7 +11504,7 @@ def canli_olcum_html(k):
     satir = "".join(f"<tr><td>{html.escape(a)}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{y[3]:.0f}</td>"
                     f"<td>{100 * y[4] / y[0]:.0f} TL</td></tr>" for a in sira for y in [(k.get("fark") or {}).get(a)] if y and y[0])
     bas_ = "".join(f"<tr><td>{html.escape(bas_harf(a))}</td><td>{y[0]} / {y[5]}</td><td>{y[1]}</td><td>{y[2]:.0f}</td><td>{100 * y[4] / y[0]:.0f} TL</td></tr>"
-                   for a in ("favori az baskılı", "favori beklendiği gibi", "favori çok baskılı") for y in [(k.get("baski") or {}).get(a)] if y and y[0])
+                   for a in ("favori az baskılı", "favori beklendiği gibi", "favori çok baskılı", "favori geride") for y in [(k.get("baski") or {}).get(a)] if y and y[0])
     bas_ = ("<div class='karne'><p><b>Favorinin baskısı veriye yansıyor mu?</b></p><p><small>Favori, gücüne göre beklenenden az ya da çok bastırıyorsa "
             "kazanması ve sıradaki golü atması İddaa'nın canlı oranının dediği kadar mı oluyor? “Tuttu” İddaa'nınkinden belirgin farklı çıkarsa "
             "orada bir açık var demektir.</small></p><table><tr><th>Durum</th><th>Oran / maç</th><th>Tuttu</th><th>İddaa'ya göre</th><th>100 TL'den</th></tr>"
@@ -12900,7 +12954,7 @@ def gorus(detay, m, s):
         c, yon_ = float(cizgi.group(1)), cizgi.group(2)
         g5 = b["gol5"]
         if (d > 0) == (yon_ == "Üst") and abs(g5 - c) >= 0.5 and (g5 > c) == (yon_ == "Üst"):
-            neden.append(f"iki takımın son 5 maçında maç başına ortalama {g5:.1f} gol çıktı")
+            neden.append(f"iki takımın son 5 maçında maç başına ortalama {g5:.1f} gol çıktı (oran bunu zaten içeriyor)")
     l = detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"]))
     if l:
         neden.append(f"takımların bu sezonki hücum ve savunma güçlerine göre beklenen skor yaklaşık "
@@ -13036,9 +13090,8 @@ def kaynak_uyumu(detay, m, s):
     cizgi = re.fullmatch(r"(\d+\.5) (Üst|Alt)", s[0])
     if cizgi:
         c, yon_ = float(cizgi.group(1)), cizgi.group(2)
-        if b.get("gol5") is not None and abs(b["gol5"] - c) >= 0.5:
-            uyar = (b["gol5"] > c) == (yon_ == "Üst")
-            (destek if uyar else karsi).append(f"son 5 maçın gol ortalaması ({b['gol5']:.1f})")
+        # 23.12: "son 5 maç gollüydü" artık Üst için destek sayılmıyor. 31.398 maçta son maçları beklenenden gollü geçen takımların Üst'ü
+        # pahalı (en gollü %5'te 100 TL'den 92, en golsüz %5'te 98; Pinnacle kapanışına karşı da z -3.2): şöhret oranın içinde, fazlasıyla.
         l = detay.beklenti.get((m["Div"], m["HomeTeam"], m["AwayTeam"]))
         lt_ = sum(l[1]) - GOL_SAPMA[0] if l else None  # bugünkü genel eğilim ayıklanmış
         if l and abs(lt_ - c) >= 0.4:
@@ -18968,7 +19021,7 @@ def calistir(a):
         if h_:
             hakemler_[mac_no(m)] = f"Hakem {h_[0]}" + (f", maç başı {h_[1]:.1f} kart" if h_[1] is not None else "")
     betik_ek = js("MACSAYFA", ms_harita) + js("HAKEMLER", hakemler_) + js("KIMLIK", kimlik) + js("MACGRUP", {mac_no(m): int(m["Div"] in BUYUK) for m, _ in havuz}) + js("SONUC", sonuc_verisi(ham, simdi.date() if not a.tarih else bugun)) + SEKME_BETIK
-    betik = betik_ek + f"var IDDAA_VAR={'true' if IDDAA_MAC else 'false'};" + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK
+    betik = betik_ek + f"var IDDAA_VAR={'true' if IDDAA_MAC else 'false'};" + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK + SEZGI_BETIK
     uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
@@ -19003,7 +19056,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612222127"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612230342"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
