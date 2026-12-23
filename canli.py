@@ -1539,7 +1539,7 @@ def main():
           f"(0-15…75-90+): {', '.join(f'%{100 * x:.0f}' for x in pr_['pay'])}")
     ozet_konu = os.environ.get("NTFY_KONU", "").strip()
     konu = ozet_konu if u.ANLIK_BILDIRIM else ""
-    sure = float(os.environ.get("CANLI_SURE", "280")) * 60
+    sure = float(os.environ.get("CANLI_SURE", "50")) * 60  # 23.12: 280'di; sayfa ancak tur bitince güncellendiğinden sonuçlar saatlerce eski kalıyordu
     bas = time.time()
     son_on = son_sonuc = 0.0
     turlar = 0

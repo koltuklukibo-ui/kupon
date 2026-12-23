@@ -8,7 +8,7 @@ on:
     inputs:
       sure:
         description: "Kaç dakika izlesin"
-        default: "280"
+        default: "50"
 permissions:
   contents: read
 concurrency:
@@ -28,7 +28,7 @@ jobs:
       - name: Canlı maçları izle
         env:
           NTFY_KONU: ${{ secrets.NTFY_KONU }}
-          CANLI_SURE: ${{ inputs.sure || '280' }}
+          CANLI_SURE: ${{ inputs.sure || '50' }}
         run: python3 canli.py
       - name: Canlı kaydını sakla
         if: always()

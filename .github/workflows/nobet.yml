@@ -44,10 +44,11 @@ jobs:
           if [ "$saat" -ge 5 ] && [ "$saat" -le 20 ] && { [ -z "$son" ] || [ $(( $(date -u +%s) - $(date -u -d "$son" +%s) )) -gt 3900 ]; }; then
             gh workflow run kupon.yml --repo "$GITHUB_REPOSITORY" && echo "Sayfa güncellemesi başlatıldı (son: $son)"
           fi
-          # canlı nöbet (Türkiye saatiyle 13:00-02:00): GitHub zamanlayıcısı atlarsa burada başlatılır
-          if [ "$saat" -ge 10 ] && [ "$saat" -le 22 ]; then
-            acik=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow canli.yml --limit 5 --json status --jq '[.[] | select(.status=="in_progress" or .status=="queued" or .status=="pending")] | length')
-            if [ "$acik" = "0" ]; then gh workflow run canli.yml --repo "$GITHUB_REPOSITORY" && echo "Canlı nöbet başlatıldı"; fi
+          # canlı nöbet (Türkiye saatiyle 13:00-03:00): bir tur 50 dakika sürer ve bitince kaydını sayfaya bırakır. Sırada hep bir
+          # sonraki tur bekler (concurrency: canli), öncekinin bitmesiyle hemen başlar
+          if [ "$saat" -ge 10 ] && [ "$saat" -le 23 ]; then
+            acik=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow canli.yml --limit 5 --json status --jq '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting")] | length')
+            if [ "$acik" = "0" ]; then gh workflow run canli.yml --repo "$GITHUB_REPOSITORY" && echo "Canlı nöbetin sıradaki turu eklendi"; fi
           fi
           # 15 dakikalık aralık (gece de zincir sürer; gece kontrol yapılmaz): başladıktan 14 dakika sonra sıradakini başlat
           basla=$(gh run view ${{ github.run_id }} --repo "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt)
