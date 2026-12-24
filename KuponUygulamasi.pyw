@@ -11508,14 +11508,14 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı skorda maç başına bir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; gece yarısından sonra öneri gelmez. 3.00 ve üstü oranlar "
+            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; gece yarısından sonra öneri gelmez. 3.00 ve üstü oranlar "
             "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
             + (f"<h3 class='ms-h'>Telefona gönderilen son {len(son5_)} öneri</h3><ul class='ms-liste'>{satir_(son5_)}</ul>" if son5_ else "<p>Telefona gönderilen canlı öneri henüz yok.</p>")
             + (f"<details><summary><b>Bugünün diğer önerileri ({len(kalan_)})</b></summary><ul class='ms-liste'>{satir_(kalan_)}</ul></details>" if kalan_ else "")
             + (f"<details><summary><b>Bugün telefona gönderilmeyenler ({len(sessiz_)})</b></summary><p><small>Oranı bahsin tersine giden ya da aynı "
-               f"maçta aynı skorda ikinci kez çıkan öneriler. Yalnız ölçüm için.</small></p><ul class='ms-liste'>{satir_(sessiz_)}</ul></details>" if sessiz_ else "")
+               f"skorda zaten gönderilmiş bahisler. Yalnız ölçüm için.</small></p><ul class='ms-liste'>{satir_(sessiz_)}</ul></details>" if sessiz_ else "")
             + (f"<details><summary><b>Düşük oranlılar ({len(dusuk_)}, yalnız ölçüm)</b></summary><ul class='ms-liste'>{satir_(dusuk_)}</ul></details>" if dusuk_ else "")
             + neden_az
             + "<details open><summary><b>Aynı bahis, daha yüksek oran</b></summary><p><small>İddaa canlıda birebir aynı bahsi farklı "
@@ -19101,7 +19101,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612240257"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612240306"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -44,8 +44,10 @@ ESIK = 1.10           # normal öneri
 ESIK_YUKSEK = 1.20    # oran 3.00 ve üstü ("yüksek oran" öneri): model hatasına karşı daha temkinli
 FARK_UST = 0.15       # hesabım İddaa'nın kendi ihtimalinden 15 puandan fazla yüksekse bilmediğim bir şey vardır
 GUNLUK_EN_COK = 120   # yalnız arıza freni; kullanıcı isteği (23.12): "3'le kısıtlama, avantajlı olunca göndermeye devam etsin"
-TURDA_EN_COK = 3      # aynı anda aynı maçtan en çok öneri (yeni pazarlar aynı yöne bakabiliyor; en iyi fiyatlılar)
-MAC_SAATTE = 12       # bir maç için saatte en çok bildirim
+TURDA_EN_COK = 99  # 24.12 kullanıcı isteği: aynı maçtan avantajlı farklı bahisler kısıtlanmasın (önceden 3)
+#     # aynı anda aynı maçtan en çok öneri (yeni pazarlar aynı yöne bakabiliyor; en iyi fiyatlılar)
+MAC_SAATTE = 99  # önceden 12
+#      # bir maç için saatte en çok bildirim
 
 
 def al(url):
@@ -1205,8 +1207,10 @@ def dongu(durum, simdi, konu):
                  "arti": yrm["arti"][:3], "eksi": yrm["eksi"][:2], "not": (notlar[0] if notlar else ""), "kadro": kadro_notu}
         # kullanıcı isteği (23.12): yalnız oran farkına dayanan öneri telefona gitmez; sayfada ve karnede ayrı izlenir
         # 23.12 akşamı: "düşük oran atmasın, yüksek oran atabilir". Yalnız 3.00 ve üstü; oranı ters yöne gidenler gitmez
-        # aynı maçta aynı skorda ikinci mesaj aynı bahsin başka adı: gitmez, sayfada durur
-        ayni = any(o_.get("bildirildi") and str(o_.get("canli")) == kid and list(o_.get("skor") or []) == [h, a] for o_ in durum.get("oneriler", []))
+        # 24.12 kullanıcı isteği: aynı maçtan farklı bahisler de gider; yalnız birebir aynı bahis aynı skorda tekrar gitmez
+        kim_ = lambda st_, sov_, n_: (pazar_kimligi(st_, sov_, n_, h, a), str(n_).replace("Olmaz", "Alt"))
+        ayni = any(o_.get("bildirildi") and str(o_.get("canli")) == kid and list(o_.get("skor") or []) == [h, a]
+                   and kim_(o_.get("st"), o_.get("sov"), o_.get("n")) == kim_(m.get("st"), m.get("sov"), n) for o_ in durum.get("oneriler", []))
         gonder = od >= 3.0 and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
@@ -1219,7 +1223,7 @@ def dongu(durum, simdi, konu):
         gonderilen[k] = simdi.timestamp()
         print(f"{simdi:%H:%M} öneri: {ev} - {dep} dk {dk} {h}-{a}: {ad} @ {od:.2f}, hesap %{100 * p:.0f}, "
               f"İddaa %{100 * ipi:.0f}, dönüş {100 * g:.0f}; "
-              + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if yrm["ters"] else "sessiz (düşük oran)" if od < 3.0 else "sessiz (aynı maçtan gönderildi)" if ayni else "sessiz (bildirim kapalı saat)")
+              + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if yrm["ters"] else "sessiz (düşük oran)" if od < 3.0 else "sessiz (aynı bahis zaten gönderildi)" if ayni else "sessiz (bildirim kapalı saat)")
               + f"; lehte: {' | '.join(yrm['arti']) or '-'}; aleyhte: {' | '.join(yrm['eksi']) or '-'}; {kadro_notu[:160]}")
     durum["_sayac"] = sayac
     try:
