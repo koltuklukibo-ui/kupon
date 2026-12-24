@@ -351,7 +351,7 @@ def kadro_oku(kid, mpi):
                 kal += max(-2.5, min(2.5, math.log(max(1, deg[y["n"]])) - math.log(max(1, deg[s["n"]]))))
             giren.append((int(s.get("m") or 0), y["n"], y.get("p") or "", s.get("n") or ""))
             deg_.append((int(s.get("m") or 0), y["n"], y.get("p") or "", s.get("n") or "", c.get("p") or ""))
-        sonuc.append({"ilk": [y["n"] for y in ilk], "kulup": kd[0] if kd else None, "pay": pay, "hu": max(-2, min(3, hu)), "de": max(-2, min(3, de)), "kal": kal,
+        sonuc.append({"ilk": [y["n"] for y in ilk], "no": {y["n"]: y.get("j") for y in ilk}, "kulup": kd[0] if kd else None, "pay": pay, "hu": max(-2, min(3, hu)), "de": max(-2, min(3, de)), "kal": kal,
                       "giren": sorted(giren), "deg": sorted(deg_),
                       # kadrodaki en değerli 3 oyuncudan şu an sahada olmayanlar (yalnız değerlerin çoğu biliniyorsa)
                       "disarida": [n_ for n_ in sorted(deg, key=lambda n_: -deg[n_])[:3]
@@ -407,9 +407,15 @@ def as_kadro(durum, ad, lig):
         t_ = g[f"_{kod}"] = {"t": time.time(), "v": [[str(y.get("id") or ""), y.get("displayName") or "", y.get("shortDisplayName") or ""] for y in tl]}
     tid = next((y[0] for kesin in (True, False) for y in t_["v"] if any(n_ and u._ayni_takim(n_, ad, kesin) for n_ in y[1:])), None)
     if tid:
-        ps = u.espn_kadro(kod, tid, {})
-        ilk = sorted(([ad_kodlari(p_["ad"]), p_["mac"] - p_["yedek"]] for p_ in ps if p_["ad"]), key=lambda p_: -p_[1])
-        mac = round(sum(n_ for _, n_ in ilk) / 11)
+        ilk = []
+        for a_ in u._espn_al(kod, f"teams/{tid}/roster").get("athletes") or []:
+            for b_ in (a_.get("items") if isinstance(a_.get("items"), list) else [a_]):
+                st_ = u._espn_sayilar(b_.get("statistics") or {})
+                kodlar = ad_kodlari(b_.get("displayName") or b_.get("fullName"))
+                if kodlar:
+                    ilk.append([kodlar, int(st_.get("appearances") or 0) - int(st_.get("subIns") or 0), str(b_.get("jersey") or "")])
+        ilk.sort(key=lambda p_: -p_[1])
+        mac = round(sum(p_[1] for p_ in ilk) / 11)
         if mac >= 4 and len(ilk) >= 14:
             v = {"ilk": ilk, "mac": mac}
     g[f"{kod}|{ad}"] = {"t": time.time(), "v": v}
@@ -440,11 +446,18 @@ def as_kadro_isle(durum, kd, adlar, lig):
             continue
         if not a_:
             continue
-        yer = {}
-        for i, (kodlar, _) in enumerate(a_["ilk"]):
+        yer, forma = {}, {}
+        for i, (kodlar, _, no) in enumerate(a_["ilk"]):
             for c in kodlar:
                 yer.setdefault(c, i)
+            if no:
+                forma.setdefault(no, i)
         i_ = [min((yer[c] for c in ad_kodlari(n_) if c in yer), default=None) for n_ in k["ilk"]]
+        # adı farklı yazılan oyuncu (Rhaldney / R.N.Gomes): forma numarasıyla, başka bir oyuncuyla eşleşmemişse
+        for q, n_ in enumerate(k["ilk"]):
+            f_ = forma.get(str((k.get("no") or {}).get(n_) or ""))
+            if i_[q] is None and f_ is not None and f_ not in i_:
+                i_[q] = f_
         k["espn"] = sum(x is not None for x in i_)
         if k["espn"] >= 7:
             k["bilinen"] = (sum(x is not None and x < 11 for x in i_), a_["mac"])
@@ -1705,7 +1718,7 @@ def kadro_dene():
         for t in ad:
             try:
                 a_ = as_kadro(durum, t, "Türkiye Kupası")
-                print(t, "->", "ESPN'de yok" if not a_ else f"{a_['mac']} maç, as 11: " + ", ".join(f"{k[0]} {n_}" for k, n_ in a_["ilk"][:11]))
+                print(t, "->", "ESPN'de yok" if not a_ else f"{a_['mac']} maç, as 11: " + ", ".join(f"{k[0]} {n_} (no {no})" for k, n_, no in a_["ilk"][:11]))
             except Exception as h_:
                 print(t, "hata", type(h_).__name__, str(h_)[:120])
         kd = kadro_oku(str(o["eventId"]), None)
