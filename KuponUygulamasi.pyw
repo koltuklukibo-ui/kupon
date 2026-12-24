@@ -9224,8 +9224,9 @@ DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3
 DENGELI2_BASLIK = "Dengeli kupon 2: başka maçlarla 2.5-3.5 oran (hedef: 3 denemede 1)"
 TEK_BASLIK = "Tek maç, 5 oran: tek bahisle 4.7-6.5 oran (hedef: 6 denemede 1)"
 TEK2_BASLIK = "Tek maç, 5 oran 2: başka maç, tek bahisle 4.7-6.5 oran"
-PL_BASLIK = "Premier Lig kombinesi: yalnız Premier Lig, her bahis 1.70 ve üstü, toplam 5-10 oran"
+PL_BASLIK = "Premier Lig kombinesi: yalnız Premier Lig, her bahis 1.40 ve üstü, toplam 5-10 oran"
 PL_DURUM = {"ortak": False}
+PL_ALT = 1.40  # bacak başına en düşük oran
 YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
@@ -9593,7 +9594,7 @@ def kupon_listesi(havuz, detay=None):
         try:
             pl_, PL_DURUM["ortak"], pl_n, pl_m = premier_kombine(tam, havuz, detay, ana, temiz_ if detay is not None else (lambda m, s: True))
             if detay is not None and not ARG_KLASOR_TEST():
-                print(f"Premier Lig kombinesi: {pl_m} maç, 1.70 üstü {pl_n} aday; " + (
+                print(f"Premier Lig kombinesi: {pl_m} maç, {PL_ALT:.2f} üstü {pl_n} aday; " + (
                     f"oran {pl_[1]:.2f}, tutma %{100 * math.exp(pl_[0]):.1f}, 100 TL'den {100 * math.exp(pl_[0]) * pl_[1]:.0f}, "
                     f"ana kuponla ortak: {PL_DURUM['ortak']}; " + " | ".join(
                         f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {s[1]:.2f} %{100 * s[2]:.0f}" for m, s in pl_[2]) if pl_ else "kurulamadı"))
@@ -9798,13 +9799,13 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
 
 def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
     """Kullanıcı isteği (24.12): "Premier Lig sevdiğim lig, düşük oran veriyor; daha güzel oranlarla kombine versin". Düşük
-    oranlı (1.70 altı) bahis girmez; 5 orana 2-3 maçla çıkılır. Süzgeçler öbür kuponlarla aynıdır (çizgiden uzak, fiyatı
+    oranlı (1.40 altı) bahis girmez (önce 1.70'ti; aynı gün kullanıcı "1.40 ve üstü olsun" dedi); 5 orana 2-4 maçla çıkılır. Süzgeçler öbür kuponlarla aynıdır (çizgiden uzak, fiyatı
     İddaa ortalamasından iyi, maç önü yorumlarıyla çelişmeyen). Önce ana kuponda olmayan maçlardan; olmazsa ana kuponla ortak
     maç kullanılır ve sayfada yazılır. Tutması %12'nin altındaysa gösterilmez. Döner: (kupon, ortak mı, aday sayısı, maç sayısı)."""
     e0 = [(m, sec) for m, sec in tam if m["Div"] == "E0"]
-    aday = {mac_no(m): (m, {s[0]: s for s in sec if s[1] >= 1.70}) for m, sec in havuz if m["Div"] == "E0"}
+    aday = {mac_no(m): (m, {s[0]: s for s in sec if s[1] >= PL_ALT}) for m, sec in havuz if m["Div"] == "E0"}
     if detay is not None:
-        for m, v in fiyatli_adaylar(e0, detay, 0.25, 0.60, 1.70, 4.5, 0.84, 3):
+        for m, v in fiyatli_adaylar(e0, detay, 0.25, 0.72, PL_ALT, 4.5, 0.84, 4):
             for s in v:
                 if kural(m, s):
                     aday.setdefault(mac_no(m), (m, {}))[1].setdefault(s[0], s)
@@ -9812,10 +9813,10 @@ def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
     ana_ = {mac_no(m) for m, _ in ana[2]} if ana else set()
     for ortak, h in ((False, [x for x in maclar if mac_no(x[0]) not in ana_]), (True, maclar)):
         en = None
-        for n in (2, 3):
+        for n in (2, 3, 4):
             if len(h) < n:
                 continue
-            k = kupon_kur(h, 5, 10, 1.70, 4.5, n, n, p_min=0.25)
+            k = kupon_kur(h, 5, 10, PL_ALT, 4.5, n, n, p_min=0.25)
             if k and len(k[2]) == n and (not en or k[0] > en[0] + 1e-9):
                 en = k
         if en and math.exp(en[0]) >= 0.12:
@@ -19242,7 +19243,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612241027"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612241053"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
