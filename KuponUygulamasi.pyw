@@ -8511,6 +8511,14 @@ def tablo(baslik, kupon, detay):
         siklik = (f"<p class='fis-not'><small>Her bahis tek başına en az %70 tutuyor; sayılan bahislerde çizgi "
                   "beklenenden belirgin uzak; derbi ve rotasyon riski olan maç yok; yorumcular ters demiyor. Bu kupon "
                   f"yaklaşık <b>10 denemede {10 * p:.0f}</b> tutar.</small></p>") + siklik
+    if baslik in (KARMA_BASLIK, KARMA2_BASLIK):
+        siklik = (f"<p class='fis-not'><small>Bütün liglerden, her bacağı ayrı ligden ve ayrı türden: yaklaşık <b>{1 / p:.0f} denemede 1</b> tutar."
+                  + (" Öbür kuponlarla ortak bahsi var; ikisi birlikte yatabilir, <b>birini seç</b>." if KARMA_NOT.get(baslik) else "")
+                  + "</small></p>" + (("<details><summary><small>Neden 1.20'lik bahislerle 5 orana çıkmıyoruz?</small></summary><p><small>31.390 maçla "
+                     "ölçüldü. 5.5 oranlı kuponun tutma ihtimali, bacak oranına göre:</small></p><ul>" + "".join(
+                         f"<li><small>{a_} oranlı {n_} maç: <b>%{t_:.1f}</b></small></li>" for a_, n_, t_ in ORTA_ORAN)
+                     + "</ul><p><small>İddaa her maçta pay kestiği için çok maçlı düşük oran en kötüsü. Hepsi uzun vadede yine kaybettirir; bu tablo "
+                     "yalnız hangisinin daha sık tuttuğunu gösterir.</small></p></details>") if baslik == KARMA_BASLIK else "")) + siklik
     if baslik == PL_BASLIK:
         siklik = (f"<p class='fis-not'><small>Oranı yüksek olduğu için riski de yüksek: yaklaşık <b>{1 / p:.0f} denemede 1</b> tutar."
                   + (" Ana kuponla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if PL_DURUM["ortak"] else "")
@@ -9224,9 +9232,9 @@ DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3
 DENGELI2_BASLIK = "Dengeli kupon 2: başka maçlarla 2.5-3.5 oran (hedef: 3 denemede 1)"
 TEK_BASLIK = "Tek maç, 5 oran: tek bahisle 4.7-6.5 oran (hedef: 6 denemede 1)"
 TEK2_BASLIK = "Tek maç, 5 oran 2: başka maç, tek bahisle 4.7-6.5 oran"
-PL_BASLIK = "Premier Lig kombinesi: yalnız Premier Lig, her bahis 1.40 ve üstü, toplam 5-10 oran"
+PL_BASLIK = "Premier Lig kombinesi: yalnız Premier Lig maçları, toplam 5-10 oran"
 PL_DURUM = {"ortak": False}
-PL_ALT = 1.40  # bacak başına en düşük oran
+PL_ALT = 1.25  # yalnız kuponu kalabalıklaştıran çok düşük oranlar dışarıda; oranı kural değil, tutma ihtimali seçer
 YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
@@ -9674,6 +9682,12 @@ def kupon_listesi(havuz, detay=None):
     for _, k in az:
         kaydet(k)
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
+    if detay is not None:
+        KARMA_HAVUZ.append((ana_havuz, set(kullanilan), {n_: list(v) for n_, v in secilen.items()}))
+        if not ARG_KLASOR_TEST():
+            bacak_ = [(b_, s_) for b_, k_ in (("rahat", rahat), ("dengeli", dengeli), ("dengeli2", dengeli2), ("ana", ana), ("ikinci", ikinci), ("PL", pl_),
+                      ("yüksek", saglam), *[("az", k) for _, k in az], *[("iddaa", k) for _, k in iddaa_]) for _, s_ in (k_[2] if k_ else [])]
+            print("Bacak oranları: " + ", ".join(f"{b_} {s_[1]:.2f} {_tur_adi(s_)}" for b_, s_ in bacak_))
     if detay is not None and not ARG_KLASOR_TEST():
         try:
             yon_tanisi(tam, havuz, [("rahat", rahat), ("dengeli", dengeli), ("dengeli2", dengeli2), ("yorumcu", yorumcu_k), ("değer", deger_), ("ana", ana), ("ikinci", ikinci),
@@ -9799,7 +9813,7 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
 
 def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
     """Kullanıcı isteği (24.12): "Premier Lig sevdiğim lig, düşük oran veriyor; daha güzel oranlarla kombine versin". Düşük
-    oranlı (1.40 altı) bahis girmez (önce 1.70'ti; aynı gün kullanıcı "1.40 ve üstü olsun" dedi); 5 orana 2-4 maçla çıkılır. Süzgeçler öbür kuponlarla aynıdır (çizgiden uzak, fiyatı
+    oranlı (1.25 altı) bahis girmez (24.12 öğleden sonra: "ne dersem sadece o olacakmış gibi kodluyorsun, ortası olsun": katı sınır yerine ORTA_ORAN ölçümü); 5 orana 2-4 maçla çıkılır. Süzgeçler öbür kuponlarla aynıdır (çizgiden uzak, fiyatı
     İddaa ortalamasından iyi, maç önü yorumlarıyla çelişmeyen). Önce ana kuponda olmayan maçlardan; olmazsa ana kuponla ortak
     maç kullanılır ve sayfada yazılır. Tutması %12'nin altındaysa gösterilmez. Döner: (kupon, ortak mı, aday sayısı, maç sayısı)."""
     e0 = [(m, sec) for m, sec in tam if m["Div"] == "E0"]
@@ -9822,6 +9836,77 @@ def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
         if en and math.exp(en[0]) >= 0.12:
             return en, ortak and any(mac_no(m) in ana_ for m, _ in en[2]), sum(len(v) for _, v in maclar), len(e0)
     return None, False, sum(len(v) for _, v in maclar), len(e0)
+
+
+# 24.12 ölçümü: 31.390 maç, 182 bahis adı, İddaa fiyatıyla. 5.5 orana, bacakları hep o aralıkta olan kombineyle çıkınca tutma:
+# (bacak oranı, gereken maç, tutma %)
+ORTA_ORAN = (("1.15-1.25", 9, 3.9), ("1.25-1.35", 6, 6.1), ("1.35-1.45", 5, 7.3), ("1.45-1.60", 4, 8.5), ("1.60-1.80", 3, 10.1),
+             ("1.80-2.10", 3, 11.2), ("2.10-2.50", 2, 11.9), ("2.50-3.00", 2, 12.6))
+KARMA_BASLIK = "Karma kupon: her ligden, her türden 2-3 bahis, 5-9 oran"
+KARMA2_BASLIK = "Karma kupon 2: başka maçlarla, 5-9 oran"
+KARMA_HAVUZ = []  # her bölümün süzülmüş adayları: (havuz, kullanılan maçlar, seçilen bahisler)
+KARMA_NOT = {}
+
+
+def karma_kuponlar(havuzlar, detay, adet=2):
+    """Kullanıcı isteği (24.12): "sadece dediğimle kısıtlıyorsun; amacımız yüksek orandan daha fazla tutmasıydı, 1.20 oranla
+    tutmadığından düşük dedim; ortası olsun, her telden olsun". Bütün liglerin süzgeçten geçmiş bahisleri tek havuzda: her bacak ayrı maçtan,
+    ayrı ligden ve ayrı türden (taraf, gol, yarı, kart, korner). Oran için katı kural yok; toplam 5-9 oranda en sık tutan 2-3'lü seçilir
+    (ORTA_ORAN: çok düşük oranla çıkmak maç sayısını, İddaa'nın payını katlıyor). Önce başka kuponda olmayan maçlar; yetmezse
+    öbür kuponlardaki AYNI bahisler (ters düşmez, sayfada yazılır). Döner: [(başlık, kupon)]."""
+    KARMA_NOT.clear()
+    dolu = {n for _, k_, _ in havuzlar for n in k_}
+    secili = {}
+    for _, _, s_ in havuzlar:
+        for n, v in s_.items():
+            secili.setdefault(n, set()).update(v)
+    aday, tum = [], 0
+    for h, _, _ in havuzlar:
+        for m, sec in h:
+            n_, tur = mac_no(m), {}
+            for x in sec:
+                if not 1.25 <= x[1] <= 4.5 or x[2] < 0.22 or x[7] and (n_, x[0]) not in IDDAA or iddaa_mbs(m, x) > 3 or (n_, x[0]) in HAREKET_KOTU:
+                    continue
+                if n_ in dolu and x[0] not in secili.get(n_, ()):
+                    continue
+                tum += 1
+                tur.setdefault((_tur_adi(x), x[1] >= 1.9), []).append(x)
+            for (t_, _), v in tur.items():  # maç × tür × oran yarısı başına fiyatı en iyi bahis
+                x = max(v, key=lambda x: x[2] * x[1])
+                aday.append((x[2] * x[1], x[2], x[1], n_, m["Div"], t_, iddaa_mbs(m, x), m, x))
+    aday.sort(key=lambda a_: -a_[0])
+    sonuc, giden = [], set()
+    for i_ in range(adet):
+        en = None
+        for ortak in (False, True):
+            v = [a_ for a_ in aday if a_[3] not in giden and (ortak or a_[3] not in dolu)][:90]
+            for n in (2, 3):
+                for c in itertools.combinations(v, n):
+                    o = math.prod(x[2] for x in c)
+                    if not 5 <= o <= 9 or max(x[6] for x in c) > n:
+                        continue
+                    p_ = math.prod(x[1] for x in c)
+                    if en and p_ <= en[0] or len({x[3] for x in c}) < n or len({x[4] for x in c}) < n or len({x[5] for x in c}) < n:
+                        continue
+                    en = (p_, o, c, ortak and any(x[3] in dolu for x in c))
+            if en and en[0] >= 0.14:
+                break
+        if not en or en[0] < (0.13 if i_ == 0 else 0.14):
+            break
+        k = es_isim((math.log(en[0]), en[1], [(x[7], x[8]) for x in en[2]]))
+        giden |= {x[3] for x in en[2]}
+        b = (KARMA_BASLIK, KARMA2_BASLIK)[i_]
+        KARMA_NOT[b] = en[3]
+        for m, x in k[2]:
+            SECILEN.setdefault((mac_no(m), m.get("Date")), []).append(x[0])
+        sonuc.append((b, k))
+        if not ARG_KLASOR_TEST():
+            print(f"{b.split(':')[0]}: {tum} aday bahis, {len({a_[3] for a_ in aday})} maç; oran {k[1]:.2f}, tutma %{100 * en[0]:.1f}, 100 TL'den "
+                  f"{100 * en[0] * k[1]:.0f}, öbür kuponlarla ortak: {en[3]}; " + " | ".join(
+                      f"{LIGLER.get(m['Div'], m['Div'])} {m['HomeTeam']}-{m['AwayTeam']} [{_tur_adi(x)}] {x[0]} {x[1]:.2f} %{100 * x[2]:.0f}" for m, x in k[2]))
+    if not sonuc and not ARG_KLASOR_TEST():
+        print(f"Karma kupon kurulamadı: {tum} aday bahis, {len({a_[3] for a_ in aday})} maç")
+    return sonuc
 
 
 def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
@@ -19037,6 +19122,7 @@ def calistir(a):
     except Exception as h:
         print(f"Oran hareketi süzgeci kurulamadı: {type(h).__name__}: {h}")
     govde, kayit, ozet = "", [], Counter()
+    KARMA_HAVUZ.clear()
     for baslik, ligler in (("Süper Lig + 5 Büyük Lig", BUYUK), ("Avrupa Kupaları", AVRUPA), ("Diğer Ligler", None)):
         bolum = [x for x in havuz if (x[0]["Div"] in ligler if ligler else x[0]["Div"] not in BUYUK + AVRUPA)]
         ozet[baslik] = len(bolum)
@@ -19095,6 +19181,13 @@ def calistir(a):
         if ligler == AVRUPA:
             govde += avrupa_istatistik(bolum, ham)
         govde += mantik_bolumu(bolum, ham, detay)
+    try:
+        karma_ = karma_kuponlar(KARMA_HAVUZ, detay) if IDDAA else []
+        kayit.extend((f"Bütün ligler · {b_}", k_) for b_, k_ in karma_)
+        if karma_:
+            govde = "<h3>Bütün ligler</h3>" + "".join(tablo(b_, k_, detay) for b_, k_ in karma_) + govde
+    except Exception as h:
+        print(f"Karma kupon kurulamadı: {type(h).__name__}: {h}")
     gunluk_kaydet(havuz, kayit, simdi, a.klasor)
     try:
         mac_arsivi_kaydet(havuz, detay, ham, kayit, simdi, a.klasor)
@@ -19243,7 +19336,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612241053"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612241142"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
