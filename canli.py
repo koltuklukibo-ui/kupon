@@ -14,6 +14,8 @@ import itertools
 import json
 import math
 import os
+import re
+import sys
 import time
 import unicodedata
 import urllib.request
@@ -380,6 +382,72 @@ def kadro_gecmisi(durum, kid, kd, adlar):
         if len(once) == len(v):
             v.append([kid, k["ilk"], round(time.time())])
             del v[:-15]
+
+
+# 24.12 (kullanıcı: "Türkiye'nin kupa maçları da bildirimde olsun"): maçlar izleniyordu ama "kadro kalitesi bilinmiyor" diye hepsi
+# eleniyordu. İddaa ilk 11'i veriyor; takımın as 11'i ise ESPN'de: her oyuncunun bu sezon ligde kaç maça ilk 11 başladığı.
+KUPA_LIG = ((r"türkiye|turkiye|ziraat", "tur.1"), (r"ingiltere|\bfa cup|carabao|efl", "eng.1"), (r"ispanya|kral", "esp.1"),
+            (r"italya|coppa", "ita.1"), (r"almanya|dfb|pokal", "ger.1"), (r"fransa", "fra.1"), (r"hollanda", "ned.1"), (r"portekiz", "por.1"))
+
+
+def as_kadro(durum, ad, lig):
+    """Takımın bu sezon ligde ilk 11 başlama sayıları: {"ilk": [(ad kodları, başlama)], "mac": n} ya da None (o ligde değil)."""
+    kod = next((k for r_, k in KUPA_LIG if re.search(r_, lig or "", re.I)), None)
+    if not kod:
+        return None
+    g = durum.setdefault("espn_as", {})
+    x = g.get(f"{kod}|{ad}")
+    if x and time.time() - x["t"] < (3 * 86400 if x["v"] else 6 * 3600):
+        return x["v"]
+    v = None
+    t_ = g.get(f"_{kod}")
+    if not t_ or time.time() - t_["t"] > 7 * 86400:
+        j = u._espn_al(kod, "teams")
+        tl = [y.get("team") or {} for s_ in j.get("sports") or [] for l_ in s_.get("leagues") or [] for y in l_.get("teams") or []]
+        t_ = g[f"_{kod}"] = {"t": time.time(), "v": [[str(y.get("id") or ""), y.get("displayName") or "", y.get("shortDisplayName") or ""] for y in tl]}
+    tid = next((y[0] for kesin in (True, False) for y in t_["v"] if any(n_ and u._ayni_takim(n_, ad, kesin) for n_ in y[1:])), None)
+    if tid:
+        ps = u.espn_kadro(kod, tid, {})
+        ilk = sorted(([ad_kodlari(p_["ad"]), p_["mac"] - p_["yedek"]] for p_ in ps if p_["ad"]), key=lambda p_: -p_[1])
+        mac = round(sum(n_ for _, n_ in ilk) / 11)
+        if mac >= 4 and len(ilk) >= 14:
+            v = {"ilk": ilk, "mac": mac}
+    g[f"{kod}|{ad}"] = {"t": time.time(), "v": v}
+    return v
+
+
+def turlar_yaz(durum, ad):
+    """Aynı satır nöbette bir kez yazılsın."""
+    if ad in _YAZILAN:
+        return False
+    _YAZILAN.add(ad)
+    return True
+
+
+_YAZILAN = set()
+
+
+def as_kadro_isle(durum, kd, adlar, lig):
+    """k["bilinen"] = (sahadaki as oyuncu, maç). As 11 = ligde en çok ilk 11 başlayan 11 oyuncu. İlk 11'in en az 7'si ESPN kadrosunda
+    bulunamazsa (ad uyuşmazlığı) bilinmiyor sayılır: yanlış "yedek" damgası vurulmaz."""
+    for k, ad in zip(kd, adlar):
+        if k.get("bilinen"):
+            continue
+        try:
+            a_ = as_kadro(durum, ad, lig)
+        except Exception as h_:
+            print(f"As kadro alınamadı ({ad}): {type(h_).__name__}: {str(h_)[:80]}")
+            continue
+        if not a_:
+            continue
+        yer = {}
+        for i, (kodlar, _) in enumerate(a_["ilk"]):
+            for c in kodlar:
+                yer.setdefault(c, i)
+        i_ = [min((yer[c] for c in ad_kodlari(n_) if c in yer), default=None) for n_ in k["ilk"]]
+        k["espn"] = sum(x is not None for x in i_)
+        if k["espn"] >= 7:
+            k["bilinen"] = (sum(x is not None and x < 11 for x in i_), a_["mac"])
 
 
 def yedek_agirlikli(k):
@@ -1047,10 +1115,13 @@ def dongu(durum, simdi, konu):
         lh, la = lb
         kupa = u.kupa_mi(bilgi.get("lig") or "")
         kart_var = all("rc" in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
+        lig_ = bilgi.get("lig") or ""
         try:
             kd = kadro_oku(kid, mp)
             if kd:
                 kadro_gecmisi(durum, kid, kd, (e.get("hn"), e.get("an")))
+                if kupa:
+                    as_kadro_isle(durum, kd, (e.get("hn"), e.get("an")), lig_)
         except Exception as h_:
             kd = None
             print(f"Kadro okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
@@ -1084,6 +1155,9 @@ def dongu(durum, simdi, konu):
         # kupa maçı (kullanıcı şartı 22.12): kadro kalitesi bilinmeden öneri yok
         if kupa and not (kd and any(k_["pay"] is not None or k_.get("bilinen") for k_ in kd)):
             sayac["kupa, kadro kalitesi bilinmiyor"] += 1
+            if turlar_yaz(durum, f"kupa|{kid}"):
+                print(f"Kupa maçı elendi, kadro kalitesi bilinmiyor: {e.get('hn')} - {e.get('an')} ({lig_}); ilk 11 {'var' if kd else 'yok'}"
+                      + (f", ESPN'de bulunan {[k_.get('espn') for k_ in kd]}" if kd else ""))
             say("kadrosuz", kid)
             continue
         rotasyon = [yedek_agirlikli(k_) for k_ in (kd or ({}, {}))]
@@ -1091,6 +1165,8 @@ def dongu(durum, simdi, konu):
             sayac["oran kadrodan önce"] += 1
             continue  # maç öncesi oran ilk 11'ler açıklanmadan alınmış: yedek ağırlıklı takımın gücü bilinmiyor
         say("bakilan", kid)
+        if kupa and turlar_yaz(durum, f"kupa+|{kid}"):
+            print(f"Kupa maçı değerlendiriliyor: {e.get('hn')} - {e.get('an')} ({lig_}); {kadro_yazisi(kd, e.get('hn'), e.get('an'))[:260]}")
         baglam = {"kd": kd, "sh": sh, "bt": bt, "lb": lb, "gidis": gidis, "kirmizi": (kh, ka), "skor": (h, a), "dk": dk}
         # son 10 dakikanın baskısı (etkisi arşivde ölçülemedi; en çok ±%10) ve maç defterindeki dakika profili
         ev_, dep_ = e.get("hn"), e.get("an")
@@ -1610,5 +1686,40 @@ def main():
                       for a, (n, t, e, d) in k.items() if n) )
 
 
+def kadro_dene():
+    """Elle sınama: bugünkü Türkiye Kupası maçlarında ilk 11 ve as kadro karşılaştırması (hiçbir şey göndermez, kaydetmez)."""
+    durum = {}
+    mac = []
+
+    def gez(o):
+        if isinstance(o, dict) and o.get("homeTeam") and o.get("eventId"):
+            mac.append(o)
+        elif isinstance(o, (dict, list)):
+            for y in (o.values() if isinstance(o, dict) else o):
+                gez(y)
+    gez(al(SKOR))
+    for o in mac:
+        if o.get("ci") != 1983:  # İddaa'nın Türkiye Kupası numarası (24.12.2026)
+            continue
+        ad = (o["homeTeam"], o["awayTeam"])
+        for t in ad:
+            try:
+                a_ = as_kadro(durum, t, "Türkiye Kupası")
+                print(t, "->", "ESPN'de yok" if not a_ else f"{a_['mac']} maç, as 11: " + ", ".join(f"{k[0]} {n_}" for k, n_ in a_["ilk"][:11]))
+            except Exception as h_:
+                print(t, "hata", type(h_).__name__, str(h_)[:120])
+        kd = kadro_oku(str(o["eventId"]), None)
+        if kd:
+            as_kadro_isle(durum, kd, ad, "Türkiye Kupası")
+            print("  ", " - ".join(ad), [(k.get("espn"), k.get("bilinen"), k["pay"], yedek_agirlikli(k)) for k in kd], kadro_yazisi(kd, *ad))
+            for k, t in zip(kd, ad):
+                print("    ", t, k["ilk"])
+        else:
+            print("  ", " - ".join(ad), "ilk 11 yok")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["kadro-dene"]:
+        kadro_dene()
+    else:
+        main()

@@ -1,0 +1,12 @@
+name: Deneme (yalnız okur)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 canli.py kadro-dene
