@@ -70,9 +70,20 @@ def adil(oranlar):
 def beklenti(on):
     """Maç öncesi İddaa oranlarından (maç sonucu + alt/üst) beklenen goller (ev, dep)."""
     ms, au = on.get("ms"), on.get("au") or {}
-    if not ms or len(ms) != 3 or min(ms) <= 1.0:
+    if not ms or len(ms) != 3:
         return None
-    p1, _, p2 = adil(ms)
+    # 24.12 (Trabzonspor - Sebat, Beşiktaş - Eskişehir): çok dengesiz kupa maçında İddaa galibiyete 1.00 yazıyor, oran ihtimal taşımıyor.
+    # Güç o zaman handikaptan çıkar: (h:0) handikapla kazanma - kaybetme ihtimali farkı
+    kay = 0
+    if min(ms) <= 1.02:
+        hc = {k: v for k, v in (on.get("hc") or {}).items() if min(v) > 1.05}
+        if not hc or not au:
+            return None
+        kay = min(hc, key=lambda k: abs(hc[k][0] - hc[k][2]))
+        p1, _, p2 = adil(hc[kay])
+        kay = int(float(kay))
+    else:
+        p1, _, p2 = adil(ms)
     toplam = 2.6
     if au:
         cz = min(au, key=lambda s: abs(float(s) - 2.5))
@@ -80,7 +91,7 @@ def beklenti(on):
         if alt > 1.0 and ust > 1.0:
             p_alt = adil([alt, ust])[0]
             sinir = math.floor(float(cz))
-            lo, hi = 0.3, 7.0
+            lo, hi = 0.3, 9.0
             for _ in range(40):  # P(toplam ≤ sınır) = p_alt olacak toplam beklenti
                 orta = (lo + hi) / 2
                 if sum(pois(k, orta) for k in range(sinir + 1)) > p_alt:
@@ -92,7 +103,7 @@ def beklenti(on):
     for _ in range(40):  # iki takımın kazanma ihtimali arasındaki fark oranlarınkiyle aynı olacak gol farkı
         d = (lo + hi) / 2
         lh, la = max(0.05, (toplam + d) / 2), max(0.05, (toplam - d) / 2)
-        pk = sum(pois(i, lh) * pois(j, la) * ((i > j) - (i < j)) for i in range(11) for j in range(11))
+        pk = sum(pois(i, lh) * pois(j, la) * ((i + kay > j) - (i + kay < j)) for i in range(16 if kay else 11) for j in range(16 if kay else 11))
         if pk < p1 - p2:
             lo = d
         else:
@@ -566,6 +577,16 @@ def on_mac_topla(durum, simdi):
                 x["ms"] = [o["1"], o["0"], o["2"]]
             elif kod == "2_101" and m.get("sov") and o.get("Alt") and o.get("Üst"):
                 x["au"][str(m["sov"])] = [o["Alt"], o["Üst"]]
+            elif kod == "2_100" and m.get("sov") and all(o.get(k) for k in ("1", "0", "2")):
+                x.setdefault("hc", {})[str(m["sov"])] = [o["1"], o["0"], o["2"]]
+        if x.get("ms") and min(x["ms"]) <= 1.02 and not x["au"] and e["d"] <= simdi.timestamp() + 4 * 3600:
+            try:  # alt/üst çizgisi bu maçlarda listede yok, maç sayfasında var
+                for m in (al(f"{SITE}/event/{e['i']}").get("data") or {}).get("m") or []:
+                    o = {str(y.get("n")): y.get("odd") for y in m.get("o") or []}
+                    if f"{m.get('t')}_{m.get('st')}" == "2_101" and m.get("sov") and o.get("Alt") and o.get("Üst"):
+                        x["au"][str(m["sov"])] = [o["Alt"], o["Üst"]]
+            except Exception as h_:
+                print(f"Maç sayfası okunamadı ({x['ad']}): {type(h_).__name__}")
         if x.get("ms"):
             on[str(e["i"])] = x
     sinir = simdi.timestamp() - 2 * 86400
