@@ -10,3 +10,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 canli.py kadro-dene
+      - name: ESPN Türkiye Kupası
+        run: |
+          python3 - <<'P'
+          import json, urllib.request
+          def al(u):
+              r = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (kupon-uygulamasi; kisisel)"})
+              return json.loads(urllib.request.urlopen(r, timeout=25).read())
+          for k in ("tur.turkish_cup", "tur.cup", "tur.2"):
+              try:
+                  j = al(f"https://site.api.espn.com/apis/site/v2/sports/soccer/{k}/scoreboard?dates=20261224")
+              except Exception as h:
+                  print(k, type(h).__name__, str(h)[:80]); continue
+              ev = j.get("events") or []
+              print(k, (j.get("leagues") or [{}])[0].get("name"), len(ev))
+              for y in ev:
+                  s = al(f"https://site.api.espn.com/apis/site/v2/sports/soccer/{k}/summary?event={y['id']}")
+                  print("  ", y["id"], y.get("name"), [(ro.get("team", {}).get("displayName"), sum(bool(p.get("starter")) for p in ro.get("roster") or []), len(ro.get("roster") or [])) for ro in s.get("rosters") or []])
+          P
