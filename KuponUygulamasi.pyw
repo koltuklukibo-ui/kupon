@@ -5286,6 +5286,7 @@ def resmi_hakemler(gelecek, kod, klasor, bugun=None):
     v, hata = {}, HAKEM_BILGI["hata"]
 
     def isle(liste, ligler, kaynak):
+        liste = [tuple("MK Dons" if x == "Milton Keynes Dons" else x for x in y) for y in liste]
         for m in gelecek:
             if m["Div"] in ligler and mac_no(m) not in v:
                 h = next((h for e_, d_, h in liste if _ayni_takim(e_, m["HomeTeam"]) and _ayni_takim(d_, m["AwayTeam"])), None)
@@ -19241,7 +19242,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612241020"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612241027"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
