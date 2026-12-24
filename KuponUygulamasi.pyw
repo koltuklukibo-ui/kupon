@@ -4272,7 +4272,8 @@ def hakem_anahtari(ad):
     """“M Oliver” ile “Michael Oliver” aynı hakem sayılır: adın baş harfi + soyadı."""
     s = unicodedata.normalize("NFKD", str(ad).translate(_ELO_HARF).replace("ı", "i").replace("İ", "I"))
     w = re.findall(r"[a-z]+", s.encode("ascii", "ignore").decode().lower())
-    return f"{w[0][0]} {w[-1]}" if len(w) >= 2 else (w[0] if w else "")
+    k = f"{w[0][0]} {w[-1]}" if len(w) >= 2 else (w[0] if w else "")
+    return {"b madley": "r madley"}.get(k, k)  # Bobby (Robert) Madley: iki kaynak iki ayrı ad yazıyor
 
 
 def _ayni_takim(a, b, kesin=False):
@@ -5229,6 +5230,91 @@ def hakem_kayitlari(gelecek, ham, kod, klasor):
     return kayit
 
 
+# Kullanıcı itirazı (24.12): "hakem verileri nasıl hâlâ yok". football-data.co.uk hakemi genelde maçtan bir gün önce yazıyor;
+# resmi siteler 4-9 gün önce açıklıyor: Premier Lig'in haber servisi (maç numarasıyla) ve EFL'nin atama sayfaları.
+PL_HABER = ("https://api.premierleague.com/content/premierleague/en?contentTypes=TEXT&offset=0&limit=20"
+            "&onlyRestrictedContent=false&tagNames=franchise%3Areferees&detail=DETAILED")
+PL_HAFTA = ("https://sdp-prem-prod.premier-league-prod.pulselive.com/api/v1/competitions/8/seasons/{}/matchweeks/{}/matches?_limit=20")
+EFL_HARITA = "https://www.efl.com/sitemap.xml"
+_AYLAR_EN = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+
+def _pl_atamalari(haber, hafta_al, bugun):
+    """Premier Lig atama yazıları -> [(ev, dep, hakem)]. Yazıda her maç, numarasıyla (data-match-reference) hakemin hemen önünde."""
+    v = []
+    for x in (haber or {}).get("content") or []:
+        t = re.search(r"Matchweek (\d+)", str(x.get("title") or ""))
+        try:
+            g = date.fromisoformat(str(x.get("date") or x.get("publishFrom") or "")[:10])
+        except ValueError:
+            continue
+        govde = str(x.get("body") or "")
+        if not t or "data-match-reference" not in govde or not timedelta(days=-3) <= bugun - g <= timedelta(days=16):
+            continue
+        maclar = {str(m.get("matchId")): ((m.get("homeTeam") or {}).get("name") or "", (m.get("awayTeam") or {}).get("name") or "")
+                  for m in (hafta_al(int(t.group(1))) or {}).get("data") or []}
+        for no, ic in re.findall(r'data-match-reference="(\d+)"(.*?)(?=data-match-reference=|$)', govde, re.S):
+            h = re.search(r"Referee\s*:?\s*:?\s*([^.:(]+)", " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"^[^<]*>", "", ic))).split()))
+            if h and maclar.get(no, ("",))[0]:
+                v.append(maclar[no] + (h.group(1).strip(),))
+    return v
+
+
+def _efl_atamalari(sayfa):
+    """EFL atama sayfası (Championship, League One, League Two) -> [(ev, dep, hakem)]."""
+    t = re.sub(r"\\u003[Cc]", "<", re.sub(r"\\u003[Ee]", ">", sayfa)).replace("\\n", "\n").replace("\\u002F", "/").replace("\\/", "/")
+    t = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>|</(?:p|h\d|div|li)>", "\n", t)))
+    satir = [" ".join(x.split()) for x in t.split("\n")]
+    satir = [x for x in satir if x]
+    v = []
+    for i, x in enumerate(satir):
+        m = re.search(r"^([A-Z][\w'’&.\- ]{2,40}?) vs? ([A-Z][\w'’&.\- ]{2,40}?) \(\d\d?[:.]\d\d\)", x)
+        if not m:
+            continue
+        ara = x[m.end():] + "\n" + "\n".join(satir[i + 1:i + 3])
+        h = re.search(r"(?<!Assistant )Referee ?: ?([A-Z][\w'’.\- ]+?)(?= Assistant|\n|$)", ara)
+        if h:
+            v.append((m.group(1), m.group(2), h.group(1).strip()))
+    return v
+
+
+def resmi_hakemler(gelecek, kod, klasor, bugun=None):
+    """{maç numarası: (hakem, kaynak)}: İngiltere'nin dört ligi, resmi atama listelerinden."""
+    bugun = bugun or datetime.now(TR).date()
+    if klasor and not (Path(klasor) / "pl_hakem.json").exists() and not (Path(klasor) / "efl_harita.xml").exists():
+        return {}
+    v, hata = {}, HAKEM_BILGI["hata"]
+
+    def isle(liste, ligler, kaynak):
+        for m in gelecek:
+            if m["Div"] in ligler and mac_no(m) not in v:
+                h = next((h for e_, d_, h in liste if _ayni_takim(e_, m["HomeTeam"]) and _ayni_takim(d_, m["AwayTeam"])), None)
+                if h:
+                    v[mac_no(m)] = (h, kaynak)
+
+    if any(m["Div"] == "E0" for m in gelecek):
+        try:
+            hafta_al = lambda n: json.loads(_hakem_indir(PL_HAFTA.format(2000 + int(kod[:2]), n), klasor, f"pl_hafta_{n}.json"))
+            isle(_pl_atamalari(json.loads(_hakem_indir(PL_HABER, klasor, "pl_hakem.json")), hafta_al, bugun), ("E0",), "premierleague.com")
+        except Exception as h:
+            hata.append(f"Premier Lig resmi hakem listesi: {type(h).__name__}: {str(h)[:100]}")
+    if any(m["Div"] in ("E1", "E2", "E3") for m in gelecek):
+        try:
+            harita = _hakem_indir(EFL_HARITA, klasor, "efl_harita.xml").decode("utf-8", "ignore")
+            yazi = {}
+            for u, y, a, g in re.findall(r"<loc>([^<]*/news/(\d{4})/([a-z]+)/(\d\d?)/[^<]*referee-appoint[^<]*)</loc>", harita):
+                if a in _AYLAR_EN and not re.search(r"trophy|cup", u):
+                    t_ = date(int(y), _AYLAR_EN.index(a) + 1, int(g))
+                    if timedelta(0) <= bugun - t_ <= timedelta(days=16):
+                        yazi[u] = t_
+            for i, u in enumerate(sorted(yazi, key=lambda u: yazi[u], reverse=True)[:4]):  # en yeni yazı önce
+                isle(_efl_atamalari(_hakem_indir(u.replace("https://efl.com", "https://www.efl.com"), klasor, f"efl_{i}.html").decode("utf-8", "ignore")),
+                     ("E1", "E2", "E3"), "efl.com")
+        except Exception as h:
+            hata.append(f"EFL resmi hakem listesi: {type(h).__name__}: {str(h)[:100]}")
+    return v
+
+
 def hakem_ortalamalari(kayit, ham):
     """Lig -> bu sezon maç başına sarı kart (hakem kaynağının kendi sayımı; azsa bizim maç verimiz)."""
     ort = {}
@@ -5276,7 +5362,9 @@ def hakem_ekle(gelecek, ham, kod, klasor):
     UEFA_YAKIN.clear()
     kayit = hakem_kayitlari(gelecek, ham, kod, klasor)
     HAKEM_BILGI["kayit"] = kayit
-    if not kayit:
+    resmi = resmi_hakemler(gelecek, kod, klasor)
+    HAKEM_BILGI["resmi"] = dict(Counter(k for _, k in resmi.values()))
+    if not kayit and not resmi:
         return 0
     ort = hakem_ortalamalari(kayit, ham)
     sinama = hakem_sinamasi(kayit, ort)
@@ -5297,9 +5385,11 @@ def hakem_ekle(gelecek, ham, kod, klasor):
     bulunan = 0
     for m in gelecek:
         l, g = m["Div"], tarih(m["Date"])
-        if l == "T1" or l not in kayit or not g:
+        if l == "T1" or not g:
             continue
-        k = _mac_bul(kayit[l], m["HomeTeam"], m["AwayTeam"], g, lambda k: (k["tarih"], k["ev"], k["dep"]))
+        r_ = resmi.get(mac_no(m))
+        k = {"hakem": r_[0], "kaynak": r_[1]} if r_ else l in kayit and _mac_bul(
+            kayit[l], m["HomeTeam"], m["AwayTeam"], g, lambda k: (k["tarih"], k["ev"], k["dep"]))
         if not k:
             continue
         v = gecmis.get(hakem_anahtari(k["hakem"]), [])
@@ -18589,6 +18679,11 @@ def calistir(a):
                      if fd_ else "")
                   + (f"; sezon içi sınama (hakemli tahmin - lig ortalaması, + iyi): {sin_}" if sin_ else "")
                   + (f"; sorun: {' | '.join(HAKEM_BILGI['hata'][:3])}" if HAKEM_BILGI["hata"] else ""))
+            ing_ = [m for m in gelecek if m["Div"] in ("E0", "E1", "E2", "E3")]
+            if ing_:
+                bos_ = [f"{m['Div']} {m['HomeTeam']}-{m['AwayTeam']} {m['Date'][:5]}" for m in ing_ if not m.get("hakem")]
+                print(f"Resmi hakem listesi (İngiltere): {len(ing_)} maçın {len(ing_) - len(bos_)} tanesinin hakemi var; kaynak "
+                      f"{HAKEM_BILGI.get('resmi')}; hakemsiz: {', '.join(bos_[:12]) or 'yok'}")
         if not a.klasor and fd_anahtari():
             print("football-data.org anahtarı (hakemler): " + fd_denetle(fd_anahtari(), kod, ham))
     except Exception as h:
@@ -19146,7 +19241,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612241011"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612241020"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
