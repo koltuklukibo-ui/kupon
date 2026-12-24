@@ -6487,6 +6487,13 @@ def sadelestir(secenekler):
     return list({id(s): s for _, s in en.values()}.values())
 
 
+def orta_ceza(o):
+    """24.12 (kullanıcı: "1.20 düşük, ortası olsun"): 2.5+ oranlı kuponlarda 1.40 altı ve 3.00 üstü bacak küçük bir ceza alır (1.20'de %6, 4.00'te
+    %4). Katı sınır değil: uç oranlı kupon ancak ortadakinden belirgin daha sık tutuyorsa seçilir. İki yapının ölçülen tutması zaten hemen hemen
+    aynı (1.24 × 4.08 ile 2.2 × 2.3); uçta ihtimal hatası daha pahalı. Sayfada gösterilen ihtimali değiştirmez."""
+    return 0.30 * max(0.0, 1.40 - o) + 0.04 * max(0.0, min(o, 6.0) - 3.0)
+
+
 def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None):
     """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır).
     p_min: her bahsin en az bu ihtimalle tutması gerekir (5+ oranlı kuponlarda %50: hiçbir bahis kupona yalnızca
@@ -6526,7 +6533,8 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 anahtar = (k + 1, round(math.log(t) * 40), yeni_sayac)
                 # değer: tutma ihtimali yerine beklenen dönüş (ihtimal × oran): oranı gerçek ihtimalinden cömert
                 # bahisler ve az maç seçilir (her maç payı yeniden keser)
-                skor = lp + math.log(p) + (math.log(o) if deger else 0) - CEZA.get((mac_no(m), secenek[0]), 0)
+                skor = lp + math.log(p) + (math.log(o) if deger else 0) - CEZA.get((mac_no(m), secenek[0]), 0) - (
+                    orta_ceza(o) if alt >= 2.4 else 0)
                 if anahtar not in yeni or skor > yeni[anahtar][0]:
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
@@ -9360,9 +9368,13 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=1):
     en = None
     for n in (2, 3, 4, 5):
         k = kupon_kur(havuz, alt, ust, 1.15, 6.0, n, n, kart_sinir=kart_sinir)
-        if k and len(k[2]) == n and (not en or k[0] > en[0] + 1e-9):
+        if k and len(k[2]) == n and (not en or _denge(k, alt) > _denge(en, alt) + 1e-9):
             en = k
     return en
+
+
+def _denge(k, alt):
+    return k[0] - (sum(orta_ceza(s[1]) for _, s in k[2]) if alt >= 2.4 else 0)
 
 
 # 22.12: 114 maçlık bültenin bütün seçenekleri (maç başına 150+) olası bütün skorlarla karşılaştırıldı; kupona girebilen ve
@@ -9524,11 +9536,25 @@ def kupon_listesi(havuz, detay=None):
         n_once = sum(len(sec) for _, sec in havuz)
         # Aynı gün ikinci uyarı (Smouha - Pyramids, Maç sonucu 2): %50 üstü bahisler bu ikinci turda atlanıyordu, oysa denetim
         # onlara da bakıyor (hesabımız güncel orandan 3+ puan karamsar, tablo ya da veri çelişkisi). Süzgeç = denetim
-        temiz_ = lambda m, s: not (gerekcesiz_bahis(detay, m, s) or senaryo_karsiti(detay, m, s))
+        # 24.12: tutarlılık denetimi 3 bacakta "mantık kontrolüne takılıyor" yazdı: ihtimal sonradan güncellenince kural değişebiliyor.
+        # Kuponların bütün çelişki kuralları güncel ihtimalle de geçilmeli
+        takilan_ = Counter()
+
+        def temiz_(m, s):
+            if gerekcesiz_bahis(detay, m, s) or senaryo_karsiti(detay, m, s):
+                return False
+            try:
+                c_, u_ = mantik_kontrolu(detay, m, s)
+            except Exception:
+                return True
+            if c_:
+                takilan_[(u_ or ["?"])[0][:70]] += 1
+            return not c_
         havuz = [(m, v) for m, sec in havuz if (v := [s for s in sec if temiz_(m, s)])]
         n_cik = n_once - sum(len(sec) for _, sec in havuz)
         if n_cik and not ARG_KLASOR_TEST():
-            print(f"Mantık süzgeci (güncel ihtimalle ikinci kez): {n_cik} bahis çıkarıldı")
+            print(f"Mantık süzgeci (güncel ihtimalle ikinci kez): {n_cik} bahis çıkarıldı; nedenler: "
+                  + "; ".join(f"{k_} {v_}" for k_, v_ in takilan_.most_common(5)))
     tam = havuz
     if detay is not None:
         havuz = [(m, v) for m, sec in tam if (v := [s for s in sec if esikten_uzak(detay, m, s)])]
@@ -9587,7 +9613,7 @@ def kupon_listesi(havuz, detay=None):
     # Kullanıcı hedefi (21.12): "en azından 17'de 5-6 tutsun". İddaa'nın payıyla 5 oranlı kuponun tavanı ~%14-20;
     # 17'de 5-6 (%30-35) ancak 2.5-3.5 oranlı, 2-3 bacaklı kuponla gerçekçi: dengeli kupon bunun için
     eski_, ana = en_iyi_yapi(bos(havuz)), en_iyi_yapi(bos(ana_havuz))
-    ana = max((k_ for k_ in (ana, eski_) if k_), key=lambda k_: k_[0], default=None)  # hangisi daha sık tutarsa
+    ana = max((k_ for k_ in (ana, eski_) if k_), key=lambda k_: _denge(k_, 5), default=None)  # hangisi daha sık tutarsa
     if ana and math.exp(ana[0]) < 0.14 and detay is not None:
         # iyi günde 2 maçlı 5 oran %15-17 tutar; altı zorlama kupondur (maçı az, fiyatı kötü gün): gösterilmez
         if not ARG_KLASOR_TEST():
@@ -9831,7 +9857,7 @@ def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
             if len(h) < n:
                 continue
             k = kupon_kur(h, 5, 10, PL_ALT, 4.5, n, n, p_min=0.25)
-            if k and len(k[2]) == n and (not en or k[0] > en[0] + 1e-9):
+            if k and len(k[2]) == n and (not en or _denge(k, 5) > _denge(en, 5) + 1e-9):
                 en = k
         if en and math.exp(en[0]) >= 0.12:
             return en, ortak and any(mac_no(m) in ana_ for m, _ in en[2]), sum(len(v) for _, v in maclar), len(e0)
@@ -9886,9 +9912,10 @@ def karma_kuponlar(havuzlar, detay, adet=2):
                     if not 5 <= o <= 9 or max(x[6] for x in c) > n:
                         continue
                     p_ = math.prod(x[1] for x in c)
-                    if en and p_ <= en[0] or len({x[3] for x in c}) < n or len({x[4] for x in c}) < n or len({x[5] for x in c}) < n:
+                    puan_ = math.log(p_) - sum(orta_ceza(x[2]) for x in c)
+                    if en and puan_ <= en[4] or len({x[3] for x in c}) < n or len({x[4] for x in c}) < n or len({x[5] for x in c}) < n:
                         continue
-                    en = (p_, o, c, ortak and any(x[3] in dolu for x in c))
+                    en = (p_, o, c, ortak and any(x[3] in dolu for x in c), puan_)
             if en and en[0] >= 0.14:
                 break
         if not en or en[0] < (0.13 if i_ == 0 else 0.14):
@@ -18589,8 +18616,9 @@ def tutarlilik_denetimi(kayit, detay):
             if a_ in HAREKET_KOTU:
                 neden.append(("oran hareketi 'oynanmaz'", "oran hareketi 'oynanmaz'"))
             try:
-                if mantik_kontrolu(detay, m, s)[0]:
-                    neden.append(("mantık kontrolüne takılan", "mantık kontrolüne takılıyor"))
+                c_, u_ = mantik_kontrolu(detay, m, s)
+                if c_:
+                    neden.append(("mantık kontrolüne takılan", f"mantık kontrolüne takılıyor ({(u_ or ['?'])[0][:110]})"))
                 if not esikten_uzak(detay, m, s, **({"p_min": 0.12} if a_ in FIYATLI else {})):
                     neden.append(("çizgiye yakın", "çizgiye yakın"))
             except Exception:
@@ -19336,7 +19364,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612241142"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612241149"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
