@@ -61,9 +61,41 @@ def indir(url, klasor, deneme=1):
             time.sleep(30)  # açılışta internet henüz hazır olmayabilir
 
 
+KAYNAK_BILGI = {"yedek": [], "hata": []}
+
+
 def oku(lig, dosya, sezon, klasor, deneme=1):
+    """26.12: kaynağın güncellendiği dakikada Premier Lig, Championship, League One dosyaları alınamadı; sistem sessizce 64 yerine 18 maçla
+    kupon kurdu. Artık her başarılı dosya saklanır, alınamayan dosyanın son hali (en çok 3 günlük) kullanılır ve günlüğe yazılır."""
     url = f"{SITE}/{KLASORLER[lig]}/{dosya}_{sezon}.csv"
-    return list(csv.DictReader(io.StringIO(indir(url, klasor, deneme).decode("utf-8-sig"))))
+    if klasor:
+        return list(csv.DictReader(io.StringIO(indir(url, klasor, deneme).decode("utf-8-sig"))))
+    yedek = veri_klasoru() / "kaynak" / f"{lig}_{dosya}_{sezon}.csv.gz"
+    hata = None
+    for bekle in (0, 2, 5, 10):
+        time.sleep(bekle)
+        try:
+            ham = indir(url, klasor, 1)
+            v = list(csv.DictReader(io.StringIO(ham.decode("utf-8-sig"))))
+            if not v and yedek.exists():
+                raise ValueError("dosya boş")
+            try:
+                yedek.parent.mkdir(parents=True, exist_ok=True)
+                yedek.write_bytes(gzip.compress(ham, 6))
+            except OSError:
+                pass
+            return v
+        except Exception as h:
+            hata = h
+            if isinstance(h, urllib.error.HTTPError) and h.code == 404 and not yedek.exists():
+                raise  # bu ligin dosyası hiç olmamış
+    if yedek.exists() and time.time() - yedek.stat().st_mtime < 3 * 86400:
+        KAYNAK_BILGI["yedek"].append(f"{lig}/{dosya}")
+        return list(csv.DictReader(io.StringIO(gzip.decompress(yedek.read_bytes()).decode("utf-8-sig"))))
+    KAYNAK_BILGI["hata"].append(f"{lig}/{dosya}: {type(hata).__name__} {str(hata)[:60]}")
+    if deneme > 2:
+        return list(csv.DictReader(io.StringIO(indir(url, klasor, deneme - 2).decode("utf-8-sig"))))
+    raise hata
 
 
 def sonuclar(lig, sezon, klasor, deneme):
@@ -6494,13 +6526,59 @@ def orta_ceza(o):
     return 0.30 * max(0.0, 1.40 - o) + 0.04 * max(0.0, min(o, 6.0) - 3.0)
 
 
-def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None):
+TUR_SAYI = Counter()  # bu sayfadaki kuponlarda hangi bahis kaç kez kullanıldı
+
+
+def bahis_koku(ad):
+    """Aynı bahsin sayısı ve tarafı atılmış adı: "Korner 9.5 Alt" -> "Korner Alt", "İlk yarı sonucu 1" -> "İlk yarı sonucu"."""
+    a_ = re.sub(r"\s+", " ", re.sub(r"\(?-?\d+(?:[.:]\d+)?\)?", " ", str(ad))).strip()
+    if "daha çok gol" in a_:
+        return "Hangi yarıda daha çok gol"
+    return re.sub(r" [X12]$", "", re.sub(r"^(Ev sahibi|Deplasman) ", "Takım ", a_)) or str(ad)
+
+
+def cesit_ceza(s):
+    """26.12 (kullanıcı: "sistem gene tek bir bahis türüne yoğunlaşmış"; o gün 14 bacağın 4'ü "Karşılıklı gol Var", 4'ü "hangi yarıda daha
+    çok gol"dü): başka kuponda kullanılmış bahis her kullanım için %5, aynı aile %1.5 geriden başlar. Aynı bahis çok kupona girince
+    o günün eğilimi (az gollü gün gibi) kuponları birlikte yatırıyor. Yasak değil: belirgin daha sık tutuyorsa yine seçilir."""
+    return 0.05 * min(4, TUR_SAYI[bahis_koku(s[0])]) + 0.015 * min(6, TUR_SAYI["aile:" + _tur_adi(s)])
+
+
+def tur_say(sec):
+    for _, s in sec:
+        TUR_SAYI[bahis_koku(s[0])] += 1
+        TUR_SAYI["aile:" + _tur_adi(s)] += 1
+
+
+def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None, _derin=0):
+    """Tutması en olası kupon; içinde aynı bahis iki kez varsa (iki maça da "Karşılıklı gol Var") biri başka bahisle değiştirilir,
+    kuponun tutması %10'dan (göreli) fazla düşmüyorsa."""
+    k = _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay, p_min, deger, kart_sinir)
+    if not k or _derin >= 2 or len(k[2]) > 6:
+        return k
+    kok = Counter(bahis_koku(s[0]) for _, s in k[2])
+    tekrar = next((x for x, n in kok.items() if n > 1), None)
+    if not tekrar:
+        return k
+    en = None
+    for m_, s_ in k[2]:
+        if bahis_koku(s_[0]) != tekrar:
+            continue
+        no_ = mac_no(m_)
+        h_ = [(m, v) for m, sec in havuz if (v := [s for s in sec if bahis_koku(s[0]) != tekrar or mac_no(m) == no_])]
+        k2 = kupon_kur(h_, alt, ust, oran_min, oran_max, min_mac, max_mac, onay, p_min, deger, kart_sinir, _derin + 1)
+        if k2 and len(k2[2]) >= min(2, len(k[2])) and (not en or k2[0] > en[0]):
+            en = k2
+    return en if en and en[0] >= k[0] + math.log(0.90) else k
+
+
+def _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None):
     """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır).
     p_min: her bahsin en az bu ihtimalle tutması gerekir (5+ oranlı kuponlarda %50: hiçbir bahis kupona yalnızca
     oranı yükseltmek için girmez)."""
     if onay:
         temiz = [(m, t) for m, s in havuz if (t := [x for x in s if onayli(x)])]
-        k = temiz and kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir)
+        k = temiz and _kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir)
         if k and len(k[2]) >= min(min_mac, len(havuz)):
             return k
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
@@ -6534,7 +6612,7 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
                 # değer: tutma ihtimali yerine beklenen dönüş (ihtimal × oran): oranı gerçek ihtimalinden cömert
                 # bahisler ve az maç seçilir (her maç payı yeniden keser)
                 skor = lp + math.log(p) + (math.log(o) if deger else 0) - CEZA.get((mac_no(m), secenek[0]), 0) - (
-                    orta_ceza(o) if alt >= 2.4 else 0)
+                    orta_ceza(o) if alt >= 2.4 else 0) - cesit_ceza(secenek)
                 if anahtar not in yeni or skor > yeni[anahtar][0]:
                     yeni[anahtar] = (skor, t, sec + [(m, secenek)])
         durum = yeni
@@ -9211,25 +9289,30 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
                 aday.append(max(g_, key=lambda x: (min(x[2], 2), round(x[1][2] * x[1][1], 2), x[1][2])))
     aday = sorted(aday, key=lambda x: (-min(x[2], 2), -x[1][2]))[:18]
     en = None
-    for n in (1, 2, 3):
-        for c in itertools.combinations(aday, n):
-            if len({mac_no(m) for m, _, _ in c}) < n:
-                continue
-            oran = math.prod(s[1] for _, s, _ in c)
-            if not alt <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c):
-                continue
-            p = math.prod(s[2] for _, s, _ in c)
-            if p < RAHAT_EN_AZ:
-                elenen["birleşim %55'in altında tutuyor"] += 1
-                continue
-            k_ = (round(p, 2), sum(d for *_, d in c), p * oran)
-            if en is None or k_ > en[0]:
-                en = (k_, c)
+    # 26.12 (kullanıcı: "garanti bahislere oynasın"): 1.5 orandan aşağı inmeyince İddaa'nın payı yüzünden %55'i geçen birleşim hiç
+    # çıkmıyordu. Oran sırayla 1.4 ve 1.3'e iner; ölçü hep aynı: en az %55 tutsun
+    for alt_ in (alt, 1.4, 1.3):
+        for n in (1, 2, 3):
+            for c in itertools.combinations(aday, n):
+                if len({mac_no(m) for m, _, _ in c}) < n or n > 1 and len({bahis_koku(s[0]) for _, s, _ in c}) < n:
+                    continue
+                oran = math.prod(s[1] for _, s, _ in c)
+                if not alt_ <= oran <= ust or any(iddaa_mbs(m, s) > n for m, s, _ in c):
+                    continue
+                p = math.prod(s[2] for _, s, _ in c)
+                if p < RAHAT_EN_AZ:
+                    elenen["birleşim %55'in altında tutuyor"] += 1
+                    continue
+                k_ = (round(p, 2), sum(d for *_, d in c), p * oran)
+                if en is None or k_ > en[0]:
+                    en = (k_, c)
+        if en:
+            break
     if detay is not None and not ARG_KLASOR_TEST():
         print(f"Rahat kupon ({len(havuz)} maç): uygun bahsi olan {len(aday)} maç; elenen bahisler: {dict(elenen)}; "
               + (f"seçilen {len(en[1])} maç, oran {math.prod(s[1] for _, s, _ in en[1]):.2f}, tutma "
                  f"%{100 * math.prod(s[2] for _, s, _ in en[1]):.0f}" if en else
-                 "kurulamadı (1.5-2.3 aralığında en az %55 tutan birleşim yok)"))
+                 "kurulamadı (1.3-2.3 aralığında en az %55 tutan birleşim yok)"))
     if not en:
         return None
     sec = [(m, s) for m, s, _ in en[1]]
@@ -9258,15 +9341,17 @@ def az_kayip(havuz):
     for m, secenekler in havuz:
         v = [s for s in secenekler if not s[7] and onayli(s) and 1.25 <= s[1] <= 2.2]
         if v:
-            en.append((m, max(v, key=lambda s: s[2] * s[1])))
-    en.sort(key=lambda x: (-round(x[1][2] * x[1][1], 3), -x[1][2]))
+            en.append((m, max(v, key=lambda s: s[2] * s[1] - cesit_ceza(s))))
+    en.sort(key=lambda x: (-round(x[1][2] * x[1][1] - cesit_ceza(x[1]), 3), -x[1][2]))
 
     def kupon(sec):
         return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
 
     tek = [x for x in en if iddaa_mbs(*x) <= 1][:1]  # İddaa'da tek oynanabilmeli (MBS 1)
     liste = [("Az kayıplı: tek maç", kupon(tek) if tek else None)]
-    ikili = [x for x in en if x not in tek and iddaa_mbs(*x) <= 2][:2]
+    ikili = [x for x in en if x not in tek and iddaa_mbs(*x) <= 2]
+    if ikili:  # iki bacak ayrı bahis türünden
+        ikili = ikili[:1] + ([x for x in ikili[1:] if bahis_koku(x[1][0]) != bahis_koku(ikili[0][1][0])] or ikili[1:])[:1]
     if len(ikili) == 2:
         liste.append(("Az kayıplı: 2'li kupon", kupon(ikili)))
     return liste
@@ -9374,7 +9459,7 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=1):
 
 
 def _denge(k, alt):
-    return k[0] - (sum(orta_ceza(s[1]) for _, s in k[2]) if alt >= 2.4 else 0)
+    return k[0] - (sum(orta_ceza(s[1]) for _, s in k[2]) if alt >= 2.4 else 0) - sum(cesit_ceza(s) for _, s in k[2])
 
 
 # 22.12: 114 maçlık bültenin bütün seçenekleri (maç başına 150+) olası bütün skorlarla karşılaştırıldı; kupona girebilen ve
@@ -9454,6 +9539,8 @@ def kupon_listesi(havuz, detay=None):
 
     def kaydet(k):
         k = es_isim(k)
+        if k:
+            tur_say(k[2])
         for m, s in (k[2] if k else []):
             kullanilan.add(mac_no(m))
             secilen.setdefault(mac_no(m), []).append(s[0])
@@ -9757,7 +9844,7 @@ def yon_tanisi(tam, havuz, kuponlar):
           f"{dict(secilen)} || " + " || ".join(satir))
 
 
-RAHAT_BASLIK = "Rahat kupon: her bahis en az %70 ve çizgiden uzak, kupon en az %55 tutar, 1.5-2.3 oran"
+RAHAT_BASLIK = "Rahat kupon: günün en sık tutması beklenen kuponu, en az %55, 1.3-2.3 oran"
 DEGER_BASLIK = "Değer kuponu: oranından sık gelen bahislerle 3-8 oran"
 
 
@@ -9912,7 +9999,7 @@ def karma_kuponlar(havuzlar, detay, adet=2):
                     if not 5 <= o <= 9 or max(x[6] for x in c) > n:
                         continue
                     p_ = math.prod(x[1] for x in c)
-                    puan_ = math.log(p_) - sum(orta_ceza(x[2]) for x in c)
+                    puan_ = math.log(p_) - sum(orta_ceza(x[2]) + cesit_ceza(x[8]) for x in c)
                     if en and puan_ <= en[4] or len({x[3] for x in c}) < n or len({x[4] for x in c}) < n or len({x[5] for x in c}) < n:
                         continue
                     en = (p_, o, c, ortak and any(x[3] in dolu for x in c), puan_)
@@ -9922,6 +10009,7 @@ def karma_kuponlar(havuzlar, detay, adet=2):
             break
         k = es_isim((math.log(en[0]), en[1], [(x[7], x[8]) for x in en[2]]))
         giden |= {x[3] for x in en[2]}
+        tur_say(k[2])
         b = (KARMA_BASLIK, KARMA2_BASLIK)[i_]
         KARMA_NOT[b] = en[3]
         for m, x in k[2]:
@@ -18673,6 +18761,9 @@ def calistir(a):
     if not gelecek and hatalar:
         raise RuntimeError(hatalar[0])
     UYARILAR.extend(hatalar)
+    if not a.klasor:
+        print(f"Maç kaynağı: {len(gelecek)} maç, lig başına {dict(Counter(m['Div'] for m in gelecek))}; saklanan son haliyle okunan: "
+              f"{', '.join(KAYNAK_BILGI['yedek']) or 'yok'}; alınamayan: {', '.join(KAYNAK_BILGI['hata']) or 'yok'}")
     # Yalnızca tek bir günün maçları: ilk maç günü (bugün). O gün 4'ten az maç varsa ertesi gün de eklenir.
     gunler = sorted({tarih(m["Date"]) for m in gelecek})
     secili = gunler[:1]
@@ -19151,6 +19242,7 @@ def calistir(a):
         print(f"Oran hareketi süzgeci kurulamadı: {type(h).__name__}: {h}")
     govde, kayit, ozet = "", [], Counter()
     KARMA_HAVUZ.clear()
+    TUR_SAYI.clear()
     for baslik, ligler in (("Süper Lig + 5 Büyük Lig", BUYUK), ("Avrupa Kupaları", AVRUPA), ("Diğer Ligler", None)):
         bolum = [x for x in havuz if (x[0]["Div"] in ligler if ligler else x[0]["Div"] not in BUYUK + AVRUPA)]
         ozet[baslik] = len(bolum)
@@ -19174,7 +19266,12 @@ def calistir(a):
             except Exception as h:
                 print(f"Süzgeç aşama tanısı yapılamadı: {h}")
         if not a.tarih:  # oranı uzun süredir güncellenmeyen maç kupona girmez: geç gelen haber fiyata yansımamış olabilir
-            eski = [x for x in bolum_k if simdi - datetime.fromisoformat(x[0]["guncelleme"].replace("Z", "+00:00")) > timedelta(hours=36)]
+            # 26.12: kaynak iki gün güncellenmeyince bütün maçlar eleniyor, sayfa kuponsuz kalıyordu. Fiyatı bugün Pinnacle'dan tazelenen
+            # maç bayat sayılmaz: ihtimali zaten yeni
+            eski = [x for x in bolum_k if mac_no(x[0]) not in PINN_MAC
+                    and simdi - datetime.fromisoformat(x[0]["guncelleme"].replace("Z", "+00:00")) > timedelta(hours=36)]
+            if eski and not a.klasor:
+                print(f"Oranı 36 saatten eski ve taze fiyatı yok, kupona alınmadı ({baslik}): {len(eski)} maç")
             ozet["eski oran"] += len(eski)
             bolum_k = [x for x in bolum_k if x not in eski]
         bolum_k = iddaa_suzgeci(bolum_k, ozet)
@@ -19364,7 +19461,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612241700"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612260934"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
