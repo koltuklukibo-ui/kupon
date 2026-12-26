@@ -8623,6 +8623,12 @@ def tablo(baslik, kupon, detay):
         siklik = (f"<p class='fis-not'><small>Oranı yüksek olduğu için riski de yüksek: yaklaşık <b>{1 / p:.0f} denemede 1</b> tutar."
                   + (" Ana kuponla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if PL_DURUM["ortak"] else "")
                   + "</small></p>") + siklik
+    if baslik in (GUN_BASLIK, GUN2_BASLIK):
+        siklik = (f"<p class='fis-not'><small>Büyük liglerde maçın bol olduğu günlerde kurulur. {len(sec)} maçın hepsi tutmalı: yaklaşık "
+                  f"<b>{1 / p:.0f} denemede 1</b> tutar. Her bahis çelişki kurallarından geçti, güven işaretlerinden en çok biri ters. Aynı orana 2 maçla "
+                  "ya da tek bahisle çıkmak daha sık tutar; bu, çok maçlı sevdiğin için."
+                  + (" Öbür kuponlarla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if GUN_NOT.get(baslik) else "")
+                  + "</small></p>") + siklik
     siklik += son_hali(sec)
     return (f"<section class='fis'{tur}><div class='fis-ust'><div><h2>{baslik}</h2>"
             f"<p class='fis-alt'>{len(sec)} maçlık kupon</p></div>"
@@ -9340,6 +9346,10 @@ TEK_BASLIK = "Tek maç, 5 oran: tek bahisle 4.7-6.5 oran (hedef: 6 denemede 1)"
 TEK2_BASLIK = "Tek maç, 5 oran 2: başka maç, tek bahisle 4.7-6.5 oran"
 PL_BASLIK = "Premier Lig kombinesi: yalnız Premier Lig maçları, toplam 5-10 oran"
 PL_DURUM = {"ortak": False}
+GUN_BASLIK = "Güzel gün kuponu: büyük liglerden 3-4 maç, 5-7 oran"
+GUN2_BASLIK = "Güzel gün kuponu 2: büyük liglerden 3-4 maç, 7-10 oran"
+GUN_NOT = {}  # başlık -> öbür kuponlarla ortak maç sayısı
+GUN_EN_AZ = 5  # büyük liglerde o gün en az bu kadar maç varsa "güzel gün"
 PL_ALT = 1.25  # yalnız kuponu kalabalıklaştıran çok düşük oranlar dışarıda; oranı kural değil, tutma ihtimali seçer
 YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
@@ -9822,6 +9832,19 @@ def kupon_listesi(havuz, detay=None):
     for _, k in az:
         kaydet(k)
     surpriz = kaydet(surpriz_kupon(uyumlu([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]), detay))
+    gun_ = {}
+    if any(m["Div"] in BUYUK for m, _ in tam):
+        try:
+            g_, g_n, g_a = guzel_gun_kuponlari(tam, havuz, detay, uyumlu, set(kullanilan),
+                                                temiz_ if detay is not None else (lambda m, s: True), kaydet)
+            gun_ = dict(g_)
+            if detay is not None and not ARG_KLASOR_TEST():
+                print(f"Güzel gün kuponu: büyük liglerde {g_n} maç, {g_a} aday bahis; " + ("; ".join(
+                    f"{b_.split(':')[0]}: {len(k_[2])} maç, oran {k_[1]:.2f}, tutma %{100 * math.exp(k_[0]):.1f}, ortak maç {GUN_NOT.get(b_)}: " + " | ".join(
+                        f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {s[1]:.2f} %{100 * s[2]:.0f}" for m, s in k_[2]) for b_, k_ in g_)
+                    or ("kurulamadı" if g_n >= GUN_EN_AZ else "maç az")))
+        except Exception as h:
+            print(f"Güzel gün kuponu kurulamadı: {type(h).__name__}: {h}")
     if detay is not None:
         KARMA_HAVUZ.append((ana_havuz, set(kullanilan), {n_: list(v) for n_, v in secilen.items()}))
         if not ARG_KLASOR_TEST():
@@ -9834,7 +9857,7 @@ def kupon_listesi(havuz, detay=None):
                                     ("sağlam", saglam)] + [("az", k) for _, k in az] + [(b_, k) for b_, k in iddaa_])
         except Exception as h:
             print(f"Yön tanısı yapılamadı: {type(h).__name__}: {h}")
-    return [(PL_BASLIK, pl_), (RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DENGELI2_BASLIK, dengeli2), (TEK_BASLIK, tekler[0]), (TEK2_BASLIK, tekler[1]), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
+    return [(PL_BASLIK, pl_), (GUN_BASLIK, gun_.get(GUN_BASLIK)), (GUN2_BASLIK, gun_.get(GUN2_BASLIK)), (RAHAT_BASLIK, rahat), (DENGELI_BASLIK, dengeli), (DENGELI2_BASLIK, dengeli2), (TEK_BASLIK, tekler[0]), (TEK2_BASLIK, tekler[1]), (YORUMCU_BASLIK, yorumcu_k), (DEGER_BASLIK, deger_)] + az + iddaa_ + [
             ("Ana kupon (5-10 oran, en sık tutan yapı)", ana),
             ("İkinci kupon, farklı maçlar (5-10 oran)", ikinci),
             ("Yüksek oranlı kupon: günün en güçlü 5 seçimi", saglam),
@@ -9985,6 +10008,51 @@ def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
         if en and math.exp(en[0]) >= 0.12:
             return en, ortak and any(mac_no(m) in ana_ for m, _ in en[2]), sum(len(v) for _, v in maclar), len(e0)
     return None, False, sum(len(v) for _, v in maclar), len(e0)
+
+
+def guzel_gun_kuponlari(tam, havuz, detay, uyumlu, dolu, kural, kaydet):
+    """Kullanıcı isteği (26.12): "böyle güzel günlerde 3-4 maçlık 5 oranı da kovalasın, 7-10 oran da olur; 5 büyük ligde güzel maçlar olunca, ama
+    baya ayrıntılı düşünerek". Büyük liglerde o gün en az GUN_EN_AZ maç varsa iki kupon: 5-7 ve 7-10 oran, 3 ya da 4 maç (hangisi daha sık
+    tutuyorsa). Bacak: 1.30-3.20 oran, en az %33, fiyatı İddaa ortalamasından iyi, bütün çelişki kurallarından geçmiş ve güven
+    işaretlerinden en çok biri ters. Kupondaki bahis türleri farklı. İkinci kupon önce birincide olmayan maçlardan kurulur.
+    Ölçüm (18-24.12, gerçek İddaa oranı ve sonucu, fiyatı iyi bacaklarla bütün birleşimler): 3 maçla 5-7 oran %11 beklenen / %13 tutan,
+    4 maçla %9.5 / %12; 7-10 oranda 3 maç %8, 4 maç %7. Aynı orana 2 maçla ya da tek bahisle çıkmak daha sık tutar: sayfada yazılır.
+    Döner: ([(başlık, kupon)], maç sayısı, aday sayısı)."""
+    GUN_NOT.clear()
+    buyuk = [(m, sec) for m, sec in tam if m["Div"] in BUYUK]
+    if len(buyuk) < GUN_EN_AZ:
+        return [], len(buyuk), 0
+    aday = {}
+    for m, sec in havuz:
+        if m["Div"] in BUYUK:
+            aday[mac_no(m)] = (m, {s[0]: s for s in sec})
+    if detay is not None:
+        for m, v in fiyatli_adaylar(buyuk, detay, 0.33, 0.72, 1.30, 3.2, 0.84, 4):
+            for s in v:
+                if kural(m, s):
+                    aday.setdefault(mac_no(m), (m, {}))[1].setdefault(s[0], s)
+
+    def saglam(m, s):
+        if not 1.30 <= s[1] <= 3.2 or s[2] < 0.33 or (mac_no(m), s[0]) in HAREKET_KOTU:
+            return False
+        return detay is None or sum(not ok for _, ok in guven_sinyalleri(detay, m, s)) <= 1
+    tum_ = [(m, sec) for m, v in aday.values() if (sec := [s for s in v.values() if saglam(m, s)])]
+    cikti, benim = [], set()
+    for baslik, alt, ust, en_az in ((GUN_BASLIK, 5, 7, 0.105), (GUN2_BASLIK, 7, 10, 0.07)):
+        en, h = None, uyumlu(tum_)  # ikinci kupon birincinin bahislerine de ters düşmez
+        for h_ in ([x for x in h if mac_no(x[0]) not in benim], h):
+            for n in (3, 4):
+                k = kupon_kur(h_, alt, ust, 1.30, 3.2, n, n, p_min=0.33) if len(h_) >= n else None
+                if k and len(k[2]) == n and (not en or _denge(k, alt) > _denge(en, alt) + 1e-9):
+                    en = k
+            if en and math.exp(en[0]) >= en_az:
+                break
+        if en and math.exp(en[0]) >= en_az:
+            mac_ = {mac_no(m) for m, _ in en[2]}
+            GUN_NOT[baslik] = len(mac_ & (set(dolu) | benim))
+            benim |= mac_
+            cikti.append((baslik, kaydet(en)))
+    return cikti, len(buyuk), sum(len(v) for _, v in tum_)
 
 
 # 24.12 ölçümü: 31.390 maç, 182 bahis adı, İddaa fiyatıyla. 5.5 orana, bacakları hep o aralıkta olan kombineyle çıkınca tutma:
@@ -10272,7 +10340,7 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
         print(f"Alt/Üst tanısı yapılamadı: {type(h).__name__}: {h}")
     kayit.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k and "100+" not in b)
     # yan kuponlar kurulamadıysa boş kutuları gösterilmez
-    liste = [(b, k) for b, k in liste if k or b not in (PL_BASLIK, DENGELI2_BASLIK, TEK_BASLIK, TEK2_BASLIK, YORUMCU_BASLIK)]
+    liste = [(b, k) for b, k in liste if k or b not in (PL_BASLIK, GUN_BASLIK, GUN2_BASLIK, DENGELI2_BASLIK, TEK_BASLIK, TEK2_BASLIK, YORUMCU_BASLIK)]
     parcalar = [tablo(b, k, detay) for b, k in liste]
     # sistem kuponu kupon_listesi içinde, ana kupondan hemen sonra kuruldu (ana kuponun bacaklarını kullanabilir)
     ana_mac = {mac_no(m) for b, k in liste if k and b.startswith("Ana kupon") for m, _ in k[2]}
@@ -19518,7 +19586,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261106"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261119"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
