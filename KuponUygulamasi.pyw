@@ -6567,10 +6567,11 @@ def tur_say(sec):
         TUR_SAYI["aile:" + _tur_adi(s)] += 1
 
 
-def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None, _derin=0):
+def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None, _derin=0,
+              tur_sinir=None):
     """Tutması en olası kupon; içinde aynı bahis iki kez varsa (iki maça da "Karşılıklı gol Var") biri başka bahisle değiştirilir,
     kuponun tutması %10'dan (göreli) fazla düşmüyorsa."""
-    k = _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay, p_min, deger, kart_sinir)
+    k = _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay, p_min, deger, kart_sinir, tur_sinir=tur_sinir)
     if not k or _derin >= 2 or len(k[2]) > 6:
         return k
     kok = Counter(bahis_koku(s[0]) for _, s in k[2])
@@ -6583,25 +6584,25 @@ def kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, 
             continue
         no_ = mac_no(m_)
         h_ = [(m, v) for m, sec in havuz if (v := [s for s in sec if bahis_koku(s[0]) != tekrar or mac_no(m) == no_])]
-        k2 = kupon_kur(h_, alt, ust, oran_min, oran_max, min_mac, max_mac, onay, p_min, deger, kart_sinir, _derin + 1)
+        k2 = kupon_kur(h_, alt, ust, oran_min, oran_max, min_mac, max_mac, onay, p_min, deger, kart_sinir, _derin + 1, tur_sinir)
         if k2 and len(k2[2]) >= min(2, len(k[2])) and (not en or k2[0] > en[0]):
             en = k2
     return en if en and en[0] >= k[0] + math.log(0.90) else k
 
 
 def _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True, p_min=0.0, deger=False, kart_sinir=None,
-               lig_siniri=True):
+               lig_siniri=True, tur_sinir=None):
     """Önce yalnızca kontrollerden geçen bahisler; kupon kurulamazsa hepsi (sayfada uyarılır).
     p_min: her bahsin en az bu ihtimalle tutması gerekir (5+ oranlı kuponlarda %50: hiçbir bahis kupona yalnızca
     oranı yükseltmek için girmez)."""
     if onay:
         temiz = [(m, t) for m, s in havuz if (t := [x for x in s if onayli(x)])]
-        k = temiz and _kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir)
+        k = temiz and _kupon_kur(temiz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir, tur_sinir=tur_sinir)
         if k and len(k[2]) >= min(min_mac, len(havuz)):
             return k
     """Toplam oranı [alt, ust] içinde olan, tutma olasılığı en yüksek karışık kupon.
     Aynı türden en fazla 2 (büyük kuponda 3) bahis."""
-    sinir = 2 if max_mac <= 6 else 3
+    sinir = tur_sinir or (2 if max_mac <= 6 else 3)
     tah_sinir = 1 if ust <= 60 else 2  # oranı tahmini (İddaa'da farklı olabilecek) bahis sayısı sınırı
     min_mac = max(2, min(min_mac, len(havuz)))  # maçın az olduğu günlerde kupon boş kalmasın
     # hız için en umutlu 16 maç (2-3 maçlı kuponda 30). 26.12 denetimi: sıralama bu kuponda oynanabilecek bahislere bakar (önce maçın
@@ -6644,7 +6645,7 @@ def _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, onay=True,
     # koşulları — hakem tutumu, hava, veri hatası — bacakları birlikte etkiler); uyan yoksa sınırsız
     # 26.12 denetimi: sınır birleşimler kurulurken uygulanır (sonradan süzünce uyan birleşim çoktan elenmiş olabiliyordu)
     if not sonuc and lig_siniri and max_mac > 2:
-        return _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir, False)
+        return _kupon_kur(havuz, alt, ust, oran_min, oran_max, min_mac, max_mac, False, p_min, deger, kart_sinir, False, tur_sinir)
     # 22.12 denetimi: 3+ maçlı kuponda kart bahsi varsa kartsız birleşimler (daha sık tutsalar bile) eleniyordu. Karnede kartlı
     # 18 tane 5+ kuponun 2'si tuttu, 7'sinde öbür bacakların hepsi tutmuştu. Artık kart bahsi ancak kuponu güçlendiriyorsa girer
     if not sonuc:
@@ -10018,7 +10019,7 @@ def guzel_gun_kuponlari(tam, havuz, detay, uyumlu, dolu, kural, kaydet):
     """Kullanıcı isteği (26.12): "böyle güzel günlerde 3-4 maçlık 5 oranı da kovalasın, 7-10 oran da olur; 5 büyük ligde güzel maçlar olunca, ama
     baya ayrıntılı düşünerek"; ilk hali için: "4 maç 5-6-7 oranı daha iyi bahislerle bulabilirsin, seçimler kafasına göre yapıyor sanki" (gol
     dakikaları toplamı, ikinci yarı beraberlik gibi bahisler girmişti). Büyük liglerde o gün en az GUN_EN_AZ maç varsa kurulur.
-    Yalnız herkesin bildiği bahisler (GUN_BILINEN): taraf, alt/üst, karşılıklı gol, takım golü. 1. kupon 4 maç, 5-7 oran, her bacak en az %54;
+    Yalnız herkesin bildiği bahisler (GUN_BILINEN): taraf, alt/üst, karşılıklı gol, takım golü. 1. kupon 4 maç, 5-7 oran, her bacak en az %50;
     2. kupon 3-4 maç, 7-10 oran, her bacak en az %42. Her bacağın somut dayanağı olmalı: güven işaretlerinden (model, sezon geçmişi,
     yorumcular, çizgi payı, kadro) en az ikisi destekler, hiçbiri ters demez; böylesi yetmezse en çok biri ters olabilir.
     Ölçüm (18-24.12, gerçek İddaa oranı ve sonucu, 4 maç 5-7.5 oran, bütün birleşimler): karışık bahisler %8.9 beklenen / %8.5 tutan; bilinen
@@ -10048,14 +10049,14 @@ def guzel_gun_kuponlari(tam, havuz, detay, uyumlu, dolu, kural, kaydet):
                 f"{s[0]} {s[1]:.2f} %{100 * s[2]:.0f} güven {sum(ok for _, ok in guven_sinyalleri(detay, m, s))}/{len(guven_sinyalleri(detay, m, s))}"
                 for s in u_[:9]) or "yok"))
     cikti, benim, n_aday = [], set(), 0
-    for baslik, sayilar, alt, ust, p_min, en_az in ((GUN_BASLIK, (4,), 5, 7.5, 0.54, 0.09), (GUN2_BASLIK, (3, 4), 7, 10, 0.42, 0.075)):
+    for baslik, sayilar, alt, ust, p_min, en_az in ((GUN_BASLIK, (4,), 5, 7.5, 0.50, 0.09), (GUN2_BASLIK, (3, 4), 7, 10, 0.42, 0.075)):
         en = None
         for ters in (0, 1):
             h = uyumlu([(m, sec) for m, v in aday.values() if (sec := [s for s in v.values() if uygun(m, s, p_min, ters)])])
             n_aday = max(n_aday, sum(len(v) for _, v in h))
             for h_ in ([x for x in h if mac_no(x[0]) not in benim], h):
                 for n in sayilar:
-                    k = kupon_kur(h_, alt, ust, 1.33, 2.4, n, n, p_min=p_min) if len(h_) >= n else None
+                    k = kupon_kur(h_, alt, ust, 1.33, 2.4, n, n, p_min=p_min, tur_sinir=3) if len(h_) >= n else None
                     if k and len(k[2]) == n and (not en or _denge(k, alt) > _denge(en, alt) + 1e-9):
                         en = k
                 if en and math.exp(en[0]) >= en_az:
@@ -19605,7 +19606,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261133"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261140"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
