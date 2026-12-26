@@ -9645,7 +9645,9 @@ def kupon_listesi(havuz, detay=None):
     havuz = ihtimal_duzelt(havuz, detay)
     # 26.12: "saçma sapan şeyler seçme, mantıklı yap": gerçek maçlarla sınanmamış özel bahis (yedekten giren kart görür, ceza sahası dışından gol
     # gibi) hiçbir kupona girmez; sınananlar (gol dakikası) kalır. Hepsi maç sayfasında ve listelerde görünmeye devam eder
-    havuz = [(m, [s for s in sec if s[3] != "özel" or OZEL_SINANDI.fullmatch(s[0][6:])]) for m, sec in havuz]
+    # aynı gün ikinci kez: "hangi bahsi alıyorsan al ama saçma sapan bahisler alma": herkesin bildiği bahisler dışında hiçbir şey kupona girmez
+    # (gol dakikası, daha çok gol hangi yarıda, ikinci yarı beraberlik, korner handikabı...). Bedeli yok: kayıtlarda bütün türlerin fiyatı aynı (%81-84)
+    havuz = [(m, [s for s in sec if BILINEN_BAHIS.fullmatch(s[0])]) for m, sec in havuz]
     if detay is not None:
         # sonucunu doğrulayamadığımız bahis kupona girmez (21.12: Konferans Ligi, İngiltere 2-4. lig gibi devre skoru
         # verisi olmayan liglerde ilk yarı/ikinci yarı bacakları "sonuç bilinmiyor" kaldı; ne tuttuğunu bilemediğimiz
@@ -9952,7 +9954,7 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
                 continue
             if s[3] in ("korner", "oyuncu", "kart", "takım") or s[5] == KATEGORI_YARI and detay is not None and not devre_[m["Div"]]:
                 continue
-            if s[3] == "özel" and not OZEL_SINANDI.fullmatch(s[0][6:]):
+            if not BILINEN_BAHIS.fullmatch(s[0]):
                 continue
             p = gercekci_p(s)
             # 1.03 üstü çoğunlukla bizim hatamızdır; özel bahislerde hesap ayrı ve sınanmış olduğundan sınır 1.20
@@ -10011,7 +10013,11 @@ def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
 
 
 GUN_BILINEN = re.compile(r"Maç sonucu [12]|Çifte şans (1X|X2|12)|[1-4]\.5 (Alt|Üst)|Karşılıklı gol (Var|Yok)|(Ev sahibi|Deplasman) [0-2]\.5 (Alt|Üst)|"
-                         r"Karşılıklı gol Var ve 2\.5 Üst|Maç sonucu [12] ve 1\.5 Üst|İlk yarı (0\.5 Üst|1\.5 Alt)")
+                         r"Karşılıklı gol Var ve 2\.5 Üst|Maç sonucu [12] ve 1\.5 Üst|İlk yarı 0\.5 Üst")
+BILINEN_BAHIS = re.compile(r"Maç sonucu [1X2]( ve (Karşılıklı gol (Var|Yok)|[1-4]\.5 (Alt|Üst)))?|Çifte şans (1X|X2|12)( ve [1-4]\.5 (Alt|Üst))?|[0-6]\.5 (Alt|Üst)|"
+                           r"Karşılıklı gol (Var|Yok)( ve 2\.5 (Alt|Üst))?|(Ev sahibi|Deplasman) [0-3]\.5 (Alt|Üst)|İlk yarı sonucu [1X2]|İlk yarı Çifte şans (1X|X2|12)|"
+                           r"İlk yarı [0-2]\.5 (Alt|Üst)|İlk yarı (Ev sahibi|Deplasman) 0\.5 (Alt|Üst)|İlk yarı Karşılıklı gol (Var|Yok)|İlk yarı/Maç sonucu [1X2]/[1X2]|"
+                           r"Handikap \(0:1\) 1|Handikap \(1:0\) 2|(Korner|Toplam kart|Sarı kart) \d+\.5 (Alt|Üst)|İlk yarı korner \d\.5 (Alt|Üst)")
 KOMB_TANIDIK = BUYUK + ("E1", "SC0", "N1", "P1", "B1", "G1", "T2", "E2", "D2", "I2", "E3")
 KOMB_NOT = {}
 
@@ -10025,7 +10031,7 @@ def _komb_tur(ad):
 def gunun_kombinesi(havuzlar, detay):
     """Kullanıcı isteği (26.12): "hepsini karşılıklı gol seçme; 4-5 maç en fazla seçerek 6-7 orana ulaş; hangi bahsi alıyorsan al ama saçma
     sapan bahisler alma". Bütün liglerin süzgeçten geçmiş bahislerinden, yalnız herkesin bildiği bahisler (GUN_BILINEN), her bacak ayrı maç, tek
-    başına en az %53, 1.33-2.00 oran. Karşılıklı gol en çok 1, öbür türler (taraf, üst, alt, takım golü, ilk yarı) en çok 2, en az 3 ayrı tür.
+    başına en az %53, 1.30-2.00 oran. Karşılıklı gol en çok 1, öbür türler (taraf, üst, alt, takım golü, ilk yarı) en çok 2, en az 3 ayrı tür.
     Fiyatı bayat, rotasyonlu ya da yorumcu çoğunluğunun ters dediği bahis zaten süzgeçte elenir. Büyük ligler, sonra tanıdık ligler
     önceliklidir (küçük pay; belirgin daha sık tutan bahis yine seçilir). Öbür kuponlarda aynı maça ters bahis alınmaz.
     Ölçüm (18-24.12, gerçek İddaa oranı ve sonucu): 4 maç 5-7.5 oran, bilinen ve %55+ bacaklarla %11.3 beklenen / %14.7 tutan; karışık bahislerle
@@ -10040,10 +10046,13 @@ def gunun_kombinesi(havuzlar, detay):
         for m, sec in h:
             n_ = mac_no(m)
             for x in sec:
-                if (not GUN_BILINEN.fullmatch(x[0]) or not 1.33 <= x[1] <= 2.0 or x[2] < 0.53 or x[7] or x[2] * x[1] < 0.84
+                if (not GUN_BILINEN.fullmatch(x[0]) or not 1.30 <= x[1] <= 2.0 or x[2] < 0.53 or x[7] or x[2] * x[1] < 0.84
                         or iddaa_mbs(m, x) > 4 or (n_, x[0]) in HAREKET_KOTU or m["Div"] in AVRUPA):
                     continue
                 if any(b_ != x[0] and celisir(detay, m, x[0], b_) for b_ in secili.get(n_, ())):
+                    continue
+                e_ = esik_payi(detay, m, x[0])
+                if e_ and e_[0] <= 0:  # beklenen gol çizginin öbür tarafında: gollü maça "alt" gibi, okuyana ters gelir
                     continue
                 g_ = guven_sinyalleri(detay, m, x)
                 arti, eksi = sum(ok for _, ok in g_), sum(not ok for _, ok in g_)
@@ -10062,13 +10071,13 @@ def gunun_kombinesi(havuzlar, detay):
         for n in (4, 5):
             for c in itertools.combinations(v[:38 if n == 4 else 28], n):
                 o = math.prod(z[2] for z in c)
-                if not 6.0 <= o <= 7.6:
+                if not 5.8 <= o <= 7.6:
                     continue
                 puan_ = sum(z[0] for z in c)
                 if en and puan_ <= en[0] or len({z[3] for z in c}) < n:
                     continue
                 t_ = Counter(z[4] for z in c)
-                if t_["karşılıklı gol"] > 1 or max(t_.values()) > 2 or len(t_) < 3 or max(Counter(z[7][0] for z in c).values()) > 1:
+                if t_["karşılıklı gol"] > 1 or max(t_.values()) > 2 or len(t_) < 3 or max(Counter(z[7][0] for z in c if z[4] != "taraf").values(), default=0) > 1:
                     continue
                 en = (puan_, o, c)
         if en:
@@ -19630,7 +19639,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261215"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261221"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
