@@ -9940,13 +9940,15 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
                 # 26.12 araştırması: "modelimiz ve sezon geçmişi oranla aynı fikirde olsun" şartı yalnız burada kalktı. Modelimizin oranı fazla
                 # bulduğu bahislerde oran %56.5, model %46.9 demişti, gerçek %55.6: itirazı isabet katmıyor, iyi fiyatlı bahisleri eliyordu
                 FIYATLI.add(k_)
+                neden_ = "?"
                 try:
-                    takildi = mantik_kontrolu(detay, m, s2)[0]  # kuponların bütün çelişki kuralları (senaryo, form, haber, yorumcu)
+                    takildi, neden_ = mantik_kontrolu(detay, m, s2)  # kuponların bütün çelişki kuralları (senaryo, form, haber, yorumcu)
+                    neden_ = re.sub(r"[\d%.,]+", "#", (neden_ or ["?"])[0])[:70]
                 except Exception:
                     takildi = True
                 if takildi:
                     FIYATLI.discard(k_)
-                    FIYATLI_ELENEN["çelişki kuralı"] += 1
+                    FIYATLI_ELENEN[neden_] += 1
                     continue
                 FIYATLI_ONAY.add((s2[0], s2[1], round(s2[2], 6)))
             v.append(s2)
@@ -19505,7 +19507,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261047"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261055"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
