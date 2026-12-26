@@ -1,18 +1,37 @@
 name: Deneme (yalnız okur)
 on:
   workflow_dispatch:
+    inputs:
+      betik:
+        description: arac/ içindeki betik
+        default: aktar.py
 permissions:
   contents: read
 jobs:
   dene:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Kupon kaydını geri yükle
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponUygulamasi
+          key: kupon-veri-yok
+          restore-keys: kupon-veri-
+      - name: Nöbet kaydını geri yükle
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponNobet
+          key: nobet-veri-yok
+          restore-keys: nobet-veri-
       - name: Canlı kaydını geri yükle
         uses: actions/cache/restore@v4
         with:
           path: ~/KuponCanli
           key: canli-veri-yok
           restore-keys: canli-veri-
-      - run: python3 arac/canli_sina.py
+      - env:
+          BETIK: ${{ inputs.betik }}
+        run: |
+          case "$BETIK" in aktar.py|canli_sina.py) python3 "arac/$BETIK";; *) echo "bilinmeyen betik"; exit 1;; esac
