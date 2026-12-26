@@ -34,4 +34,4 @@ jobs:
       - env:
           BETIK: ${{ inputs.betik }}
         run: |
-          case "$BETIK" in aktar.py|canli_sina.py) python3 "arac/$BETIK";; *) echo "bilinmeyen betik"; exit 1;; esac
+          case "$BETIK" in aktar.py|arsiv_aktar.py|canli_sina.py) python3 "arac/$BETIK";; *) echo "bilinmeyen betik"; exit 1;; esac
