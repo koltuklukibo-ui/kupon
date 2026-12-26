@@ -1,4 +1,4 @@
-"""Araştırma: football-data.co.uk arşivinden açılış ve kapanış oranlarını, sonuçları toplar; günlüğe ŞİFRELİ yazar (veri yeniden yayımlanmaz)."""
+"""Araştırma: football-data.co.uk arşivinden oranları, sonuçları, korner ve kart sayılarını toplar; günlüğe ŞİFRELİ yazar (veri yeniden yayımlanmaz)."""
 import base64
 import csv
 import gzip
@@ -13,12 +13,8 @@ from pathlib import Path
 
 LIG = "E0 E1 E2 E3 EC SC0 SC1 SC2 SC3 D1 D2 I1 I2 SP1 SP2 F1 F2 N1 B1 P1 T1 G1".split()
 SEZON = "1920 2021 2122 2223 2324 2425 2526 2627".split()
-KOL = ["FTHG", "FTAG", "HTHG", "HTAG"]
-for on in ("PS", "Avg", "B365", "BFE", "Max"):
-    KOL += [on + x for x in "HDA"] + [on + "C" + x for x in "HDA"]
-for on in ("P", "Avg", "B365", "BFE", "Max"):
-    KOL += [on + ">2.5", on + "<2.5", on + "C>2.5", on + "C<2.5"]
-KOL += ["AHh", "AHCh", "PAHH", "PAHA", "PCAHH", "PCAHA"]
+KOL = ["FTHG", "FTAG", "HTHG", "HTAG", "HS", "AS", "HST", "AST", "HC", "AC", "HF", "AF", "HY", "AY", "HR", "AR",
+       "AvgCH", "AvgCD", "AvgCA", "AvgC>2.5", "AvgC<2.5", "AvgH", "AvgD", "AvgA", "Avg>2.5", "Avg<2.5"]
 
 
 def sayi(x):
@@ -40,7 +36,7 @@ def cek(a):
     for x in csv.DictReader(io.StringIO(ham.decode("utf-8-sig", "replace"))):
         if sayi(x.get("FTHG")) is None:
             continue
-        v.append([x.get("Date"), x.get("Time") or "", x.get("HomeTeam"), x.get("AwayTeam")] + [sayi(x.get(k)) for k in KOL])
+        v.append([x.get("Date"), x.get("Referee") or "", x.get("HomeTeam"), x.get("AwayTeam")] + [sayi(x.get(k)) for k in KOL])
     return s, l, "", v
 
 
@@ -53,7 +49,7 @@ with ThreadPoolExecutor(4) as h:
 i = {k: n + 6 for n, k in enumerate(KOL)}
 for s in SEZON:
     v = [m for m in mac if m[0] == s]
-    print(s, len(v), {k: sum(m[i[k]] is not None for m in v) for k in ("PSH", "PSCH", "P>2.5", "PC>2.5", "AvgH", "AvgCH", "BFEH", "BFECH", "AHCh")})
+    print(s, len(v), {k: sum(m[i[k]] is not None for m in v) for k in ("HC", "HY", "HST", "AvgCH")})
 kod = (Path(__file__).resolve().parent.parent / "KuponUygulamasi.pyw").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory() as t:
     pem = Path(t) / "a.pem"
