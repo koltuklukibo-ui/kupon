@@ -2819,12 +2819,12 @@ def ogren(gecmis, simdi):
         x[2] += b.get("p") or 0
     LIG_KOTU.clear()
     for l, (n, k, bek) in lig_.items():
-        if n >= 15 and k < bek - 1.5 * math.sqrt(max(1.0, bek * (1 - bek / n))):
+        if n >= 60 and k < bek - 2.5 * math.sqrt(max(1.0, bek * (1 - bek / n))):  # 26.12: 15 bahis ve 1.5 sapmaydı
             LIG_KOTU[l] = (f"{LIGLER.get(l, l)}: son 60 günde {n} bahsimizden {k} tanesi tuttu, ihtimallere göre {bek:.0f} "
                            "tutmalıydı. Bu lig kuponlara alınmıyor; verisi ya da oranları bizim hesabımıza uymuyor.")
     v = {}
     for ad, (n, k, bek, w) in aile.items():
-        if n >= 25 and bek - k >= 0.10 * n and w >= 0.5 * (n - k):
+        if n >= 120 and bek - k >= 0.10 * n and w >= 0.5 * (n - k):  # 26.12: 25'ti; küçük örnek bütün türü yasaklıyordu
             v[ad] = (0.05, f"Öğrenilen ders: son 60 günde {n} {ad} bahsimizden {k} tanesi tuttu, ihtimallere göre "
                            f"{bek:.0f} tutmalıydı; yatanların çoğunda oyun da bahsin tersine aktı. Bu tür bahisler "
                            "kuponlarda geri sıraya alındı.")
@@ -2836,7 +2836,7 @@ def ogren(gecmis, simdi):
             kap.setdefault(bahis_ailesi(b["ad"]), []).append(c)
     for ad, x in kap.items():
         n = len(x)
-        if n >= 30:
+        if n >= 200:  # 26.12: 30'du; 36 bahisle bütün gol bahisleri yasaklanmıştı
             ort = sum(x) / n
             sd = (sum((y - ort) ** 2 for y in x) / (n - 1)) ** 0.5
             if ort <= -0.02 and sd and ort / (sd / n ** 0.5) <= -2 and ad not in v:
@@ -6473,6 +6473,17 @@ def model_sapmasi_ayikla(havuz, detay):
     return yeni
 
 
+# 26.12 (kullanıcı: "saçma sapan çalışıyorsun, mantıklı olacak"): Liverpool'un Hull'u yenmesi "Hull evinde az kaybetti" diye, bütün 2.5 Üst ve 3.5
+# Alt'lar 36 bahislik bir "ders" yüzünden eleniyordu. Eleme kuralları 56.775 maçın 636 bin bahsinde (22 lig, 8 sezon, kapanış oranı, %50-82)
+# sınandı; elenenlerin söylenen → gerçek tutması:
+#   bu sahalardaki geçmiş 10+ puan altında: %66.2 → %66.6 (+0.4; Liverpool tipi deplasman favorisinde %69.7 → %73.5, +3.9)
+#   son 6 maçın en çok 1'inde olmuş: %58.4 → %58.5 (0.0) · gol ortalaması ters: 2.5 Alt +0.4, 2.5 Üst +0.7
+#   rakip formda 4+ puan üstün: %62.5 → %64.2 (+1.7, z +4.0)
+# Hepsi işe yaramıyor ya da ters çalışıyor: iyi bahisleri eliyordu. Bunlar artık kimseyi elemez, yalnız bilgi olarak yazılır. Fiyatın bayat
+# olduğunu gösteren kurallar (keskin oran düştü, İddaa'nın güncel oranı düşük), rotasyon, yorumcu çoğunluğu ve senaryo kuralı duruyor.
+GECMIS_ELER = False
+
+
 def onayli(s):
     """Üç kontrol: oran, model ve sezon geçmişi aynı yönde mi?"""
     if (s[0], s[1], round(s[2], 6)) in FIYATLI_ONAY:
@@ -6482,7 +6493,7 @@ def onayli(s):
     model, piyasa = s[8], s[9]
     if s[5] == 0 and s[2] < 0.5:  # maç sonucu: yalnızca açık favori; yazı-tura ve sürpriz sonuçlar kupona girmez
         return False
-    return model >= piyasa - 0.03 and s[6] >= piyasa - 0.05
+    return not GECMIS_ELER or model >= piyasa - 0.03 and s[6] >= piyasa - 0.05
 
 
 def secim_nedeni(detay, m, s):
@@ -8626,7 +8637,7 @@ def tablo(baslik, kupon, detay):
                   + "</small></p>") + siklik
     if baslik == KOMB_BASLIK:
         siklik = (f"<p class='fis-not'><small>Yalnız bilinen bahisler: taraf, alt/üst, karşılıklı gol, takım golü. Her bacak ayrı maçtan, tek başına en az "
-                  f"%53 tutuyor, en az iki somut dayanağı var ve hepsi aynı tür değil. {len(sec)} maçın hepsi tutmalı: yaklaşık <b>{1 / p:.0f} denemede 1</b>."
+                  f"%53 tutuyor ve hepsi aynı tür değil. {len(sec)} maçın hepsi tutmalı: yaklaşık <b>{1 / p:.0f} denemede 1</b>."
                   + (" Öbür kuponlarla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if KOMB_NOT.get("ortak") else "")
                   + "</small></p>") + siklik
     siklik += son_hali(sec)
@@ -9140,7 +9151,7 @@ def esikten_uzak(detay, m, s, en_az=ESIK_GENEL, p_min=P_GENEL):
     """Sayılan bahiste çizgi beklenenden en az `en_az` sapma uzak olmalı; öbür bahislerde tek başına en az `p_min`
     tutmalı. Kullanıcının itirazı (20.12): "iki takımın ortalaması 3.9 kart, 4.5 Alt diyor: yumurta ağza dayanmış"."""
     e_ = esik_payi(detay, m, s[0]) if detay is not None else None
-    if e_:
+    if e_ and "gol" not in e_[4]:  # gol çizgisinde ihtimal piyasadan gelir ve sınandı: uzaklık ayrıca aranmaz (26.12); kart ve korner bizim hesabımız
         return e_[0] >= en_az and s[2] >= min(p_min, 0.50)
     return s[2] >= p_min
 
@@ -10015,7 +10026,7 @@ def gunun_kombinesi(havuzlar, detay):
     """Kullanıcı isteği (26.12): "hepsini karşılıklı gol seçme; 4-5 maç en fazla seçerek 6-7 orana ulaş; hangi bahsi alıyorsan al ama saçma
     sapan bahisler alma". Bütün liglerin süzgeçten geçmiş bahislerinden, yalnız herkesin bildiği bahisler (GUN_BILINEN), her bacak ayrı maç, tek
     başına en az %53, 1.33-2.00 oran. Karşılıklı gol en çok 1, öbür türler (taraf, üst, alt, takım golü, ilk yarı) en çok 2, en az 3 ayrı tür.
-    Dayanak: güven işaretlerinden en az ikisi destekler, hiçbiri ters demez; yetmezse en çok biri ters. Büyük ligler, sonra tanıdık ligler
+    Fiyatı bayat, rotasyonlu ya da yorumcu çoğunluğunun ters dediği bahis zaten süzgeçte elenir. Büyük ligler, sonra tanıdık ligler
     önceliklidir (küçük pay; belirgin daha sık tutan bahis yine seçilir). Öbür kuponlarda aynı maça ters bahis alınmaz.
     Ölçüm (18-24.12, gerçek İddaa oranı ve sonucu): 4 maç 5-7.5 oran, bilinen ve %55+ bacaklarla %11.3 beklenen / %14.7 tutan; karışık bahislerle
     %8.9 / %8.5. Döner: (kupon, aday sayısı, maç sayısı)."""
@@ -10036,13 +10047,13 @@ def gunun_kombinesi(havuzlar, detay):
                     continue
                 g_ = guven_sinyalleri(detay, m, x)
                 arti, eksi = sum(ok for _, ok in g_), sum(not ok for _, ok in g_)
-                if arti < 2 or eksi > 1:
+                if arti < 1 or eksi > 2:
                     continue
                 pay = 0.05 if m["Div"] in BUYUK else 0.02 if m["Div"] in KOMB_TANIDIK else 0.0
-                aday.append((math.log(x[2]) + pay - 0.03 * eksi - cesit_ceza(x) / 2, x[2], x[1], n_, _komb_tur(x[0]), eksi, m, x))
+                aday.append((math.log(x[2]) + pay - 0.015 * eksi - cesit_ceza(x) / 2, x[2], x[1], n_, _komb_tur(x[0]), eksi, m, x))
     aday.sort(key=lambda z: -(z[0] + math.log(z[2])))
     en = None
-    for ters in (0, 1):
+    for ters in (2,):
         v, say_ = [], Counter()
         for z in aday:
             if z[5] <= ters and say_[z[3]] < 2 and sum(q[4] == z[4] for q in v) < 12:
@@ -13855,11 +13866,11 @@ def gerekcesiz_bahis(detay, m, s):
     if _YAZI_TURA.fullmatch(s[0]):
         return ("Gerekçesiz bahis: tek/çift gol yazı-tura gibidir, takımların durumuyla açıklanamaz; kuponlara "
                 "alınmadı.")
-    uyumsuz = (senaryo_uyumsuz(detay, m, s) or tablo_celiskisi(detay, m, s) or veri_celiskisi(detay, m, s)
-               or yakin_rakip_celiskisi(detay, m, s))
+    uyumsuz = senaryo_uyumsuz(detay, m, s) or GECMIS_ELER and (
+        tablo_celiskisi(detay, m, s) or veri_celiskisi(detay, m, s) or yakin_rakip_celiskisi(detay, m, s)) or None
     if uyumsuz:
         return uyumsuz
-    if not s[7] and len(s) > 9 and s[8] < s[9] - 0.03:
+    if GECMIS_ELER and not s[7] and len(s) > 9 and s[8] < s[9] - 0.03:
         return (f"Çelişki: kendi hesabımız bu bahsi oranların gösterdiğinden zor buluyor (hesabımız %{100 * s[8]:.0f}, "
                 f"oranlar %{100 * s[9]:.0f}). Sistemin görüşüyle çeliştiği için kuponlara alınmadı.")
     kart_ = re.fullmatch(r"Sarı kart (\d+\.5) (Alt|Üst)", s[0])
@@ -13885,6 +13896,8 @@ def mantik_sarti(detay, m, s):
     """Mantık şartı: bahsin kendisi (bileşikse her parçası) bu takımların maçlarında gösterdiği ihtimale yakın
     sıklıkta olmuş olmalı. 61 bin bahislik sınamada geçmişi ihtimalinin 10 puandan fazla altında kalan bahisler
     oranların dediğinden daha az tuttu; geçmişi destekleyenler tam oranların dediği kadar tuttu."""
+    if not GECMIS_ELER:
+        return None
     secenek_p = {x[0]: x[2] for x in detay.secenekler.get((m["Div"], m["HomeTeam"], m["AwayTeam"]), [])}
     for parca in [s[0]] + bilesenler(s[0]):
         p_ = s[2] if parca == s[0] else secenek_p.get(parca)
@@ -13932,7 +13945,7 @@ def mantik_kontrolu(detay, m, s):
         mot_ = (b.get("motivasyon") or {}).get(y)
         if mot_ and mot_[0] < 0 and re.search(r"motivasyonu düşük|elendi|hedefi kalmadı|rotasyon yapabilir", mot_[1]):
             celiski.append(f"maç yorumunda “{mot_[1]}” yazıyor; bu bahis {takim[y]} tarafını tutuyor")
-    fu = form_ustun(b)
+    fu = form_ustun(b) if GECMIS_ELER else None
     if fu is not None and 1 - fu in yanlar:
         celiski.append(f"formda üstün taraf {takim[fu]}; bu bahis {takim[1 - fu]} tarafını tutuyor")
     if bahis_ailesi(s[0]) in OGRENILEN:
@@ -13960,7 +13973,8 @@ def mantik_kontrolu(detay, m, s):
     # bahis seçimini etkilemez (yan_ yalnız açıklama için hesaplanır)
     haber_ = istihbarat_uyarilari(m, s)
     karar_ = YZ_KARAR.get((mac_no(m), s[0]))
-    if haber_ and not (karar_ and not karar_[0].startswith(("ÇIKAR", "EMİN"))):
+    # 26.12: oranlardan önce bilinen haber (geçen hafta alınan ceza gibi) oranın içindedir; yalnız sonradan çıkan haber ve erteleme eler
+    if any("oranlara yansımamış" in h_ or "ertelenmesi" in h_ for h_ in haber_) and not (karar_ and not karar_[0].startswith(("ÇIKAR", "EMİN"))):
         cikar = True
         uyari.insert(0, "Çelişki: " + haber_[0].rstrip(".") + "; yapay zeka bu haberi bu bahis için temize "
                         "çıkarmadı. Kuponlara alınmadı.")
@@ -13988,7 +14002,7 @@ def mantik_kontrolu(detay, m, s):
         uyari.insert(0, f"İddaa'nın güncel oranları bu bahse daha düşük ihtimal veriyor (%{100 * ip:.0f}, bizde "
                         f"%{100 * s[2]:.0f}). Oranlarımız eskimiş ya da yeni bir haber gelmiş olabilir; kuponlara alınmadı.")
     destek, karsi = kaynak_uyumu(detay, m, s)
-    if len(karsi) > len(destek):  # sınamada bu bahisler oranların dediğinden 2-3 puan az tuttu
+    if GECMIS_ELER and len(karsi) > len(destek):  # sınamada bu bahisler oranların dediğinden 2-3 puan az tuttu
         cikar = True
         uyari.insert(0, "Veriler birbirini desteklemiyor: " + ", ".join(karsi) + " bu bahse karşı"
                      + (", destekleyen yalnızca " + ", ".join(destek) if destek else "") + ". Kuponlara alınmadı.")
@@ -14000,10 +14014,7 @@ def mantik_kontrolu(detay, m, s):
     if yz_cikar:
         cikar = True
         uyari.insert(0, yz_uyari.pop(0))
-    if yz_uyari:  # yapay zekanın (yüksek güvenli olmayan) olumsuz bulgusu da bahsin dayandığı takımı zayıflatıyor
-        cikar = True
-        uyari.insert(0, "Çelişki: " + yz_uyari[0].rstrip(".") + ". Kuponlara alınmadı.")
-        uyari += yz_uyari[1:]
+    uyari += yz_uyari  # yapay zekanın olumsuz bulgusu risk olarak yazılır; bilinen eksik oranın içindedir (26.12)
     tarz_ = avrupa_tarz_kontrolu(m, s, b)
     if tarz_:
         cikar = True
@@ -18609,11 +18620,7 @@ def yz_uyarilari(m, s):
         etki, guven = str(b.get("etki", "")), str(b.get("guven", ""))
         zayif = {"ev_zayif": 0, "dep_zayif": 1}.get(etki)
         if zayif is not None and zayif in (taraf, gol_takimi):
-            if guven.startswith("yüksek"):  # kaynaklı ve güvenli bir eksiklik, bahsin dayandığı takımı zayıflatıyor
-                cikar = True
-                uyari.insert(0, f"Yapay zeka bulgusu (yüksek güven): {b.get('ozet', '')} Bu bahis kuponlara alınmadı.")
-            else:
-                uyari.append(f"Yapay zeka bulgusu: {b.get('ozet', '')}")
+            uyari.append(f"Risk (haber): {b.get('ozet', '')}")
     return cikar, uyari[:3]
 
 
@@ -19623,7 +19630,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261208"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261215"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
