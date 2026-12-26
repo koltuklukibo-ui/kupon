@@ -42,12 +42,12 @@ SKOR = "https://statisticsv2.iddaa.com/live-results?sportId=1"
 TR = timezone(timedelta(hours=3))
 
 # öneri eşikleri: hesabın ihtimali × İddaa oranı (100 TL'den beklenen dönüş / 100)
-# 26.12 (kullanıcı: "canlı hiç vermemeye başladı; eskisi gibi çok versin ama baştan savma olmasın"): 126 maçın kaydıyla sınandı
-# (arac/canli_sina.py). Kırmızı kart bilgisi olan 82 maçta 3.00+ oranlar: eşik 1.20 -> 8 oran 6 maç; 1.10 -> 23 oran 10 maç, 100 TL'den 234;
-# 1.05 -> 39 oran 13 maç, 285 (maç ağırlıklı 219 ±81). Eşik düşünce sonuç bozulmuyor. Kart bilgisi OLMAYAN maçlarda ise maç ağırlıklı 50:
-# o süzgeç kalıyor.
-ESIK = 1.05           # normal öneri (24.12'ye kadar 1.10)
-ESIK_YUKSEK = 1.05    # oran 3.00 ve üstü ("yüksek oran" öneri; 24.12'ye kadar 1.20)
+# 26.12: sabah "canlı hiç vermiyor" denince 3.00+ oranların eşiği 126 maçlık kayıtla 1.20'den 1.05'e indirildi; aynı gün 2 maçtan 5 öneri gitti,
+# hiçbiri tutmadı ("baya hata yapmaya başlamış"). O kayıttaki 39 oranın 12'si iki maçtandı: maç başına tek öneri sayınca 13 maçta 5 tutuyor,
+# yani kanıt zayıftı. Ortası: 1.15. İlk 20 dakikada da öneri yok (kayıtta ilk 30 dakika 100 TL'den 36).
+ESIK = 1.05           # normal öneri (telefona gitmez, yalnız ölçüm)
+ESIK_YUKSEK = 1.15    # oran 3.00 ve üstü
+ILK_DAKIKA = 20
 FARK_UST = 0.15       # hesabım İddaa'nın kendi ihtimalinden 15 puandan fazla yüksekse bilmediğim bir şey vardır
 GUNLUK_EN_COK = 120   # yalnız arıza freni; kullanıcı isteği (23.12): "3'le kısıtlama, avantajlı olunca göndermeye devam etsin"
 TURDA_EN_COK = 99  # 24.12 kullanıcı isteği: aynı maçtan avantajlı farklı bahisler kısıtlanmasın (önceden 3)
@@ -243,6 +243,19 @@ def canli_ihtimaller(sec, p, kat=1.0):
         q = dict(zip(kalan, adil([sec[i][1] for i in kalan])))
         return [min(0.99, kat * q[i]) if i in q else None for i in range(len(sec))]
     return [1 / (od * 1.24) if od > 1.0 else None for _, od in sec]
+
+
+def fikir(st, n, h, a):
+    """Bahsin dayandığı fikir: hangi takımın lehine (0/1) ya da "az gol" / "çok gol". 0-1'de "biri gol atamaz" da deplasman lehinedir."""
+    y = lehine(st, n)
+    if y is not None:
+        return y
+    n = str(n)
+    if st == 131:
+        if n in ("Yok", "Hayır"):
+            return 1 if h == 0 and a > 0 else 0 if a == 0 and h > 0 else "az gol"
+        return 0 if h == 0 and a > 0 else 1 if a == 0 and h > 0 else "çok gol"
+    return "az gol" if n in ("Alt", "Olmaz", "0") else "çok gol" if n == "Üst" else n
 
 
 def lehine(st, n):
@@ -1277,7 +1290,7 @@ def dongu(durum, simdi, konu):
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
                 aday5.append((g, p, od, ipi, e, m, n, (h, a, dk)))
-            if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.12):
+            if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.12) or dk < ILK_DAKIKA:
                 continue
             if not (0.03 <= p - ipi <= FARK_UST):
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
@@ -1299,9 +1312,17 @@ def dongu(durum, simdi, konu):
             ayni.add(a_)
             tekil.append(x)
     yeni = tekil
-    tur_say = Counter()
+    tur_say, fikirler = Counter(), set()
     for g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu, es), k in yeni:
         kid = str(e.get("i"))
+        # 26.12: Prachuap maçında aynı dakikada aynı fikre (deplasman) üç öneri gitti; üçü birden yatar. Aynı maçta aynı fikirden bir öneri:
+        # yenisi ancak önceki tuttuysa ya da fikir değiştiyse. Bu turda da fikir başına en iyi öneri (liste kazanca göre sıralı)
+        fk_ = fikir(m.get("st"), n, h, a)
+        if (kid, fk_) in fikirler or any(str(o.get("canli")) == kid and o.get("sonuc") is not True and o.get("oran", 0) >= 3.0 and od >= 3.0
+                                         and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
+            sayac["aynı maçta aynı fikir"] += 1
+            continue
+        fikirler.add((kid, fk_))
         saatte = sum(1 for o in durum.get("oneriler", []) if o["canli"] == kid and simdi.timestamp() - o["t"] < 3600)
         if saatte >= MAC_SAATTE or tur_say[kid] >= TURDA_EN_COK:
             continue

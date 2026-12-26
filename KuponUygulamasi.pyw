@@ -10016,7 +10016,7 @@ GUN_BILINEN = re.compile(r"Maç sonucu [12]|Çifte şans (1X|X2|12)|[1-4]\.5 (Al
                          r"Karşılıklı gol Var ve 2\.5 Üst|Maç sonucu [12] ve 1\.5 Üst|İlk yarı 0\.5 Üst")
 BILINEN_BAHIS = re.compile(r"Maç sonucu [1X2]( ve (Karşılıklı gol (Var|Yok)|[1-4]\.5 (Alt|Üst)))?|Çifte şans (1X|X2|12)( ve [1-4]\.5 (Alt|Üst))?|[0-6]\.5 (Alt|Üst)|"
                            r"Karşılıklı gol (Var|Yok)( ve 2\.5 (Alt|Üst))?|(Ev sahibi|Deplasman) [0-3]\.5 (Alt|Üst)|İlk yarı sonucu [1X2]|İlk yarı Çifte şans (1X|X2|12)|"
-                           r"İlk yarı [0-2]\.5 (Alt|Üst)|İlk yarı (Ev sahibi|Deplasman) 0\.5 (Alt|Üst)|İlk yarı Karşılıklı gol (Var|Yok)|İlk yarı/Maç sonucu [1X2]/[1X2]|"
+                           r"İlk yarı [0-2]\.5 (Alt|Üst)|İlk yarı (Ev sahibi|Deplasman) 0\.5 Üst|İlk yarı Karşılıklı gol (Var|Yok)|İlk yarı/Maç sonucu [1X2]/[1X2]|"
                            r"Handikap \(0:1\) 1|Handikap \(1:0\) 2|(Korner|Toplam kart|Sarı kart) \d+\.5 (Alt|Üst)|İlk yarı korner \d\.5 (Alt|Üst)")
 KOMB_TANIDIK = BUYUK + ("E1", "SC0", "N1", "P1", "B1", "G1", "T2", "E2", "D2", "I2", "E3")
 KOMB_NOT = {}
@@ -12005,8 +12005,8 @@ def canli_html(simdi):
             " Elenenler: " + "; ".join(elenen_) + "." if elenen_ else "") + " " if n_.get("futbol") else "")
         + (f"Şimdiye dek ölçülen {tum_} canlı orandan yalnız {karli_} tanesi hesaba göre kârlıydı: fırsat gerçekten seyrek. " if tum_ >= 200 else "")
         + "26 Aralık'ta kopmuş maç (fark 3 ve üstü) için hesap 15.628 maçla düzeltildi; o maçlarda geride olan takıma öneri verilmez. Aynı gün "
-          "eşik 126 maçın kaydıyla yeniden sınandı ve gevşetildi: oranın hesaba göre en az %5 ucuz olması yetiyor (önce %10, "
-          "3.00 üstünde %20'ydi). Kırmızı kart bilgisi olmayan maçlar elenmeye devam ediyor: o maçlardaki öneriler kötü sonuç verdi.</small></p></details>")
+          "eşik önce fazla gevşetildi, sonra ortaya çekildi: 3.00 ve üstü oranın hesaba göre en az %15 ucuz olması gerekir. İlk 20 dakikada "
+          "öneri yok; aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlar elenmeye devam ediyor: o maçlardaki öneriler kötü sonuç verdi.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
@@ -19639,7 +19639,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261221"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261229"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
