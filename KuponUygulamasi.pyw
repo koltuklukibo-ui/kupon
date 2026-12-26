@@ -2649,7 +2649,10 @@ ARSIV_DUZ = {
     "Handikap (0:1) X": (0.058, 0.343, -1.234), "Handikap (0:1) 1": (-0.065, 0.055, -1.189), "Handikap (0:1) 2": (-0.007, 0.117, 0.121),
     "Handikap (1:0) X": (0.033, 0.313, -1.323), "Deplasman 1.5 Üst": (0.071, -0.036, -0.763), "Deplasman 1.5 Alt": (-0.070, -0.044, 0.693),
     "İlk yarı/Maç sonucu 1/1": (-0.027, 0.087, -1.101), "İlk yarı/Maç sonucu X/1": (-0.023, 0.153, -1.783),
-    "İlk yarı/Maç sonucu X/2": (-0.053, 0.180, -2.102)}
+    "İlk yarı/Maç sonucu X/2": (-0.053, 0.180, -2.102),
+    # 26.12: 56.775 maçta (22 lig, 8 sezon) 76 bahis türü yeniden kıyaslandı: 71'i 1 puan içinde isabetli. İki dönemde de aynı yönde sapanlar:
+    # daha çok gol ilk yarıda %30.5 → gerçek %29.4, ikinci yarı beraberlik %36.0 → %35.2 (yarısı golün yarılara payından, o kısım zaten düzgün)
+    "Toplam gol: daha çok gol ilk yarıda": (-0.035, 0.0, 0.0), "İkinci yarı sonucu X": (-0.025, 0.0, 0.0)}
 ARSIV_HAM = {}  # (maç no, bahis) -> düzeltmeden önceki ihtimal: İddaa kaydı hep aynı tanımla tutulsun
 
 
@@ -16156,7 +16159,15 @@ def kumeli_z(farklar):
     return sum(k.values()) / kare if kare else 0.0
 
 
-def harman(tur, pm, pi):
+# 26.12 araştırması: golün dakikasına bakan özel bahislerin hesabı 15.628 maçta sınandı (11 lig, 5 sezon): ilk 15 dk hesap %31.2 / gerçek
+# %30.7, ilk 20 dk %39.8 / %39.5, ilk 30 dk %53.7 / %53.6, gol dakikaları toplamı 151+ %42.2 / %42.0, geriden gelip kazanma %13.0 / %12.5
+# (son iki sezon). Bunlarda hesaba güvenilir (0.90); kart, ceza sahası dışı, yedek golü gibi sınanamayanlarda karne dolana dek yarı yarıya
+# (önce hepsi 0.70: sınanmamış hesaplar oyuncu ve takım bahislerinde iyimser çıkmıştı).
+OZEL_SINANDI = re.compile(r"\d\d:00-\d\d:00 Dakika Aralığında Gol Olur|Gol Dakikaları Toplamı En Az \d+ Olur|İki Takım da En Az 2 Gol Atar|"
+                          r"Herhangi Bir Yarı Berabere Biter|Herhangi Bir Takım Geriden Gelip Kazanır")
+
+
+def harman(tur, pm, pi, ad=""):
     """Modelimiz ile İddaa'nın fiyatının ağırlıklı ortalaması. Ağırlık, bu türdeki geçmiş bahislerin gerçek sonuçlarından
     öğrenilir (model_pazar_karnesi): model İddaa'dan isabetliyse artar, değilse azalır; veri azken model %35."""
     # karnesi olmayan türde modele %35 güvenilir (21.12: kart verisine dayanan modelimiz iyimser çıkmıştı; İddaa'nın
@@ -16164,7 +16175,7 @@ def harman(tur, pm, pi):
     if tur in ("oyuncu2", "özel"):
         # 9.775 oyuncu-maçta görülmemiş dönemde kalibre çıkan yeni hesap (pitch.py): başlangıçta ağırlığı %70 ve İddaa'nın
         # payı ayıklanmış ihtimalinin üstüne çıkabilir; kendi karnesi dolunca ağırlığı o belirler
-        w = MODEL_AGIRLIK.get(tur, 0.70)
+        w = MODEL_AGIRLIK.get(tur, 0.70 if tur != "özel" else 0.90 if OZEL_SINANDI.fullmatch(ad) else 0.50)
         return min(0.97, (w * pm + (1 - w) * pi) * MODEL_KALIBRE.get(tur, 1.0))
     w = MODEL_AGIRLIK.get(tur, 0.35)
     # 22.12: oyuncu bahislerinin 95'inden %19'u tuttu; model %24, İddaa %33 diyordu. Ağırlık ayarı bunu düzeltemez
@@ -16764,7 +16775,7 @@ def ozel_pazarlar_ekle(havuz, ham):
                 continue
             fiyat.append((p * o, ad_, o, p, m))
             pi = min(0.97, 0.86 / o)
-            pr = harman("özel", p, pi)
+            pr = harman("özel", p, pi, ad_)
             ad = f"Özel: {ad_}"
             ek = (f" Maçın kart beklentisi {kart:.1f}." if "Kart" in ad_ and kart else
                   f" Maçın gol beklentisi {bek[0] + bek[1]:.1f}.")
@@ -19507,7 +19518,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261055"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261106"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
