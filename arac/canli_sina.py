@@ -1,5 +1,5 @@
 """Canlı ölçüm kaydıyla kural sınaması: yalnız toplam sayıları yazar, hiçbir şeyi değiştirmez."""
-import json, math, sys
+import json, math
 from collections import defaultdict
 from pathlib import Path
 d = json.loads((Path.home() / "KuponCanli" / "olcum.json").read_text(encoding="utf-8"))

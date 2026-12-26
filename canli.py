@@ -42,8 +42,12 @@ SKOR = "https://statisticsv2.iddaa.com/live-results?sportId=1"
 TR = timezone(timedelta(hours=3))
 
 # öneri eşikleri: hesabın ihtimali × İddaa oranı (100 TL'den beklenen dönüş / 100)
-ESIK = 1.10           # normal öneri
-ESIK_YUKSEK = 1.20    # oran 3.00 ve üstü ("yüksek oran" öneri): model hatasına karşı daha temkinli
+# 26.12 (kullanıcı: "canlı hiç vermemeye başladı; eskisi gibi çok versin ama baştan savma olmasın"): 126 maçın kaydıyla sınandı
+# (arac/canli_sina.py). Kırmızı kart bilgisi olan 82 maçta 3.00+ oranlar: eşik 1.20 -> 8 oran 6 maç; 1.10 -> 23 oran 10 maç, 100 TL'den 234;
+# 1.05 -> 39 oran 13 maç, 285 (maç ağırlıklı 219 ±81). Eşik düşünce sonuç bozulmuyor. Kart bilgisi OLMAYAN maçlarda ise maç ağırlıklı 50:
+# o süzgeç kalıyor.
+ESIK = 1.05           # normal öneri (24.12'ye kadar 1.10)
+ESIK_YUKSEK = 1.05    # oran 3.00 ve üstü ("yüksek oran" öneri; 24.12'ye kadar 1.20)
 FARK_UST = 0.15       # hesabım İddaa'nın kendi ihtimalinden 15 puandan fazla yüksekse bilmediğim bir şey vardır
 GUNLUK_EN_COK = 120   # yalnız arıza freni; kullanıcı isteği (23.12): "3'le kısıtlama, avantajlı olunca göndermeye devam etsin"
 TURDA_EN_COK = 99  # 24.12 kullanıcı isteği: aynı maçtan avantajlı farklı bahisler kısıtlanmasın (önceden 3)
@@ -1260,7 +1264,7 @@ def dongu(durum, simdi, konu):
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
                 aday5.append((g, p, od, ipi, e, m, n, (h, a, dk)))
-            if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.15):
+            if g < (ESIK_YUKSEK if yuksek else ESIK) or (yuksek and p < 0.12):
                 continue
             if not (0.03 <= p - ipi <= FARK_UST):
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)

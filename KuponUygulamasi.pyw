@@ -11837,8 +11837,8 @@ def canli_html(simdi):
         f"Bugün {n_['futbol']} canlı futbol maçı görüldü, {n_['bakilan']} tanesinde öneri arandı." + (
             " Elenenler: " + "; ".join(elenen_) + "." if elenen_ else "") + " " if n_.get("futbol") else "")
         + (f"Şimdiye dek ölçülen {tum_} canlı orandan yalnız {karli_} tanesi hesaba göre kârlıydı: fırsat gerçekten seyrek. " if tum_ >= 200 else "")
-        + "Eşik de bilerek yüksek: oranın hesaba göre en az %10 (3.00 üstünde %20) ucuz olması gerekir. Hesap küçük farklarda İddaa'dan iyi "
-          "olduğunu gösteremedi; eşiği indirmek çok öneri, az isabet demek.</small></p></details>")
+        + "26 Aralık'ta eşik 126 maçın kaydıyla yeniden sınandı ve gevşetildi: oranın hesaba göre en az %5 ucuz olması yetiyor (önce %10, "
+          "3.00 üstünde %20'ydi). Kırmızı kart bilgisi olmayan maçlar elenmeye devam ediyor: o maçlardaki öneriler kötü sonuç verdi.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
@@ -19461,7 +19461,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612260934"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612260941"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
