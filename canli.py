@@ -133,6 +133,15 @@ for _a, _b, _k in ((1, 15, 0.9472), (16, 30, 0.966), (31, 44, 0.9902), (45, 45, 
     for _i in range(_a, _b + 1):
         DK_PAY[_i] *= _k
 EN_GOL = 7
+# 26.12 (Malut United 0-3 ve 0-4 gerideyken üç öneri, üçü de yattı): hesap 2+ geride olan takımı tek kalemde sayıyordu. 15.628 maçın
+# dakikalarında 3 geride olan takım hesaptan %5, 4+ geride olan %21 az gol attı (ilk 3 sezonda 4+: x0.74, görmediği 2 sezonda x0.78);
+# farkın neredeyse hepsi 75. dakikadan sonra (3 geride x0.87, 4+ geride x0.65): maç kopunca tempo ve uzatma düşüyor.
+# (fark, 75'ten sonra mı) -> gol hızı çarpanı; az veride 1'e çekilmiş (50 gollük ön bilgi)
+FARK_CARPAN = {(-3, False): 1.0, (-3, True): 0.88, (-4, False): 0.95, (-4, True): 0.73, (3, True): 0.97, (4, True): 0.885}
+
+
+def fark_carpani(f, s):
+    return FARK_CARPAN.get((max(-4, min(4, f)), s >= 75), 1.0)
 
 
 def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0)):
@@ -148,15 +157,15 @@ def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0)):
     for s in range(t0, 90):
         g, w = max(0.0, (s - 45) / 45), DK_PAY[s + 1]
         et = {-2: HIZ[1] + g * HIZ[5], -1: HIZ[2] + g * HIZ[5], 0: g * HIZ[7], 1: HIZ[3] + g * HIZ[6], 2: HIZ[4] + g * HIZ[6]}
-        pe = {f: 1 - math.exp(-c[0] * w * math.exp(v)) for f, v in et.items()}
-        pd = {f: 1 - math.exp(-c[1] * w * math.exp(v)) for f, v in et.items()}
+        pe = {f: 1 - math.exp(-c[0] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s)) for f in range(-4, 5)}
+        pd = {f: 1 - math.exp(-c[1] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s)) for f in range(-4, 5)}
         N = [[0.0] * EN_GOL for _ in range(EN_GOL)]
         for i in range(EN_GOL):
             for j in range(EN_GOL):
                 q = J[i][j]
                 if q < 1e-12:
                     continue
-                f = max(-2, min(2, f0 + i - j))
+                f = max(-4, min(4, f0 + i - j))
                 x, y = pe[f], pd[-f]
                 i2, j2 = min(EN_GOL - 1, i + 1), min(EN_GOL - 1, j + 1)
                 N[i][j] += q * (1 - x) * (1 - y)
@@ -1253,6 +1262,10 @@ def dongu(durum, simdi, konu):
             yan_ = lehine(st, n)
             if yan_ is not None and rotasyon[yan_]:
                 continue  # yedek ağırlıklı çıkan takımın lehine öneri yok
+            if yan_ is not None and (h - a if yan_ == 0 else a - h) <= -3:
+                # 26.12: kopmuş maçta geride olan takıma öneri yok. Ölçümde farkın 3+ olduğu 13 maçta İddaa bizden isabetliydi (binde 33)
+                sayac["maç kopmuş, geride olan takım"] += 1
+                continue
             if g < 0.98 or p - ipi < 0.02:
                 continue
             yrm = yorum_kur(st, sov, n, ev_, dep_, baglam)
@@ -1313,6 +1326,12 @@ def dongu(durum, simdi, konu):
             metin += "\nVeri notu: " + notlar[0]
         if od >= 3.0:
             metin += f"\nYüksek oran: tutarsa 100 TL'den {100 * od:.0f} TL döner."
+        yan_ = lehine(m.get("st"), n)
+        onceki_ = [o_ for o_ in durum.get("oneriler", []) if o_.get("bildirildi") and str(o_.get("canli")) == kid
+                   and yan_ is not None and lehine(o_.get("st"), o_.get("n")) == yan_]
+        if onceki_:  # 26.12: aynı takıma üç öneri üç ayrı şans gibi göründü, üçü birden yattı
+            metin += (f"\nDikkat: bu maçta {ev if yan_ == 0 else dep} için {len(onceki_) + 1}. öneri. Aynı fikrin devamı; öncekilerle birlikte "
+                      "tutar ya da birlikte yatar.")
         metin += "\n" + gercek_olcum(durum) + olcum_notu(durum)
         kayit = {"t": simdi.timestamp(), "gun": f"{simdi:%Y-%m-%d}", "canli": kid, "mpi": str(e.get("mpi") or ""),
                  "mac": f"{ev} - {dep}", "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": ad, "oran": od,

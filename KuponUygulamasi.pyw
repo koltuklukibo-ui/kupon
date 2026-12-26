@@ -9743,6 +9743,19 @@ def kupon_listesi(havuz, detay=None):
         except Exception as h:
             print(f"Premier Lig kombinesi kurulamadı: {type(h).__name__}: {h}")
         pl_ = kaydet(pl_)
+    # 5 orana tek maçla: ana kuponda olmayan maçlardan en çok iki tane. 26.12 araştırması: 5 orana çıkmanın en sık tutan yolu bu (İddaa payını bir
+    # kez keser). Kayıtlarda fiyatı iyi (ihtimal × oran 0.84+) 4.7-6.5 oranlı 85 tek bahis %18.8, aynı günlerin iki maçlı 5-6 oranlıları
+    # %12-13 tuttu. En sonda kurulduğu için maçları öbür kuponlar alıyor, çoğu gün boş kalıyordu; artık ana kupondan hemen sonra seçilir
+    tekler = []
+    if IDDAA:
+        FIYATLI_ELENEN.clear()
+        aday_ = tek_mac_bes([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan], detay)
+        for p_, o_, m, s in aday_[:2]:
+            tekler.append(kaydet((math.log(p_), o_, [(m, s)])))
+        if not ARG_KLASOR_TEST():
+            print(f"Tek maç 5 oran: {len(aday_)} aday maç; elenen {dict(FIYATLI_ELENEN)}" + ("; " + " | ".join(
+                f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {o_:.2f} tutma %{100 * p_:.0f}" for p_, o_, m, s in aday_[:4]) if aday_ else ""))
+    tekler += [None, None]
     # 22.12: rahat ve değer kuponu ana kupondan önce kurulup maçları alıyordu; 5 oranlı kombine kalan maçlara kalıyordu.
     # Artık ilk seçim hakkı ana kuponun, sonra rahat kupon (kullanıcı isteği 20.12: "gönül rahatlığıyla oynayayım")
     rahat = kaydet(rahat_kupon(uyumlu(bos(havuz)), detay))
@@ -9774,16 +9787,6 @@ def kupon_listesi(havuz, detay=None):
     # (en az %25 tutma) daha çok tutan kupon demek; 5+ ek kuponlar ondan sonra kalan maçlarla kurulur
     dengeli2 = bos(ana_havuz) and en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5)
     dengeli2 = kaydet(dengeli2 if dengeli2 and math.exp(dengeli2[0]) >= 0.25 else None)
-    # 5 orana tek maçla: öbür kuponlarda olmayan maçlardan en çok iki tane
-    tekler = []
-    if IDDAA:
-        aday_ = tek_mac_bes([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan], detay)
-        for p_, o_, m, s in aday_[:2]:
-            tekler.append(kaydet((math.log(p_), o_, [(m, s)])))
-        if not ARG_KLASOR_TEST():
-            print(f"Tek maç 5 oran: {len(aday_)} aday maç" + ("; " + " | ".join(
-                f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {o_:.2f} tutma %{100 * p_:.0f}" for p_, o_, m, s in aday_[:4]) if aday_ else ""))
-    tekler += [None, None]
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
               f"{bool(en_iyi_yapi([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan]))}")
@@ -9903,6 +9906,9 @@ def gercekci_p(s):
     return s[2]
 
 
+FIYATLI_ELENEN = Counter()
+
+
 def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
     """İhtimali yarının altında ama fiyatı iyi bahisler, maçın bütün seçeneklerinden. 22.12 denetimi: eski “yüksek oran
     kanıtı” kuralı bu bahisleri ancak modelimiz piyasadan 3-15 puan iyimserse alıyor, %25'in altını hiç almıyordu; oysa
@@ -9928,8 +9934,11 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
                 continue
             s2 = (s[0], x[0], p) + tuple(s[3:])
             if detay is not None:
-                if not esikten_uzak(detay, m, s2, p_min=p_alt) or not s[7] and not (s[8] >= s[9] - 0.03 and s[6] >= s[9] - 0.05):
+                if not esikten_uzak(detay, m, s2, p_min=p_alt):
+                    FIYATLI_ELENEN["çizgiye yakın"] += 1
                     continue
+                # 26.12 araştırması: "modelimiz ve sezon geçmişi oranla aynı fikirde olsun" şartı yalnız burada kalktı. Modelimizin oranı fazla
+                # bulduğu bahislerde oran %56.5, model %46.9 demişti, gerçek %55.6: itirazı isabet katmıyor, iyi fiyatlı bahisleri eliyordu
                 FIYATLI.add(k_)
                 try:
                     takildi = mantik_kontrolu(detay, m, s2)[0]  # kuponların bütün çelişki kuralları (senaryo, form, haber, yorumcu)
@@ -9937,6 +9946,7 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
                     takildi = True
                 if takildi:
                     FIYATLI.discard(k_)
+                    FIYATLI_ELENEN["çelişki kuralı"] += 1
                     continue
                 FIYATLI_ONAY.add((s2[0], s2[1], round(s2[2], 6)))
             v.append(s2)
@@ -11881,7 +11891,8 @@ def canli_html(simdi):
         f"Bugün {n_['futbol']} canlı futbol maçı görüldü, {n_['bakilan']} tanesinde öneri arandı." + (
             " Elenenler: " + "; ".join(elenen_) + "." if elenen_ else "") + " " if n_.get("futbol") else "")
         + (f"Şimdiye dek ölçülen {tum_} canlı orandan yalnız {karli_} tanesi hesaba göre kârlıydı: fırsat gerçekten seyrek. " if tum_ >= 200 else "")
-        + "26 Aralık'ta eşik 126 maçın kaydıyla yeniden sınandı ve gevşetildi: oranın hesaba göre en az %5 ucuz olması yetiyor (önce %10, "
+        + "26 Aralık'ta kopmuş maç (fark 3 ve üstü) için hesap 15.628 maçla düzeltildi; o maçlarda geride olan takıma öneri verilmez. Aynı gün "
+          "eşik 126 maçın kaydıyla yeniden sınandı ve gevşetildi: oranın hesaba göre en az %5 ucuz olması yetiyor (önce %10, "
           "3.00 üstünde %20'ydi). Kırmızı kart bilgisi olmayan maçlar elenmeye devam ediyor: o maçlardaki öneriler kötü sonuç verdi.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
@@ -19494,7 +19505,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612261018"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612261047"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
