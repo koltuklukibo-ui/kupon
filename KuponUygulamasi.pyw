@@ -2703,15 +2703,47 @@ def arsiv_p(ad, p):
     return p * max(0.85, min(1.2, q / p))
 
 
+# 27.12 (kullanıcı: "berabere biter dediğin maçların kaçı yattı"): Serie B'de beraberlik, oranların dediğinden sık geliyor. 8 sezon, 2.837 maç:
+# %31.5 (oranlar %29.0; z 2.9), Pinnacle'ın kapanış oranına göre de %32.1'e %29.7; 8 sezonun 7'sinde aynı yönde. Beraberlik ihtimali %27 ve üstü
+# (dengeli) maçlarda fark 3.6-4.2 puan. 22 lig arasından seçildiği için temkinli: 3 puan eklenir. Öbür liglerde böyle bir kayma yok
+LIG_BERABERE = {"I2": 0.03}
+
+
+def lig_berabere_orani(lig, ad, px, p):
+    """Beraberlik düzeltmesinin bu bahsin ihtimaline çarpanı (px: oranların beraberlik ihtimali, p: bahsin ihtimali)."""
+    ek = LIG_BERABERE.get(lig)
+    if not ek or not px or px < 0.27 or not p:
+        return 1.0
+    kis = (1 - px - ek) / (1 - px)  # iki takımın kazanma ihtimali birlikte küçülür
+    if ad == "Maç sonucu X":
+        return (px + ek) / px
+    if ad in ("Maç sonucu 1", "Maç sonucu 2"):
+        return kis
+    if ad == "Çifte şans 12":
+        return (1 - px - ek) / p
+    if ad in ("Çifte şans 1X", "Çifte şans X2"):
+        return (1 - (1 - p) * kis) / p
+    return 1.0
+
+
 def arsiv_duzelt(havuz, detay):
     """Oranlı gol/taraf bahislerinde ARSIV_DUZ, tek yerde ve bir kez (sayfanın her yeri aynı ihtimali göstersin). Pinnacle'ın o
     bahis için kendi oranı varsa dokunulmaz."""
     ARSIV_HAM.clear()
     yeni = []
+    n_ber = 0
     for m, sec in havuz:
         v = []
+        px_ = next((s[9] for s in sec if s[0] == "Maç sonucu X" and not s[7] and len(s) > 9), None) if m["Div"] in LIG_BERABERE else None
         for s in sec:
             k = (mac_no(m), s[0])
+            if px_ and not s[7] and len(s) > 9 and s[9]:
+                r = lig_berabere_orani(m["Div"], s[0], px_, s[9])
+                if abs(r - 1) >= 0.005:
+                    ARSIV_HAM[k] = s[9]
+                    n_ber += s[0] == "Maç sonucu X"
+                    p2 = min(0.97, s[2] * r)
+                    s = s[:2] + (p2,) + s[3:6] + (min(0.99, max(0.01, s[6] + p2 - s[2])),) + s[7:9] + (min(0.97, s[9] * r),) + s[10:]
             if s[0] in ARSIV_DUZ and not s[7] and len(s) > 9 and s[9] and k not in KESKIN_P:
                 r = arsiv_p(s[0], s[9]) / s[9]
                 if abs(r - 1) >= 0.005:
@@ -2723,7 +2755,7 @@ def arsiv_duzelt(havuz, detay):
         if detay is not None:
             detay.secenekler[(m["Div"], m["HomeTeam"], m["AwayTeam"])] = v
     if ARSIV_HAM:
-        print(f"Arşiv ihtimal düzeltmesi (31.390 maç): {len(ARSIV_HAM)} bahis")
+        print(f"Arşiv ihtimal düzeltmesi (31.390 maç): {len(ARSIV_HAM)} bahis; Serie B beraberlik +3 puan: {n_ber} maç")
     return yeni
 
 
@@ -19902,7 +19934,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270612"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270622"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
