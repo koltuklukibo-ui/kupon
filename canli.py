@@ -996,7 +996,7 @@ def karne(durum):
             continue
         gorulen.add(a_)
         maclar.add(o["canli"])
-        for k in ("genel", "yüksek oran" if o["oran"] >= 3.0 else "normal") + (
+        for k in ("düşük oran sekmesi",) if o.get("dusuk") else ("genel", "yüksek oran" if o["oran"] >= 3.0 else "normal") + (
                 ("maç yorumu destekliyor" if o["dayanak"] else "yalnız oran farkı",) if o.get("dayanak") is not None else ()):
             n, t, e, d = v.get(k, (0, 0, 0.0, 0.0))
             v[k] = (n + 1, t + bool(o["sonuc"]), e + o["p"], d + (o["oran"] if o["sonuc"] else 0.0))
@@ -1162,9 +1162,12 @@ def esik_ogren(durum):
 
 # 27.12 (kullanıcı: "1.40-1.60 oranlı ayrı bir bildirim sekmesi; tutacağını düşününce atsın", "maç önü 1.20 olan oran zaman geçince 1.50 olur"):
 # düşük oranlı canlılar ntfy'de ayrı konuya (konu adı + "-dusuk") gider. Ölçümde bu oranların %52'si tuttu, başa baş için %67 gerekir. İki aile
-# izlenir; bir aile en az 15 maçta, 15 maçlık İddaa ortalaması ön bilgisiyle bile yatırılanı geri getirmeden telefona tek öneri gitmez
+# izlenir. "gollu" ancak en az 15 maçta, 15 maçlık İddaa ortalaması ön bilgisiyle bile yatırılanı geri getirince açılır. "hesap" 27.12'de
+# kullanıcının üçüncü isteğiyle açıldı: hesap x oran >= 0.90 olan ilk anlar 41 maçta 27 tuttu (%66), 100 TL'den 101: başa baş, kâr değil.
+# Günde ~8 öneri. 20+ maçta 100 TL'den dönen 88'in altına inerse kendiliğinden kapanır
 DUSUK = (1.40, 1.65)
-DUSUK_AD = {"hesap": "hesabımız ucuz buluyor", "gollu": "bol gol beklenen maçta geciken gol (üst)"}
+DUSUK_DEGER = 0.90
+DUSUK_AD = {"hesap": "hesabımızın tutmaya yakın gördüğü", "gollu": "bol gol beklenen maçta geciken gol (üst)"}
 
 
 def on_ust(lh, la, sov):
@@ -1179,7 +1182,7 @@ def dusuk_aile(st, sov, n, od, p, ipi, lb, kart_var):
     """1.40-1.65 oranlı bahsin girdiği izleme aileleri."""
     v = []
     if DUSUK[0] <= od <= DUSUK[1]:
-        if kart_var and p * od >= 1.0 and 0.02 <= p - ipi <= FARK_UST:
+        if kart_var and p * od >= DUSUK_DEGER and p - ipi <= FARK_UST:
             v.append("hesap")
         if kart_var and st in (14, 18) and str(n) == "Üst" and lb and on_ust(lb[0], lb[1], sov) >= 0.75:
             v.append("gollu")
@@ -1211,7 +1214,7 @@ def dusuk_ogren(durum):
     for a_, v in aile.items():
         don = sum(o * y for o, y, _ in v)
         kay[a_] = {"mac": len(v), "tuttu": sum(y for _, y, _ in v), "iddaa": round(sum(q for _, _, q in v), 1), "don": round(100 * don / max(1, len(v))),
-                   "acik": len(v) >= 15 and (don + 15 * 0.85) / (len(v) + 15) >= 1.0}
+                   "acik": len(v) < 20 or don / len(v) >= 0.88 if a_ == "hesap" else len(v) >= 15 and (don + 15 * 0.85) / (len(v) + 15) >= 1.0}
     durum["dusuk"] = {"aile": kay, "liste": sorted(liste, key=lambda z: -z["t"])[:25]}
     return kay
 
@@ -1221,27 +1224,31 @@ def dusuk_konu(konu):
 
 
 def dusuk_mesaj(durum, simdi, konu, gun=None):
-    """Düşük oran sekmesine: bir kez tanıtma, sonra her gece kısa karne. Kanıtlanmadan öneri gitmez."""
+    """Düşük oran sekmesine: bir kez tanıtma, sonra her gece kısa karne (önce telefona gidenler, sonra ölçümde izlenenler)."""
     d_ = durum.get("dusuk") or {}
     if not konu or not d_.get("aile"):
         return
     kay = "\n".join(f"• {bas_harf(DUSUK_AD[a_])}: {x['mac']} maçta {x['tuttu']} tuttu, 100 TL'den {x['don']} TL. {'AÇIK' if x['acik'] else 'Henüz kapalı.'}"
                     for a_, x in d_["aile"].items() if x["mac"])
     if gun is None:
-        if durum.get("dusuk_selam"):
+        if durum.get("dusuk_selam") == 2:
             return
         baslik = "Düşük oran sekmesi hazır"
-        metin = ("1.40-1.65 oranlı canlılar yalnız buraya gelecek. Şu an kârlı oldukları kanıtlanmadığı için öneri yok; her gece karnesi gelir, "
-                 "kanıtlanınca öneriler kendiliğinden başlar.\n" + kay)
+        metin = ("1.40-1.65 oranlı canlı öneriler yalnız buraya gelir, gece de karnesi. Ölçümde başa baş çıktılar, kâr garantisi yok: "
+                 "10 önerinin 3-4'ü yatar. Yüksek girme.\n" + kay)
     else:
-        v = [x for x in d_.get("liste", []) if f"{datetime.fromtimestamp(x['t'], TR):%Y-%m-%d}" == gun and x["sonuc"] is not None]
-        if not v:
-            return
-        baslik = f"Düşük oran karnesi: dün {len(v)} izlendi, {sum(x['sonuc'] for x in v)} tuttu"
+        v = [x for x in durum.get("oneriler", []) if x.get("dusuk") and x.get("bildirildi") and x.get("gun") == gun and x.get("sonuc") is not None]
+        if v:
+            baslik = f"Düşük oran: dün {len(v)} öneri gitti, {sum(x['sonuc'] for x in v)} tuttu, 100 TL'den {100 * sum(x['oran'] * x['sonuc'] for x in v) / len(v):.0f} TL"
+        else:
+            v = [x for x in d_.get("liste", []) if f"{datetime.fromtimestamp(x['t'], TR):%Y-%m-%d}" == gun and x["sonuc"] is not None]
+            if not v:
+                return
+            baslik = f"Düşük oran karnesi: dün {len(v)} izlendi, {sum(x['sonuc'] for x in v)} tuttu"
         metin = "\n".join(f"{'✅' if x['sonuc'] else '❌'} {x['mac']} ({x['dk']}') {x['ad']} · {x['oran']:.2f}" for x in v[:8]) + "\nBaşından beri:\n" + kay
     try:
         u.bildirim_gonder(dusuk_konu(konu), baslik, metin, 2 if gun else 3, "seedling")
-        durum["dusuk_selam"] = True
+        durum["dusuk_selam"] = 2
     except Exception as h:
         print(f"Düşük oran mesajı gönderilemedi: {type(h).__name__}")
 
@@ -1464,7 +1471,9 @@ def dongu(durum, simdi, konu):
             if p < 0.08 or od < 1.15:
                 continue
             yuksek, p_ham = od >= 3.0, p
-            w_ = max(0.5, agirlik) if yuksek else agirlik  # yüksek oranda karar öğrenilen eşikle; gösterilen ihtimal yine İddaa'ya çekilir
+            aile_ = (durum.get("dusuk") or {}).get("aile") or {}
+            dus_ = dk >= ILK_DAKIKA and any((aile_.get(a_) or {}).get("acik") for a_ in dusuk_aile(st, sov, n, od, p_ham, ipi, (lh, la), kart_var))
+            w_ = max(0.5, agirlik) if yuksek or dus_ else agirlik  # yüksek oranda karar öğrenilen eşikle; gösterilen ihtimal yine İddaa'ya çekilir
             if w_ < 1.0:
                 q_ = min(0.99, max(0.01, ipi))
                 l_ = math.log(q_ / (1 - q_))
@@ -1477,7 +1486,7 @@ def dongu(durum, simdi, konu):
                 # 26.12: kopmuş maçta geride olan takıma öneri yok. Ölçümde farkın 3+ olduğu 13 maçta İddaa bizden isabetliydi (binde 33)
                 sayac["maç kopmuş, geride olan takım"] += 1
                 continue
-            if (p_ham * od if yuksek else g) < 0.98 or (p_ham if yuksek else p) - ipi < 0.02:
+            if not dus_ and ((p_ham * od if yuksek else g) < 0.98 or (p_ham if yuksek else p) - ipi < 0.02):
                 continue
             yrm = yorum_kur(st, sov, n, ev_, dep_, baglam)
             yorumlar[(kid, st, sov, str(n))] = yrm
@@ -1498,8 +1507,10 @@ def dongu(durum, simdi, konu):
                 if p_ham * od < e_ or not 0.02 <= p_ham - ipi <= FARK_UST:
                     continue
                 g = p_ham * od
-            elif any(((durum.get("dusuk") or {}).get("aile") or {}).get(a_, {}).get("acik") for a_ in dusuk_aile(st, sov, n, od, p_ham, ipi, (lh, la), kart_var)):
-                g = p_ham * od  # karnesiyle açılmış düşük oran ailesi
+            elif dus_:
+                if yrm["ters"] or any(str(o.get("canli")) == kid and o.get("dusuk") for o in durum.get("oneriler", [])):
+                    continue  # düşük oranda maç başına tek öneri
+                g = p_ham * od  # açık düşük oran ailesi
                 dusuk_acik.add((kid, str(st), str(sov), str(n)))
             elif g < ESIK or not (0.03 <= p - ipi <= FARK_UST):
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
@@ -1515,7 +1526,8 @@ def dongu(durum, simdi, konu):
     for x in yeni:
         kid_ = str(x[1].get("i"))
         a_ = (kid_, pazar_kimligi(x[2].get("st"), x[2].get("sov"), x[3], x[7][0], x[7][1]))
-        ters = any(o["canli"] == kid_ and o.get("sonuc") is None and o["st"] == x[2].get("st") and str(o["n"]) != x[3]
+        ters = any(o["canli"] == kid_ and o.get("sonuc") is None and bool(o.get("dusuk")) == ((kid_, str(x[2].get("st")), str(x[2].get("sov")), str(x[3])) in dusuk_acik)
+                   and o["st"] == x[2].get("st") and str(o["n"]) != x[3]
                    and list(o["skor"]) == [x[7][0], x[7][1]] for o in durum.get("oneriler", []))
         if a_ not in ayni and not ters:  # aynı pazarda iki ters öneri de verilmez
             ayni.add(a_)
@@ -1531,7 +1543,10 @@ def dongu(durum, simdi, konu):
                                          and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
             sayac["aynı maçta aynı fikir"] += 1
             continue
-        fikirler.add((kid, fk_))
+        dusuk_ = (kid, str(m.get("st")), str(m.get("sov")), str(n)) in dusuk_acik
+        if dusuk_ and (kid, "dusuk") in fikirler:
+            continue
+        fikirler |= {(kid, fk_)} | ({(kid, "dusuk")} if dusuk_ else set())
         saatte = sum(1 for o in durum.get("oneriler", []) if o["canli"] == kid and simdi.timestamp() - o["t"] < 3600)
         if saatte >= MAC_SAATTE or tur_say[kid] >= TURDA_EN_COK:
             continue
@@ -1554,30 +1569,34 @@ def dongu(durum, simdi, konu):
         notlar = icgoruler(kid)
         if notlar:
             metin += "\nVeri notu: " + notlar[0]
+        if dusuk_:
+            x_ = ((durum.get("dusuk") or {}).get("aile") or {}).get("hesap") or {}
+            metin += (f"\nBu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu, 100 TL'den {x_['don']} TL döndü. " if x_.get("mac") else "\n") + \
+                "Yaklaşık başa baş: 10'da 3-4'ü yatar, yüksek girme."
         if od >= 3.0:
             metin += f"\nYüksek oran: tutarsa 100 TL'den {100 * od:.0f} TL döner."
             o_ = next((v_ for k_, v_ in (durum.get("esik_ogren") or {}).items() if float(k_.split("-")[0]) <= od < float(k_.split("-")[1])), None)
             if o_ and o_.get("esik"):
                 metin += f" Bu tür öneriler ölçümde {o_['mac']} maçta {o_['tuttu']} tuttu (İddaa {o_['iddaa']:.0f} bekliyordu); az maç, garanti değil."
         yan_ = lehine(m.get("st"), n)
-        onceki_ = [o_ for o_ in durum.get("oneriler", []) if o_.get("bildirildi") and str(o_.get("canli")) == kid
+        onceki_ = [o_ for o_ in durum.get("oneriler", []) if o_.get("bildirildi") and not dusuk_ and not o_.get("dusuk") and str(o_.get("canli")) == kid
                    and yan_ is not None and lehine(o_.get("st"), o_.get("n")) == yan_]
         if onceki_:  # 26.12: aynı takıma üç öneri üç ayrı şans gibi göründü, üçü birden yattı
             metin += (f"\nDikkat: bu maçta {ev if yan_ == 0 else dep} için {len(onceki_) + 1}. öneri. Aynı fikrin devamı; öncekilerle birlikte "
                       "tutar ya da birlikte yatar.")
-        metin += "\n" + gercek_olcum(durum) + olcum_notu(durum)
+        if not dusuk_:  # düşük oranda kendi karnesi zaten yazıldı
+            metin += "\n" + gercek_olcum(durum) + olcum_notu(durum)
         kayit = {"t": simdi.timestamp(), "gun": f"{simdi:%Y-%m-%d}", "canli": kid, "mpi": str(e.get("mpi") or ""),
                  "mac": f"{ev} - {dep}", "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": ad, "oran": od,
                  "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None, "bildirildi": False,
                  "baski": round(sh, 3) if sh is not None else None, "dayanak": dayanak, "ters": yrm["ters"],
-                 "arti": yrm["arti"][:3], "eksi": yrm["eksi"][:2], "not": (notlar[0] if notlar else ""), "kadro": kadro_notu}
+                 "dusuk": dusuk_, "arti": yrm["arti"][:3], "eksi": yrm["eksi"][:2], "not": (notlar[0] if notlar else ""), "kadro": kadro_notu}
         # kullanıcı isteği (23.12): yalnız oran farkına dayanan öneri telefona gitmez; sayfada ve karnede ayrı izlenir
         # 23.12 akşamı: "düşük oran atmasın, yüksek oran atabilir". Yalnız 3.00 ve üstü; oranı ters yöne gidenler gitmez
         # 24.12 kullanıcı isteği: aynı maçtan farklı bahisler de gider; yalnız birebir aynı bahis aynı skorda tekrar gitmez
         kim_ = lambda st_, sov_, n_: (pazar_kimligi(st_, sov_, n_, h, a), str(n_).replace("Olmaz", "Alt"))
         ayni = any(o_.get("bildirildi") and str(o_.get("canli")) == kid and list(o_.get("skor") or []) == [h, a]
                    and kim_(o_.get("st"), o_.get("sov"), o_.get("n")) == kim_(m.get("st"), m.get("sov"), n) for o_ in durum.get("oneriler", []))
-        dusuk_ = (kid, str(m.get("st")), str(m.get("sov")), str(n)) in dusuk_acik
         gonder = (od >= 3.0 or dusuk_) and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
