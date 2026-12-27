@@ -113,6 +113,7 @@ def sonuclar(lig, sezon, klasor, deneme):
                       "HST": x.get("home_target"), "AST": x.get("away_target"),
                       "HS": x.get("home_shots"), "AS": x.get("away_shots"),
                       "HF": x.get("home_fouls"), "AF": x.get("away_fouls"), "DK": x.get("goal_minutes"),
+                      "HO": x.get("home_offsides"), "AO": x.get("away_offsides"),
                       "HTHG": x.get("ht_home"), "HTAG": x.get("ht_away"),
                       "HC": x.get("home_corners"), "AC": x.get("away_corners"),
                       "HC1": x.get("home_corners_1h"), "AC1": x.get("away_corners_1h"),
@@ -131,7 +132,7 @@ def sahte_sifir_temizle(r, lig):
     4); ortalamalar ve korner/şut hesabı yarıya düşüyordu. İki takımın da hiç şut çekmediği maç olmaz: o alanlar boş sayılır."""
     bos = lambda a, b: sayi(r.get(a)) == 0 and sayi(r.get(b)) == 0
     if bos("HS", "AS"):
-        sil = ("HS", "AS", "HST", "AST", "HC", "AC", "HC1", "AC1", "HF", "AF")
+        sil = ("HS", "AS", "HST", "AST", "HC", "AC", "HC1", "AC1", "HF", "AF", "HO", "AO")
     else:
         sil = sum(((a, b) for a, b in (("HST", "AST"), ("HC", "AC"), ("HF", "AF")) if bos(a, b)), ())
         if "HC" in sil:
@@ -1854,15 +1855,15 @@ def toplamlar(maclar, ev_sutun, dep_sutun, secim=lambda m: True):
 
 # Rakip gücüne göre beklenen korner / sarı kart / isabetli şut. "Ön" değer, az maçta lig
 # ortalamasına ne kadar yaklaşılacağıdır (istatistiği olan 19 ligde sınanarak seçildi).
-STAT_ON = {"C": 12, "Y": 25, "T": 10, "S": 10, "F": 15}
-STAT_BIRIM = {"C": "korner", "Y": "sarı kart", "T": "isabetli şut", "S": "şut", "F": "faul"}
+STAT_ON = {"C": 12, "Y": 25, "T": 10, "S": 10, "F": 15, "O": 8}
+STAT_BIRIM = {"C": "korner", "Y": "sarı kart", "T": "isabetli şut", "S": "şut", "F": "faul", "O": "ofsayt"}
 # Sınamayı geçen ek değişkenler: (sabit, {değişken: katsayı}). 19 ligde, hep önceki maçlarla
 # öğrenilip sonraki maçlarda kontrol edildi. Dinlenme günü, maç saati, hafta sonu, son 5 maç formu
 # ve kırmızı kart eğilimi tahmini iyileştirmediği için yok.
 STAT_EK = {"C": (-0.0047, {"favori": 0.173}),
            "Y": (0.0445, {"favori": -0.0755, "faul": 0.362}),
            "T": (0.0036, {"sut": 0.358, "favori": 0.0194}),
-           "S": (0.0, {}), "F": (0.0, {})}  # takım şut ve faul pazarları için (ek değişken sınanmadı)
+           "S": (0.0, {}), "F": (0.0, {}), "O": (0.0, {})}  # takım şut ve faul pazarları için (ek değişken sınanmadı)
 STAT_EK_AD = {"favori": "favorilik durumu", "faul": "faul eşleşmesi", "sut": "şut sayıları"}
 
 
@@ -1898,7 +1899,8 @@ def ek_degiskenler(maclar, ev, dep):
 
 def stat_modeli(maclar, ev, dep, tur):
     """tur: "C" korner (HC/AC), "Y" sarı kart (HY/AY), "T" isabetli şut (HST/AST)."""
-    hs, as_ = {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST"), "S": ("HS", "AS"), "F": ("HF", "AF")}[tur]
+    hs, as_ = {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST"), "S": ("HS", "AS"), "F": ("HF", "AF"),
+                "O": ("HO", "AO")}[tur]
     v = [(m["HomeTeam"], m["AwayTeam"], sayi(m.get(hs)), sayi(m.get(as_))) for m in maclar]
     v = [x for x in v if x[2] is not None and x[3] is not None]
     if len(v) < 40:
@@ -2080,7 +2082,7 @@ def bahis_sonucu(ad, r):
         return None
     if ad.startswith("Özel: "):
         return ozel_sonucu(ad, r)
-    if re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul) \d+\+", ad):
+    if re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul|ofsayt) \d+\+", ad):
         return takim_istatistik_sonucu(ad, r)
     for isim, ev_s, dep_s, _ in ISTATISTIKLER:
         if re.fullmatch(re.escape(isim) + r" \d+\.5 (Alt|Üst)", ad):
@@ -6472,7 +6474,7 @@ def kategori(ad):
     """0 taraf, 1 gol, 2 yarı, 3 kart, 4 korner/şut."""
     if "sarı kart" in ad.lower() or ad.startswith("Toplam kart") or ad == KIRMIZI:
         return KART
-    if "korner" in ad.lower() or "şut" in ad or "faul" in ad:
+    if "korner" in ad.lower() or "şut" in ad or "faul" in ad or "ofsayt" in ad:
         return 4
     if ad.startswith(("İlk yarı", "İkinci yarı")):
         return 2
@@ -7214,7 +7216,7 @@ def bahis_dili(ad, ev, dep):
 
 def _tek_bahis_dili(ad, ev, dep):
     T = {"Ev sahibi": ev, "Deplasman": dep, "1": ev, "2": dep}
-    x = re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul) (\d+)\+", ad)
+    x = re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul|ofsayt) (\d+)\+", ad)
     if x:
         kim = {"Ev sahibi": ev, "Deplasman": dep}.get(x[1])
         fiil = {"şut": "şut çeker", "isabetli şut": "isabetli şut çeker", "faul": "faul yapar"}[x[2]]
@@ -9765,7 +9767,7 @@ def kupon_listesi(havuz, detay=None):
     # gibi) hiçbir kupona girmez; sınananlar (gol dakikası) kalır. Hepsi maç sayfasında ve listelerde görünmeye devam eder
     # aynı gün ikinci kez: "hangi bahsi alıyorsan al ama saçma sapan bahisler alma": herkesin bildiği bahisler dışında hiçbir şey kupona girmez
     # (gol dakikası, daha çok gol hangi yarıda, ikinci yarı beraberlik, korner handikabı...). Bedeli yok: kayıtlarda bütün türlerin fiyatı aynı (%81-84)
-    havuz = [(m, [s for s in sec if BILINEN_BAHIS.fullmatch(s[0])]) for m, sec in havuz]
+    havuz = [(m, [s for s in sec if BILINEN_BAHIS.fullmatch(s[0]) or " ofsayt " in s[0] and len(s) > 9 and s[8] * s[1] >= 1.02]) for m, sec in havuz]
     if KOMB_KILIT and detay is not None:
         havuz = [(m, [s for s in sec if mac_no(m) not in KOMB_KILIT or s[0] == KOMB_KILIT[mac_no(m)] or not celisir(detay, m, s[0], KOMB_KILIT[mac_no(m)])])
                  for m, sec in havuz]
@@ -17164,7 +17166,12 @@ def ozel_sonucu(ad, r):
 
 
 TAKIM_EK = Counter()
-_TAKIM_PAZAR = {"2_912": ("S", "şut"), "2_913": ("T", "isabetli şut"), "2_914": ("F", "faul")}
+_TAKIM_PAZAR = {"2_912": ("S", "şut"), "2_913": ("T", "isabetli şut"), "2_914": ("F", "faul"), "2_915": ("O", "ofsayt")}
+
+
+def _takim_p(kod, pm, pi):
+    """Ofsaytta hesabımız 1.569 maçta sınandı, İddaa yalnız "olur" oranı verdiği için onun payı bilinmiyor: sınanmış hesaba güvenilir."""
+    return 0.9 * pm + 0.1 * min(pm, pi) if kod == "2_915" else harman("takım", pm, pi)
 
 
 def takim_istatistik_pazarlari_ekle(havuz, ham):
@@ -17172,7 +17179,10 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
     (takım/maç toplamı şut 2_912, isabetli şut 2_913, faul 2_914; “N+” basamakları) seçenek olur. İhtimal: istatistik
     modelimiz (iki takımın rakip gücüne göre şut, isabetli şut, faul eğilimi; az maçta lig ortalamasına çekilir) ve
     İddaa oranı. İddaa yalnız “olur” oranı verdiği için pay, bugünkü bütün seçeneklerde model ile oran ortalaması
-    eşitlenerek ölçülür (oyuncu pazarlarındaki gibi); kupona ikisinin ortalaması girer."""
+    eşitlenerek ölçülür (oyuncu pazarlarındaki gibi); kupona ikisinin ortalaması girer.
+    27.12 (kullanıcı: "bütün maçlarda bakacağın yeni bir bahis türü: ofsayt"): takım ofsaytı (2_915) eklendi. Hesap = takımın düştüğü ×
+    rakibin düşürdüğü ofsayt; 1.569 maçta zaman sıralı sınandı (%68 dediği %65, %31 dediği %34 oldu). İlk bakışta İddaa'nın fiyatı çok kötü:
+    100 TL'den 45-80. Bu yüzden ofsayt kupona ancak hesabımıza göre oranı gerçekten ucuzsa (ihtimal × oran ≥ 1.02) girer; hepsi kaydedilir."""
     TAKIM_EK.clear()
     olusan, yeni, model_ = {}, [], {}
     for m, sec in havuz:
@@ -17211,12 +17221,17 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
             neden = (f"İstatistik modeli (iki takımın rakip gücüne göre {birim} eğilimi): {kimin} için beklenen "
                      f"{mu:.1f} {birim}, gereken en az {n}; modelin ihtimali %{100 * pm:.0f}, İddaa oranının gösterdiği "
                      f"yaklaşık %{100 * pi:.0f}.")
-            v.append((ad, o, harman("takım", pm, pi), "takım", neden, 4, harman("takım", pm, pi), False, pm, pi))
+            v.append((ad, o, _takim_p(kod, pm, pi), "takım", neden, 4, _takim_p(kod, pm, pi), False, pm, pi))
             IDDAA[(mn, ad)] = (o, ay_.get(f"{kod}||MBS", 1) or 1)
             IDDAA_P[(mn, ad)] = pi
             olusan[(mn, ad)] = kod
             TAKIM_EK[kod] += 1
         yeni.append((m, v))
+    ofs_ = sorted(((s[8] * s[1], f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {s[1]:.2f} (hesap %{100 * s[8]:.0f})") for m, v in yeni for s in v
+                   if olusan.get((mac_no(m), s[0])) == "2_915"), reverse=True)
+    if ofs_:
+        print(f"Ofsayt bahisleri: {len(ofs_)} seçenek; hesabımıza göre 100 TL'den ortalama {100 * sum(a for a, _ in ofs_) / len(ofs_):.0f}; en iyiler: "
+              + " | ".join(f"{t} → {a:.2f}" for a, t in ofs_[:4]))
     grup = {}
     for m, v in yeni:
         for s in v:
@@ -17233,7 +17248,7 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
             if k_ and carpan[k_] != 1.0:
                 pi2 = min(0.97, s[9] * carpan[k_])
                 neden2 = re.sub(r"yaklaşık %\d+\.", f"yaklaşık %{100 * pi2:.0f} (pazarın bugünkü payı ölçülerek).", s[4])
-                s = (s[0], s[1], harman("takım", s[8], pi2), s[3], neden2, s[5], harman("takım", s[8], pi2), s[7], s[8], pi2)
+                s = (s[0], s[1], _takim_p(k_, s[8], pi2), s[3], neden2, s[5], _takim_p(k_, s[8], pi2), s[7], s[8], pi2)
                 IDDAA_P[(mac_no(m), s[0])] = pi2
             v2.append(s)
         son.append((m, v2))
@@ -17244,10 +17259,10 @@ def takim_istatistik_pazarlari_ekle(havuz, ham):
 
 
 def takim_istatistik_sonucu(ad, r):
-    x = re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul) (\d+)\+", ad)
+    x = re.fullmatch(r"(Ev sahibi|Deplasman|Maçta toplam) (şut|isabetli şut|faul|ofsayt) (\d+)\+", ad)
     if not x:
         return None
-    h_, a_ = {"şut": ("HS", "AS"), "isabetli şut": ("HST", "AST"), "faul": ("HF", "AF")}[x[2]]
+    h_, a_ = {"şut": ("HS", "AS"), "isabetli şut": ("HST", "AST"), "faul": ("HF", "AF"), "ofsayt": ("HO", "AO")}[x[2]]
     u, v = sayi(r.get(h_)), sayi(r.get(a_))
     if u is None or v is None:
         return None
@@ -19859,7 +19874,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270530"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270549"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
