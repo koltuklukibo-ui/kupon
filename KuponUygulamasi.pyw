@@ -12723,6 +12723,33 @@ def ogrenilen_html(v):
             "bilgisi olmayan maçlar ve ilk 20 dakika hariç. Kayıt kötüleşirse dilim kendiliğinden kapanır. Az maçlık kayıt şansa da bağlı olabilir.</small></p></div>")
 
 
+def bakis_html(d, gun):
+    """27.12, kullanıcı: "bütün canlı maçları kontrol ediyor mu; Chelsea'de niye bir şey demedi". İncelenen her maç, bakılan bahis sayısı, en iyi aday
+    ve neden öneri çıkmadığı; altında yeni izlenen bahis türlerinin karnesi."""
+    e = html.escape
+    v = sorted((x for x in (d.get("bakis") or {}).values() if x.get("t") and f"{datetime.fromtimestamp(x['t'], TR):%Y-%m-%d}" == gun), key=lambda x: -x["t"])
+    satir = []
+    for x in v[:200]:
+        en, on_ = x.get("en"), x.get("oneri") or []
+        gitti = [y for y in on_ if y[3]]
+        if gitti:
+            alt = "📲 Telefona gitti: " + "; ".join(f"{e(bas_harf(y[0]))} {y[1]:.2f} (dk {y[2]})" for y in gitti[-4:])
+        elif en:
+            alt = (f"En iyi aday: {e(bas_harf(en['ad']))} {en['o']:.2f} <small>(dk {en['dk']}, {en['sk'][0]}-{en['sk'][1]}; hesap %{100 * en['p']:.0f}, İddaa %{100 * en['q']:.0f}, "
+                   f"100 TL'den ortalama {100 * en['d']:.0f} TL)</small><br><small>Öneri çıkmadı: {e(en['neden'])}.</small>")
+        else:
+            alt = f"<small>Öneri aranmadı: {e(x['neden'])}.</small>" if x.get("neden") else "<small>İlk 20 dakika: yalnız kayıt.</small>"
+        satir.append(f"<li><b>{e(str(x.get('ad')))}</b> <small>dk {x.get('dk')}, {x['sk'][0]}-{x['sk'][1]} · {x.get('n', 0)} seçeneğe bakıldı</small><br>{alt}</li>")
+    tur = "".join(f"<li><b>{e(bas_harf(a))}:</b> {x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']:.1f} bekliyordu, 100 TL'den {x['don']} TL · "
+                  + ("<b>öneriye açık</b>" if x.get("acik") else "izleniyor") + "</li>" for a, x in sorted((d.get("turler") or {}).items(), key=lambda z: -z[1]["mac"]))
+    return ((f"<details><summary><b>Bugün incelenen canlı maçlar ({len(v)})</b></summary><p><small>27.12'den beri her maçın İddaa sayfasındaki alt/üst çizgilerinin hepsine, "
+             "handikaba, takım gollerine, çifte şansa, skora ve ilk yarı bahislerine bakılıyor (birkaç dakikada bir). Takımların genel gol istatistiği maç öncesi oranın içinde: "
+             "25.648 eski maçta, aynı oranda, çok gollü takımların maçları 3.5 üste fazladan yaklaşmadı (%29.0'a karşı %28.1).</small></p>"
+             f"<ul class='ms-liste'>{''.join(satir)}</ul></details>" if v else "")
+            + (f"<details><summary><b>Yeni izlenen bahislerin karnesi</b></summary><ul>{tur}</ul><p><small>Maç başına ilk uygun an sayılır. 30 maçtan sonra kaydı "
+               "yeterliyse kendiliğinden öneriye açılır, bozulursa kapanır.</small></p></details>" if tur else ""))
+
+
 def canli_html(simdi):
     """Canlı nöbetin (canli.py, GitHub'da maç saatlerinde dakikada bir) bugünkü önerileri ve canlı karne."""
     e = html.escape
@@ -12790,7 +12817,7 @@ def canli_html(simdi):
     hn_ = d.get("huni") or {}
     n_ = {a: len(hn_.get(a) or []) for a in ("futbol", "bakilan", "oransiz", "kartsiz", "kadrosuz")} if hn_.get("gun") == gun else {}
     elenen_ = [x for x in (f"{n_['kartsiz']} maçta kırmızı kart bilgisi yok (çoğu U21 ve küçük ligler)" if n_.get("kartsiz") else "",
-                           f"{n_['oransiz']} maçın maç öncesi oranını görmedik" if n_.get("oransiz") else "",
+                           f"{n_['oransiz']} maçın ne maç öncesi oranını ne ilk yarım saatini gördük" if n_.get("oransiz") else "",
                            f"{n_['kadrosuz']} kupa maçında kadro bilinmiyor" if n_.get("kadrosuz") else "") if x]
     olc_ = ((d.get("olcum_karne") or {}).get("fark") or {})
     tum_, karli_ = sum(y[0] for a, y in olc_.items() if a != "hesaba göre kârlı"), (olc_.get("hesaba göre kârlı") or [0])[0]
@@ -12816,7 +12843,7 @@ def canli_html(simdi):
             + (f"<details><summary><b>Bugün telefona gönderilmeyenler ({len(sessiz_)})</b></summary><p><small>Oranı bahsin tersine giden ya da aynı "
                f"skorda zaten gönderilmiş bahisler. Yalnız ölçüm için.</small></p><ul class='ms-liste'>{satir_(sessiz_)}</ul></details>" if sessiz_ else "")
             + (f"<details><summary><b>Düşük oranlılar ({len(dusuk_)}, yalnız ölçüm)</b></summary><ul class='ms-liste'>{satir_(dusuk_)}</ul></details>" if dusuk_ else "")
-            + neden_az
+            + neden_az + bakis_html(d, gun)
             + "<details open><summary><b>Aynı bahis, daha yüksek oran</b></summary><p><small>İddaa canlıda birebir aynı bahsi farklı "
               "adla farklı oranla veriyor. 22 Aralık akşamı 14 canlı maçta gördüklerimiz:</small></p><ul class='ms-liste'>"
               "<li>Bir takım öndeyse ve öbürü henüz gol atmadıysa <b>“KG Yok” yerine “öndeki takım kazanır ve KG Yok”</b>: 6 maçın 6'sında "
@@ -20517,7 +20544,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271546"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271621"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

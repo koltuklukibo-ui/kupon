@@ -183,9 +183,9 @@ def fark_carpani(f, s):
     return FARK_CARPAN.get((max(-4, min(4, f)), s >= 75), 1.0)
 
 
-def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0)):
+def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0), bitis=90):
     """Kalan sürenin gol dağılımı, dakika dakika (hız her golden sonra yeni skora göre değişir). Döner: {"J": [ev golü][dep golü]
-    ihtimalleri, "ilk": (sıradaki golü ev atar, dep atar), "rh", "ra": beklenen kalan goller}. ek: kadro çarpanları."""
+    ihtimalleri, "ilk": (sıradaki golü ev atar, dep atar), "rh", "ra": beklenen kalan goller}. ek: kadro çarpanları; bitis: 45 ise ilk yarının kalanı."""
     t0 = max(1, min(89, int(dk)))
     c = [k * e * math.exp(HIZ[0] + HIZ[8] * min(2, x) + HIZ[9] * min(2, y) + HIZ[10] * math.log(k / 1.35) + HIZ[11] * math.log(r / 1.35))
          for k, r, x, y, e in ((lh, la, kh, ka, ek[0]), (la, lh, ka, kh, ek[1]))]
@@ -194,7 +194,7 @@ def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0)):
     ilk = [0.0, 0.0]
     f0 = h - a
     S = max(-1.8, min(1.8, math.log(max(0.05, lh) / max(0.05, la))))
-    for s in range(t0, 90):
+    for s in range(t0, bitis):
         g, w = max(0.0, (s - 45) / 45), DK_PAY[s + 1]
         et = {-2: HIZ[1] + g * HIZ[5], -1: HIZ[2] + g * HIZ[5], 0: g * HIZ[7], 1: HIZ[3] + g * HIZ[6], 2: HIZ[4] + g * HIZ[6]}
         pe = {f: 1 - math.exp(-c[0] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s) * guc_etkisi(S, f, g)) for f in range(-4, 5)}
@@ -1137,6 +1137,7 @@ def an_isaretle(m_):
 def olcum_sonuclandir(durum, biten, son, simdi):
     for kid, m_ in durum.get("_olcum", {}).items():
         an_isaretle(m_)
+        ek_sonuclandir(m_)
         sk = biten.get(kid) or biten.get(m_.get("mpi") or "-")
         if m_.get("son"):  # sonuçlanmış maç: bitiş skoru sonradan değiştiyse ya da "sıradaki gol" yanlış yazıldıysa düzelt
             yeni = [sk[0], sk[1]] if sk else m_["son"]
@@ -1231,6 +1232,8 @@ def kayit_onar(durum):
 def temiz_an(x, mac):
     """Ölçüm anı güvenilir mi: eski kayıtlarda golün ya da kırmızı kartın yazıldığı dakikada da ölçülmüştü (1.452 anın 50'si; oran eski skora ait
     olabilir). Yeni kayıtlar ("ta") zaten yalnız skoru ve oranı oturmuş anlarda yazılır."""
+    if x.get("cg"):  # gücü canlı orandan kurulan maçın karnesi ayrı (tur_ogren)
+        return False
     return bool(x.get("ta")) or not mac or not any(o[1] in ("g", "r") and o[0] == x["dk"] for o in mac.get("o") or [])
 
 
@@ -1409,7 +1412,7 @@ def dusuk_ogren(durum):
             # 27.12 öncesi anlarda korner ölçüme yazılmıyordu: maç defterindeki dakikalardan sayılır
             say_ = lambda tur: [sum(1 for z_ in ol_ if z_[1] == tur and z_[2] == t_ and z_[0] <= x["dk"]) for t_ in (0, 1)]
             ko_ = x.get("ko") or (say_("k") if any(z_[1] == "k" for z_ in ol_) else None)
-            for o in x["o"] if x["dk"] >= ILK_DAKIKA else ():
+            for o in x["o"] if x["dk"] >= ILK_DAKIKA and not x.get("cg") else ():
                 b_ = "düşük" if DUSUK[0] <= o[3] <= DUSUK[1] and o[5] * o[3] >= 0.86 else "yüksek" if 3 <= o[3] <= 12 and o[5] * o[3] >= 1.0 else None
                 if not b_ or len(o) < 7 or o[6] not in (0, 1):
                     continue
@@ -1490,11 +1493,12 @@ def korner_olc(durum, kid, e, dk, sc):
         return
     m_["ks"] = [int(ht["co"]), int(at["co"]), dk]
     i_ = m_["s"][-1]["i"] if m_["s"] else None
-    if i_ is None or m_.get("ki") == i_ or m_.get("kyok", 0) >= 2 or durum.get("_korner_hak", 1) <= 0:
+    if i_ is None or m_.get("ki") == i_ or m_.get("kyok", 0) >= 2 or "_det" not in e and durum.get("_korner_hak", 1) <= 0:
         return
-    durum["_korner_hak"] = durum.get("_korner_hak", 1) - 1
+    if "_det" not in e:
+        durum["_korner_hak"] = durum.get("_korner_hak", 1) - 1
     m_["ki"] = i_
-    v = [[m.get("st"), m.get("sov"), str(o.get("n")), o.get("odd")] for m in (al(f"{SITE}/event/{e.get('i')}").get("data") or {}).get("m") or []
+    v = [[m.get("st"), m.get("sov"), str(o.get("n")), o.get("odd")] for m in (e["_det"] if "_det" in e else (al(f"{SITE}/event/{e.get('i')}").get("data") or {}).get("m") or [])
          if m.get("t") == 4 and m.get("s") == 1 and m.get("st") in (210, 211, 217, 218, 731, 732) for o in m.get("o") or []]
     if not v:
         m_["kyok"] = m_.get("kyok", 0) + 1
@@ -1699,7 +1703,7 @@ def sut_carpani(sut, lb, dk):
     return tuple(((x + SUT_ORT) / (SUT_ORT * pay * (l_ / 1.35) ** 0.7 + SUT_ORT)) ** us for x, l_ in zip(sut[:2], lb))
 
 
-def onden_oku(canli, on, sinir=40):
+def onden_oku(canli, on, sinir=40, cg=()):
     """Turda gereken baskı ve kadro sayfalarını aynı anda okur (sonuçlar _BASKI ve _KADRO önbelleğine düşer): 100+ maçta tek tek okumak turu
     dakikalarca uzatırdı. sinir saniyede bitmeyenler bu tur beklenmez, döngü onları kendisi okur."""
     adla = {v["ad"]: v for v in on.values()}
@@ -1707,7 +1711,7 @@ def onden_oku(canli, on, sinir=40):
     for e in canli:
         sk = skor_oku(e.get("sc"))
         mp = str(e.get("mpi") or "")
-        if sk and 5 <= sk[2] <= 85 and (on.get(mp) or adla.get(f"{e.get('hn')} - {e.get('an')}")):
+        if sk and 5 <= sk[2] <= 85 and (on.get(mp) or str(e.get("i")) in cg or adla.get(f"{e.get('hn')} - {e.get('an')}")):
             kid = str(e.get("i"))
             isler.append((momentum, (kid,)))
             if sk[2] >= 8:
@@ -1725,19 +1729,27 @@ def onden_oku(canli, on, sinir=40):
 def dongu(durum, simdi, konu):
     """Bir tur: canlı maçlar, öneriler, sonuçlar."""
     canli = canli_liste(durum.get("on", {}))
-    durum["_korner_hak"] = 12  # tur başına en çok bu kadar maç ayrıntısı (korner oranları); sıra gelmeyen bir sonraki turda sorulur
+    durum["_korner_hak"] = 12  # maç sayfaları okunamazsa korner oranı için ayrıca en çok bu kadar istek
     durum["_canli"] = canli  # kayıt defteri (arsiv.py) elemeden hepsini yazar
     on = durum.get("on", {})
     try:
-        onden_oku(canli, on)
+        onden_oku(canli, on, cg=durum.get("cguc") or ())
     except Exception as h_:
         print(f"Ön okuma yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
+    try:
+        detay_n = detay_oku(canli, durum)
+        durum["_korner_hak"] = 0  # korner oranları da aynı sayfadan
+    except Exception as h_:
+        detay_n = 0
+        print(f"Maç sayfaları okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
     gonderilen = durum.setdefault("gonderilen", {})
     gun = f"{simdi:%Y-%m-%d}"
     bugun_gonderilen = sum(1 for o in durum.get("oneriler", []) if o.get("gun") == gun and o.get("bildirildi"))
     son = durum.setdefault("son_skor", {})
     yeni, aday100, sayac = [], [], Counter()
-    dusuk_acik = set()
+    sayac["sayfası okunan"] = detay_n
+    bakis = durum.setdefault("bakis", {})
+    dusuk_acik, orta_acik = set(), set()
     aday5 = []  # canlı 5'lik için: hesabın İddaa'dan 3+ puan olası gördüğü, en kötü ihtimalle başa baş görünen seçenekler
     yorumlar = durum["_yorum"] = {}  # (maç, pazar, çizgi, seçenek) -> yorum_kur çıktısı; kupon bacaklarının yazısı da buradan
     durum["gidis"] = {k_: v_ for k_, v_ in (durum.get("gidis") or {}).items() if v_["t"] >= simdi.timestamp() - 5 * 3600}
@@ -1778,6 +1790,8 @@ def dongu(durum, simdi, konu):
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         onceki = son.get(kid)
         son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or ""), kh, ka, durum_kodu if dk == sk[2] else 3]
+        if onceki and len(onceki) > 7 and onceki[7] == 2 and durum_kodu in (3, 4) and simdi.timestamp() - onceki[3] < 360 and kid in durum.get("_olcum", {}):
+            durum["_olcum"][kid]["dv"] = [h, a]  # ilk yarı bahislerinin sonucu
         if onceki and (h < onceki[0] or a < onceki[1]):  # gol geri alındı (VAR ya da veri hatası): o gol ilk gol sayılmaz
             for o in acik_bahisler(durum):
                 if o["canli"] == kid and [h, a] == list(o["skor"]):
@@ -1795,14 +1809,25 @@ def dongu(durum, simdi, konu):
         mp = str(e.get("mpi") or "")
         bilgi = on.get(mp) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
         if not bilgi:
+            try:
+                bilgi = canli_guc(durum, kid, e, dk, (h, a, kh, ka), onceki, simdi)
+            except Exception as h_:
+                print(f"Canlı orandan güç kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
+        if not bilgi:
             sayac["maç öncesi oranı yok"] += 1
             say("oransiz", kid)
             continue
+        cg = bool(bilgi.get("cg"))
+        sayac["gücü canlı orandan"] += cg
         if not 8 <= dk <= 85:
             continue
-        lb = beklenti(bilgi)
+        lb = bilgi.get("lb") or beklenti(bilgi)
         if not lb:
             continue
+        ev_, dep_ = e.get("hn"), e.get("an")
+        b_ = bakis.setdefault(kid, {"ad": f"{ev_} - {dep_}", "n": 0, "tur": 0})
+        b_.update(t=simdi.timestamp(), dk=dk, sk=[h, a], tur=b_["tur"] + 1)
+        b_["n"] = max(b_["n"], sum(len(m.get("o") or []) for m in (e.get("m") or []) + (e.get("_ek") or []) if m.get("st") in TEMEL or m.get("st") in TUR))
         lh, la = lb
         kupa = u.kupa_mi(bilgi.get("lig") or "")
         kart_var = all("rc" in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
@@ -1842,10 +1867,12 @@ def dongu(durum, simdi, konu):
         try:
             if oturmus and not sicradi:  # 27.12 denetimi: golün yazıldığı turda da ölçülüyordu; bayat oran sahte "ucuz oran" gösteriyordu
                 olcum_yaz(durum, kid, e, dk, h, a, kh + ka, D, simdi, {
-                    "ta": 1, "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
+                    "ta": 1, **({"cg": 1} if cg else {}), "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
                     "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
                     "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None,
                     **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {})})
+                if e.get("_ek"):
+                    ek_olc(durum, kid, e, dk, h, a, D, dagilim(lh, la, dk, h, a, kh, ka, kadro_carpani(kd, dk), 45) if durum_kodu == 2 and dk < 43 else None)
         except Exception as h_:
             print(f"Canlı ölçüm yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         try:
@@ -1857,6 +1884,15 @@ def dongu(durum, simdi, konu):
         if not kart_var:
             sayac["kart bilgisi yok"] += 1
             say("kartsiz", kid)
+            b_["neden"] = "İddaa bu maçta kırmızı kart bilgisi vermiyor"
+            if dk >= ILK_DAKIKA:
+                for m in e.get("m") or []:
+                    sec_ = [(str(y_.get("n")), y_.get("odd") or 0) for y_ in m.get("o") or []]
+                    if m.get("s") == 1 and m.get("st") in TEMEL and len(sec_) >= 2 and all(od > 1.01 for _, od in sec_):
+                        for (n, od), q in zip(sec_, adil([od for _, od in sec_])):
+                            p = ihtimal(m["st"], m.get("sov"), n, h, a, D)
+                            if p is not None:
+                                bakis_aday(b_, "kırmızı kart bilgisi yok, öneri aranmadı", m["st"], m.get("sov"), n, od, p, q, dk, (h, a), ev_, dep_)
             continue  # bu sağlayıcı kırmızı kartı yazmıyor; kart hızı x0.5/x1.7 değiştirir, bilmeden öneri verilmez
         # kupa maçı (kullanıcı şartı 22.12): kadro kalitesi bilinmeden öneri yok
         if kupa and not (kd and any(k_["pay"] is not None or k_.get("bilinen") for k_ in kd)):
@@ -1865,17 +1901,18 @@ def dongu(durum, simdi, konu):
                 print(f"Kupa maçı elendi, kadro kalitesi bilinmiyor: {e.get('hn')} - {e.get('an')} ({lig_}); ilk 11 {'var' if kd else 'yok'}"
                       + (f", ESPN'de bulunan {[k_.get('espn') for k_ in kd]}" if kd else ""))
             say("kadrosuz", kid)
+            b_["neden"] = "kupa maçı, kadro kalitesi bilinmiyor"
             continue
         rotasyon = [yedek_agirlikli(k_) for k_ in (kd or ({}, {}))]
         if any(rotasyon) and (bilgi.get("d") or 0) - (bilgi.get("t") or 0) > 3000:
             sayac["oran kadrodan önce"] += 1
+            b_["neden"] = "yedek ağırlıklı kadro, oran kadrodan önce alınmış"
             continue  # maç öncesi oran ilk 11'ler açıklanmadan alınmış: yedek ağırlıklı takımın gücü bilinmiyor
         say("bakilan", kid)
         if kupa and turlar_yaz(durum, f"kupa+|{kid}"):
             print(f"Kupa maçı değerlendiriliyor: {e.get('hn')} - {e.get('an')} ({lig_}); {kadro_yazisi(kd, e.get('hn'), e.get('an'))[:260]}")
         baglam = {"kd": kd, "sh": sh, "bt": bt, "lb": lb, "gidis": gidis, "kirmizi": (kh, ka), "skor": (h, a), "dk": dk, "ist": ist_, "korner": ko_}
         # son 10 dakikanın baskısı (etkisi arşivde ölçülemedi; en çok ±%10) ve maç defterindeki dakika profili
-        ev_, dep_ = e.get("hn"), e.get("an")
         c1, n1 = zaman_carpani(profil, ev_, dk, "at")
         c2, n2 = zaman_carpani(profil, dep_, dk, "ye")
         c3, n3 = zaman_carpani(profil, dep_, dk, "at")
@@ -1894,7 +1931,7 @@ def dongu(durum, simdi, konu):
         # 22.12: İddaa canlıda aynı bahsi farklı adla farklı oranla veriyor (3-0'da "KG Yok" 1.63, "1 ve Yok" 1.72; çifte şans 1.41,
         # aynı sonuca handikap 1.47). Seçenekler tuttukları skorlara göre gruplanır, her gruptan en yüksek oranlısı alınır
         grup = {}
-        for m in e.get("m") or []:
+        for m in (e.get("m") or []) + (e.get("_ek") or []):
             if m.get("s") != 1 or m.get("t") != 4:
                 continue
             st, sov = m.get("st"), m.get("sov")
@@ -1914,7 +1951,14 @@ def dongu(durum, simdi, konu):
             st, sov = m.get("st"), m.get("sov")
             if p < 0.08 or od < 1.15:
                 continue
-            yuksek, p_ham = od >= 3.0, p
+            yuksek, p_ham, zayif_ = od >= 3.0, p, False
+            red = lambda neden, a_=(b_, st, sov, n, od, p, ipi, dk, (h, a), ev_, dep_): dk < ILK_DAKIKA or bakis_aday(a_[0], neden, *a_[1:])
+            if cg:
+                red("maç öncesi oranı yok, gücü canlı orandan kuruldu; önce ölçülüyor")
+                continue
+            if not any(tur_acik(durum, x[1].get("st")) for x in v):
+                red("bu bahis türü yeni izleniyor, kaydı yeterli değil")
+                continue
             aile_ = (durum.get("dusuk") or {}).get("aile") or {}
             # maçın içinden dayanağı olan bahiste eşik biraz gevşer (en az 0.88); dayanağı olmayan düşük oran aşağıda elenir
             esik_ = max(0.88, ((durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER) - 0.04)
@@ -1927,34 +1971,42 @@ def dongu(durum, simdi, konu):
             g = p * od
             yan_ = lehine(st, n)
             if yan_ is not None and rotasyon[yan_]:
+                red("takım yedek ağırlıklı")
                 continue  # yedek ağırlıklı çıkan takımın lehine öneri yok
             if yan_ is not None and (h - a if yan_ == 0 else a - h) <= -3:
                 # 26.12: kopmuş maçta geride olan takıma öneri yok. Ölçümde farkın 3+ olduğu 13 maçta İddaa bizden isabetliydi (binde 33)
                 sayac["maç kopmuş, geride olan takım"] += 1
+                red("maç kopmuş, geride olan takım")
                 continue
             if not dus_ and ((p_ham * od if yuksek else g) < 0.98 or (p_ham if yuksek else p) - ipi < 0.02):
-                continue
+                red("hesabımız İddaa'nın oranını yeterince ucuz bulmadı")
+                if not (1.66 <= od < 3 and p_ham * od >= 1.0):
+                    continue
+                zayif_ = True  # orta oranın kendi karnesi var (tur_ogren); canlı kuponlara girmez
             yrm = yorum_kur(st, sov, n, ev_, dep_, baglam)
             yorumlar[(kid, st, sov, str(n))] = yrm
             yorumlar[("kadro", kid)] = kd
             if yrm["ters"]:  # skor değişmeden oran bu bahsin tersine gidiyor: hesabın görmediği bir şey var
                 sayac["oran ters yönde"] += 1
-            if not yrm["ters"] and g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
+            if not zayif_ and not yrm["ters"] and g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
-            if not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
+            if not zayif_ and not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
                 aday5.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if dk < ILK_DAKIKA:
                 continue
             des_, kar_ = uyum(yrm.get("isaret") or {}, sayilan_isaretler(durum))
             if yuksek and kar_ > des_:  # verisi olmayan maçta hesap yeter: yüksek oranın kaydı öyle oluştu (düzeltilmiş kayıt: 43 öneride 9, 100 TL'den 151)
                 sayac["yüksek oran, veriler ters yönde"] += 1
+                red("maçın verileri bahsin tersini gösteriyor")
                 continue
             if yuksek:
                 e_ = yuksek_esik(durum, od)
                 if e_ is None:
                     sayac["dilimi kapalı (karnesi zayıf)"] += p_ham * od >= 1.06
+                    red("bu oran aralığının kaydı zayıf, kapalı")
                     continue
                 if p_ham * od < e_ or not 0.02 <= p_ham - ipi <= FARK_UST:
+                    red("fark yeterli değil")
                     continue
                 g = p_ham * od
             elif dus_:
@@ -1962,12 +2014,18 @@ def dongu(durum, simdi, konu):
                     # 27.12 (kullanıcı): düşük oranda yalnız oran farkına dayanan öneri yok; sayılan verilerden en az biri bahisten yana olacak, hiçbiri
                     # tersini söylemeyecek
                     sayac["düşük oran, veriler uyuşmuyor"] += 1
+                    red("maçın verileri (şut, baskı, kırmızı kart) bahsi desteklemiyor")
                     continue
                 if yrm["ters"] or any(str(o.get("canli")) == kid and o.get("dusuk") for o in durum.get("oneriler", [])):
                     continue  # düşük oranda maç başına tek öneri
                 g = p_ham * od  # açık düşük oran ailesi
                 dusuk_acik.add((kid, str(st), str(sov), str(n)))
+            elif 1.66 <= od < 3 and p_ham * od >= 1.0 and 0.02 <= p_ham - ipi <= FARK_UST and not yrm["ters"] and des_ >= 1 and not kar_ \
+                    and ((durum.get("turler") or {}).get("orta oranlar (1.66-2.99)") or {}).get("acik"):
+                g = p_ham * od
+                orta_acik.add((kid, str(st), str(sov), str(n)))
             elif g < ESIK or not (0.03 <= p - ipi <= FARK_UST):
+                red("maçın verileri bahsi desteklemiyor" if 1.66 <= od < 3 and p_ham * od >= 1.0 and des_ < 1 else "fark yeterli değil")
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
             k = f"{kid}|{st}|{sov}|{n}"
             if k in gonderilen and simdi.timestamp() - gonderilen[k] < 20 * 60:
@@ -1999,6 +2057,7 @@ def dongu(durum, simdi, konu):
             sayac["aynı maçta aynı fikir"] += 1
             continue
         dusuk_ = (kid, str(m.get("st")), str(m.get("sov")), str(n)) in dusuk_acik
+        orta_ = (kid, str(m.get("st")), str(m.get("sov")), str(n)) in orta_acik
         if dusuk_ and (kid, "dusuk") in fikirler:
             continue
         fikirler |= {(kid, fk_)} | ({(kid, "dusuk")} if dusuk_ else set())
@@ -2052,15 +2111,17 @@ def dongu(durum, simdi, konu):
         kim_ = lambda st_, sov_, n_: (pazar_kimligi(st_, sov_, n_, h, a), str(n_).replace("Olmaz", "Alt"))
         ayni = any(o_.get("bildirildi") and str(o_.get("canli")) == kid and list(o_.get("skor") or []) == [h, a]
                    and kim_(o_.get("st"), o_.get("sov"), o_.get("n")) == kim_(m.get("st"), m.get("sov"), n) for o_ in durum.get("oneriler", []))
-        gonder = (od >= 3.0 or dusuk_) and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
+        gonder = (od >= 3.0 or dusuk_ or orta_) and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(dusuk_konu(konu) if dusuk_ else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
+                u.bildirim_gonder(dusuk_konu(konu) if dusuk_ or orta_ else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'Orta oran {od:.2f}' if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
                 print(f"Bildirim gönderilemedi: {type(h_).__name__}")
         durum.setdefault("oneriler", []).append(kayit)
+        if kid in bakis:
+            bakis[kid].setdefault("oneri", []).append([ad, od, dk, int(kayit["bildirildi"])])
         gonderilen[k] = simdi.timestamp()
         print(f"{simdi:%H:%M} öneri: {ev} - {dep} dk {dk} {h}-{a}: {ad} @ {od:.2f}, hesap %{100 * p:.0f}, "
               f"İddaa %{100 * ipi:.0f}, dönüş {100 * p * od:.0f}; "
@@ -2076,6 +2137,194 @@ def dongu(durum, simdi, konu):
     except Exception as h_:
         print(f"Canlı 5'lik kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
     return len(canli)
+
+
+# --- 27.12 (kullanıcı: "bütün canlı maçları, her bahsi kontrol etsin; Chelsea'de 3.5 üstü niye demedi; her maçı didik didik incelesin") ---
+# Canlı listede maç başına 5 pazar var, maçın ayrıntı sayfasında 19-51. Hesabın tanıdığı hepsi ayrıntıdan okunur; kaydı olmayan türler
+# önce ölçülür (tur_ogren), kendini kanıtlayınca öneriye açılır.
+TEMEL = (4, 14, 18, 23, 34, 131)
+ILK_YARI = {47: 4, 63: 14, 707: 23, 735: 131, 737: 203, 738: 207, 625: 129}  # ilk yarı pazarı -> aynı kuralın maç boyu pazarı
+TUR = {14: "ek alt/üst çizgileri", 18: "ek alt/üst çizgileri", 12: "handikap", 896: "handikap", 203: "takım gol sayısı", 207: "takım gol sayısı", 129: "çifte şans",
+       708: "sonuç ve karşılıklı gol", 868: "maç skoru", **{k_: "ilk yarı bahisleri" for k_ in ILK_YARI}}
+_DETAY = {}  # canlı maç no -> (son okuma, o anki skor)
+
+
+def detay_oku(canli, durum, en_cok=20, sinir=25):
+    """Maç sayfasındaki bütün pazarlar: maç başına 4 dakikada bir ya da skor değişince, turda en çok 20 maç (en uzun süredir okunmayan önce).
+    e["_ek"]: listede olmayan açık pazarlar; e["_det"]: hepsi (korner ölçümü yeniden istemesin)."""
+    on, cg = durum.get("on", {}), durum.get("cguc") or {}
+    adla, isler = {v["ad"] for v in on.values()}, []
+    for e in canli:
+        sk, kid = skor_oku(e.get("sc")), str(e.get("i"))
+        if not sk or not 8 <= sk[2] <= 85 or sk[5] not in (None, 2, 3, 4) or not (
+                str(e.get("mpi") or "") in on or kid in cg or f"{e.get('hn')} - {e.get('an')}" in adla):
+            continue
+        o_ = durum.get("son_skor", {}).get(kid)
+        if not o_ or tuple(o_[:2]) != sk[:2]:
+            continue  # ilk görülen ya da skoru bu tur değişen maçta öneri aranmıyor; sayfası bir sonraki turda okunur
+        t_, sk_ = _DETAY.get(kid, (0, None))
+        if time.time() - t_ >= 240 or sk_ != sk[:2]:
+            isler.append((t_, kid, e, sk[:2]))
+    isler.sort(key=lambda x: x[:2])
+
+    def oku(kid, e, sk):
+        d = al(f"{SITE}/event/{e.get('i')}").get("data") or {}
+        yeni = skor_oku(d.get("sc")) if isinstance(d.get("sc"), dict) else None
+        if yeni and yeni[:2] != sk:
+            return  # liste ile sayfa arasında gol oldu
+        pz = [m for m in d.get("m") or [] if m.get("t") == 4 and m.get("s") == 1]
+        var = {(m.get("st"), str(m.get("sov"))) for m in e.get("m") or []}
+        e["_det"], e["_ek"] = pz, [m for m in pz if (m.get("st"), str(m.get("sov"))) not in var]
+        _DETAY[kid] = (time.time(), sk)
+    if not isler:
+        return 0
+    h = ThreadPoolExecutor(max_workers=6)
+    wait([h.submit(oku, *x[1:]) for x in isler[:en_cok]], timeout=sinir)
+    h.shutdown(wait=False, cancel_futures=True)
+    return sum("_ek" in e for e in canli)
+
+
+def erken_guc(e, dk, h, a):
+    """Maç öncesi oranını görmediğimiz maçta takımların gücü: ilk dakikaların canlı oranlarını (sonuç, alt/üst, karşılıklı gol) veren beklenen goller.
+    Sınama 27.12, 148 maç: maç öncesi orandan çıkan güçle toplam gol %5, sonraki dakikalarda isabet aynı (log-kayıp 0.6044, maç öncesiyle 0.6058)."""
+    hed = []
+    for m in e.get("m") or []:
+        sec = [(str(y_.get("n")), y_.get("odd") or 0) for y_ in m.get("o") or []]
+        if m.get("t") == 4 and m.get("s") == 1 and m.get("st") in (4, 14, 131) and len(sec) >= 2 and all(od > 1.01 for _, od in sec):
+            hed += [(m["st"], m.get("sov"), n, q) for (n, _), q in zip(sec, adil([od for _, od in sec]))]
+    if not {4, 14} <= {x[0] for x in hed}:
+        return None
+    gol = lambda t, f: (math.exp(t) / (1 + math.exp(-f)), math.exp(t) / (1 + math.exp(f)))
+
+    def hata(t, f):
+        D = dagilim(*gol(t, f), dk, h, a, 0, 0)
+        return sum((ihtimal(st, sov, n, h, a, D) - q) ** 2 * (0.5 if st == 131 else 2) for st, sov, n, q in hed)
+    x, ad = [math.log(2.6), 0.0], [0.3, 0.6]
+    en = hata(*x)
+    while max(ad) > 0.012:
+        for i, yon in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            y_ = list(x)
+            y_[i] += yon * ad[i]
+            z = hata(*y_) if 0 < y_[0] < 2.1 and abs(y_[1]) < 3.5 else 9
+            if z < en - 1e-9:
+                x, en = y_, z
+                break
+        else:
+            ad = [z / 2 for z in ad]
+    return [round(v_, 3) for v_ in gol(*x)] if en < 0.02 else None
+
+
+def canli_guc(durum, kid, e, dk, skor, onceki, simdi):
+    """Maç öncesi oranı olmayan maç için ("on" kaydının yerine) {"ad", "lig", "lb", "cg"}; ilk 30 dakikada bir kez kurulur."""
+    g = durum.setdefault("cguc", {})
+    for k_ in [k_ for k_, v_ in g.items() if v_["t"] < simdi.timestamp() - 6 * 3600]:
+        del g[k_]
+    if kid not in g and 3 <= dk <= 30 and not skor[2] + skor[3] and onceki and tuple(onceki[:2]) == skor[:2]:
+        lb = erken_guc(e, dk, skor[0], skor[1])
+        if lb:
+            g[kid] = {"t": simdi.timestamp(), "lb": lb, "lig": u.iddaa_ligleri().get(str(e.get("ci")), "")}
+    x = g.get(kid)
+    return {"ad": f"{e.get('hn')} - {e.get('an')}", "lig": x["lig"], "lb": x["lb"], "cg": 1} if x else None
+
+
+def ek_olc(durum, kid, e, dk, h, a, D, D1):
+    """Ayrıntı sayfasındaki tanıdığımız pazarların oranı ve hesabı, ölçüm dilimi başına bir kez: {"i", "dk", "h", "a", "o": [[tür, çizgi, seçenek, oran,
+    İddaa, hesap, sonuç]]}. D1: ilk yarının kalanı."""
+    m_, i_ = durum.get("_olcum", {}).get(kid), sum(dk >= x for x in OLCUM_DILIM)
+    if not m_ or not e.get("_ek") or not i_ or any(x["i"] == i_ for x in m_.get("ek", [])):
+        return
+    v = []
+    for m in e["_ek"]:
+        st, sov = m.get("st"), m.get("sov")
+        ilk = st in ILK_YARI
+        if st not in TUR or ilk and D1 is None:
+            continue
+        sec = [(str(y_.get("n")), y_.get("odd") or 0) for y_ in m.get("o") or []]
+        ps = [ihtimal(ILK_YARI.get(st, st), sov, n, h, a, D1 if ilk else D) for n, _ in sec]
+        if len(sec) < 2 or None in ps and st != 868:
+            continue
+        for (n, od), p, q in zip(sec, ps, canli_ihtimaller(sec, ps, 2.0 if st in (129, 625) else 1.0)):
+            if p is not None and q and 1.2 <= od <= 17:
+                v.append([st, sov, n, od, round(q, 4), round(p, 4)])
+    if v:
+        m_.setdefault("ek", []).append({"i": i_, "dk": dk, "h": h, "a": a, "o": v})
+
+
+def ek_sonuclandir(m_):
+    """ek_olc kayıtlarının sonucu; ilk yarı bahisleri devre skoruyla ("dv")."""
+    for x in m_.get("ek", []):
+        sk = [m_.get("son"), m_.get("dv")]
+        if x.get("sk") == sk or not sk[0]:
+            continue
+        x["sk"] = sk
+        x["o"] = [o for o in x["o"] if o[5] > o[4] and o[5] * o[3] >= 0.9]  # karneye girebilecekler kalır: dosya her dakika yeniden yazılıyor
+        for o in x["o"]:
+            r, s_ = None, sk[o[0] in ILK_YARI]
+            if s_ and s_[0] >= x["h"] and s_[1] >= x["a"]:
+                f = kosul(ILK_YARI.get(o[0], o[0]), o[1], o[2], x["h"], x["a"])
+                r = int(bool(f(s_[0], s_[1]))) if f else None
+            o[6:] = [r]
+
+
+def tur_ogren(durum):
+    """Yeni bakılan her bahis türünün, orta oranların (1.66-2.99) ve maç öncesi oranı olmayan maçların karnesi: maç başına ilk uygun an (hesap x oran
+    en az 0.96, orta oranda 1.00; fark 2-15 puan). Öneriye ancak 30 maçtan sonra, 15 maçlık İddaa ortalaması (85) ön bilgisiyle bile 100 TL'den en az
+    95 dönüyor ve İddaa'nın beklediğinden çok tutuyorsa açılır; kayıt bozulursa kapanır."""
+    say = {}
+    for kid, m_ in durum.get("_olcum", {}).items():
+        if not m_.get("son"):
+            continue
+        gor, dv_ = set(), (durum.get("_defter") or {}).get(kid)
+        cg_ = any(x.get("cg") for x in m_["s"])
+        an = [(x["dk"], "ek", x) for x in m_.get("ek", [])] + [(x["dk"], "s", x) for x in m_["s"] if x.get("cg") or x.get("rc") != 0 and temiz_an(x, dv_)]
+        for dk, tip, x in sorted(an, key=lambda z: z[0]):
+            uygun = {}
+            for o in x["o"]:
+                if len(o) < 7 or o[6] not in (0, 1) or not 0.02 <= o[5] - o[4] <= FARK_UST:
+                    continue
+                if tip == "s":
+                    ad = "maç öncesi oranı olmayan maçlar" if cg_ else "orta oranlar (1.66-2.99)"
+                    if dk < ILK_DAKIKA or x.get("iptal") or not (1.4 if cg_ else 1.66) <= o[3] <= (12 if cg_ else 2.99) or ters_an(x, o[0], o[2]) or o[5] * o[3] < (0.96 if cg_ else 1.0):
+                        continue
+                else:
+                    ad = TUR.get(o[0])
+                    if cg_ or not ad or dk < ILK_DAKIKA and o[0] not in ILK_YARI or not 1.4 <= o[3] <= 12 or o[5] * o[3] < 0.96:
+                        continue
+                if ad not in gor and o[5] * o[3] > uygun.get(ad, (0,))[0]:
+                    uygun[ad] = (o[5] * o[3], o)
+            for ad, (_, o) in uygun.items():
+                gor.add(ad)
+                y_ = say.setdefault(ad, [0, 0, 0.0, 0.0])
+                y_[0] += 1; y_[1] += o[6]; y_[2] += o[4]; y_[3] += o[3] * o[6]
+    return {ad: {"mac": n, "tuttu": t, "iddaa": round(q, 1), "don": round(100 * d / n), "acik": n >= 30 and (100 * d + 15 * 85) / (n + 15) >= 95 and t > q}
+            for ad, (n, t, q, d) in say.items()}
+
+
+def tur_acik(durum, st):
+    return st in TEMEL or bool(((durum.get("turler") or {}).get(TUR.get(st)) or {}).get("acik"))
+
+
+def bakis_aday(b_, neden, st, sov, n, od, p, q, dk, skor, ev, dep):
+    """Maçta görülen en iyi bahis adayı ve neden öneri olmadığı (sayfadaki "incelenen maçlar" listesi)."""
+    if 1.4 <= od <= 12 and p - q <= FARK_UST and (not b_.get("en") or p * od > b_["en"]["d"]):
+        b_["en"] = {"d": round(p * od, 3), "ad": bahis_adi(st, sov, n, ev, dep, *skor), "o": od, "p": round(p, 3), "q": round(q, 3), "dk": dk, "sk": list(skor), "neden": neden}
+
+
+def bakis_doldur(durum, simdi):
+    """Bugün bu liste gelmeden önce izlenen maçlar ölçüm kaydından doldurulur; iki günden eskiler silinir."""
+    b = durum.setdefault("bakis", {})
+    for k_ in [k_ for k_, v_ in b.items() if v_["t"] < simdi.timestamp() - 2 * 86400]:
+        del b[k_]
+    for kid, m_ in durum.get("_olcum", {}).items():
+        if kid in b or not m_["s"] or f"{datetime.fromtimestamp(m_['t'], TR):%Y-%m-%d}" != f"{simdi:%Y-%m-%d}":
+            continue
+        ev, _, dep = str(m_.get("ad")).partition(" - ")
+        x_ = b[kid] = {"t": m_["t"], "ad": m_.get("ad"), "dk": m_["s"][-1]["dk"], "sk": [m_["s"][-1]["h"], m_["s"][-1]["a"]], "n": max(len(x["o"]) for x in m_["s"]), "tur": len(m_["s"])}
+        for x in m_["s"]:
+            for o in x["o"]:
+                if x["dk"] >= ILK_DAKIKA:
+                    bakis_aday(x_, "kırmızı kart bilgisi yok, öneri aranmadı" if x.get("rc") == 0 else "hesabımız İddaa'nın oranını yeterince ucuz bulmadı", o[0], o[1], o[2], o[3], o[5], o[4], x["dk"],
+                               (x["h"], x["a"]), ev, dep)
 
 
 def acik_bahisler(durum):
@@ -2394,6 +2643,12 @@ def main():
     except Exception:
         durum["_olcum"] = {}
     try:
+        bakis_doldur(durum, datetime.now(TR))
+        durum["turler"] = tur_ogren(durum)
+        print("Yeni izlenen bahisler: " + ("; ".join(f"{a_}: {x['mac']} maçta {x['tuttu']} (İddaa {x['iddaa']}), 100 TL'den {x['don']}{', AÇIK' if x['acik'] else ''}" for a_, x in durum["turler"].items()) or "kayıt yok"))
+    except Exception as h_:
+        print(f"Yeni bahislerin karnesi kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
+    try:
         kayit_onar(durum)
     except Exception as h_:
         print(f"Eski kayıt onarımı yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
@@ -2435,6 +2690,7 @@ def main():
                 olcum_karne(durum)
                 esik_ogren(durum)
                 dusuk_ogren(durum)
+                durum["turler"] = tur_ogren(durum)
                 son_sonuc = time.time()
                 gunluk_ozet(durum, simdi, ozet_konu)
         except Exception as h:
