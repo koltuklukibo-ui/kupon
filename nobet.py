@@ -346,6 +346,19 @@ def firsat_isle(durum, satirlar, simdi, ts):
             print(f"Fırsat kuponu ({tur_} oran) kurulamadı: {type(h).__name__}: {h}")
 
 
+# 27.12 (kullanıcı: "maç önü bildirim vermesin; kazançtan çok kayıpsa"): telefona giden maç önü bildirimlerin karnesi çıkarıldı. "Değerli oran"
+# uyarıları 6 bahiste 1 tuttu, 600 TL'ye 336 döndü: telefona gitmez, yalnız kaydedilir. 5 oranlı fırsat kuponları 11'de 4 (1.100 → 1.996), ama
+# kârın hepsi 26 Aralık'tan: karne eksiye düşerse telefona gitmesi kendiliğinden durur, artıya geçince yeniden başlar
+DEGER_TELEFON = False
+
+
+def firsat_karda(liste, tur_="5", son=20):
+    """Son sonuçlanan fırsat kuponları yatırılanı geri getirdi mi: (evet/hayır, kupon, tutan, 100 TL'den dönen)."""
+    v = [k_ for k_ in liste if k_.get("sonuc") in (True, False) and k_.get("tur", "5") == tur_][-son:]
+    don = sum(k_["oran"] for k_ in v if k_["sonuc"] is True)
+    return len(v) < 5 or don >= len(v), len(v), sum(k_["sonuc"] is True for k_ in v), 100 * don / max(1, len(v))
+
+
 def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunluk_):
     biten = [k_ for k_ in liste if k_.get("sonuc") in (True, False) and k_.get("tur", "5") == tur_]
     if biten:
@@ -368,7 +381,10 @@ def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunl
     if p < esik_ or len(bugun) >= gunluk_ or any(sorted(b["k"] for b in k_["b"]) == anahtar for k_ in bugun) \
             or (bugun and p < bugun[-1]["p"] + 0.01 and {b["i"] for b in bugun[-1]["b"]} & {x[4].get("i") for x in c}):
         return
-    konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM and tur_ == "5" else ""  # 3 oranlısı yalnız sayfada (kullanıcı isteği)
+    karda, n_k, t_k, don_k = firsat_karda(liste)
+    konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM and tur_ == "5" and karda else ""  # 3 oranlısı yalnız sayfada (kullanıcı isteği)
+    if tur_ == "5":
+        print(f"Maç önü bildirimi {'açık' if karda else 'kapalı (karne ekside)'}: son {n_k} fırsat kuponu, {t_k} tuttu, 100 TL'den {don_k:.0f}")
     if konu:
         try:
             u.bildirim_gonder(konu, f"Fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
@@ -863,7 +879,7 @@ def main():
                       "an": ts, "oran": odd, "p": round(p, 4), "getiri": round(g, 4), "mbs": mbs,
                       "kayma": round(kayma, 4)}, uyari_yorumu(ie, kod, sov, n) if len(yeni) < 5 else ""))
     if yeni:
-        konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM else ""
+        konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM and DEGER_TELEFON else ""
         metin = "\n".join(t + ("\n" + y_ if y_ else "") for _, _, t, _, y_ in yeni[:5]) + ("\n…" if len(yeni) > 5 else "") + \
             "\nOynamadan önce İddaa'daki oranın aynı olduğuna bak; oran düşmüşse değer kalmamıştır."
         tamam = True
