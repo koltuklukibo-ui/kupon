@@ -633,7 +633,7 @@ def bitis_oku(sc):
     """Bitmiş maçın 90 dakikalık skoru. "r" normal sürenin, "c" ekrandaki skor. Uzatma golü varsa ve ikisi aynıysa hangisinin 90
     dakika olduğu bilinmez: None (bahis sonuçlandırılmaz). Penaltılar "pe"de, skora karışmıyor (22.12 Notts County - Blackpool)."""
     sk = skor_oku(sc)
-    if not sk or (sk[5] or 0) < 6:
+    if not sk or (sk[5] or 0) < 6 or 0 < sk[2] < 85:  # 27.12: servis maç oynanırken arada "bitti" diyebiliyor (Kilmarnock 6. dk 0-0, gerçek 1-4)
         return None
     ht, at = sc.get("ht") or {}, sc.get("at") or {}
     r = (ht.get("r"), at.get("r"))
