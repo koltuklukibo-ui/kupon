@@ -12194,6 +12194,22 @@ def mac_sayfalari(havuz, detay):
     return "".join(sablon), harita
 
 
+def dusuk_html(v):
+    """27.12, kullanıcı isteği: 1.40-1.65 oranlı canlılar için ayrı bölüm. Kanıtlanmadan telefona gitmez; burada izlenir."""
+    if not v.get("aile"):
+        return ""
+    e = html.escape
+    ad_ = {"hesap": "Hesabımız ucuz buluyor", "gollu": "Bol gol beklenen maçta geciken gol (üst)"}
+    kay = "".join(f"<li><b>{ad_.get(a_, e(a_))}:</b> {x['mac']} maçta {x['tuttu']} tuttu, 100 TL'den {x['don']} TL · " + ("<b>telefona açık</b>" if x["acik"] else "henüz kapalı")
+                  + "</li>" for a_, x in v["aile"].items())
+    isaret = {True: "✅", False: "❌", None: "⏳"}
+    sat = "".join(f"<li>{isaret[x['sonuc']]} <b>{e(x['mac'])}</b> <small>{datetime.fromtimestamp(x['t'], TR):%d.%m} · dk {x['dk']}, {x['skor'][0]}-{x['skor'][1]}</small><br>"
+                  f"{e(x['ad'])} · {x['oran']:.2f}</li>" for x in (v.get("liste") or [])[:15])
+    return ("<div class='karne'><p><b>Düşük oran sekmesi (1.40-1.65)</b></p><ul>" + kay + "</ul><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. En az 15 "
+            "maçta yatırılanı geri getirdiği görülmeden telefona öneri gitmez; açılınca ayrı ntfy sekmesine düşer.</small></p>"
+            + (f"<details><summary><b>Son izlenenler</b></summary><ul class='ms-liste'>{sat}</ul></details>" if sat else "") + "</div>")
+
+
 def ogrenilen_html(v):
     """27.12: canlı nöbetin ölçümden öğrendiği eşikler (canli.esik_ogren): hangi oran dilimi telefona açık, hangi kayıtla."""
     if not v:
@@ -12313,7 +12329,7 @@ def canli_html(simdi):
             + bes_ + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
-            + ogrenilen_html(d.get("esik_ogren") or {})
+            + dusuk_html(d.get("dusuk") or {}) + ogrenilen_html(d.get("esik_ogren") or {})
             + canli_olcum_html(d.get("olcum_karne") or {})
             + mac_defteri_html()
             + "</section>")
@@ -19949,7 +19965,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270702"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270733"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
