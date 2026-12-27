@@ -702,7 +702,27 @@ def sayilar(sc):
     for yan in ("ht", "at"):
         x = (sc or {}).get(yan) or {}
         v.append({"g": x.get("c"), "s": x.get("yc"), "r": x.get("rc"), "k": x.get("co")})
+    return sahte_sifir(v, int((sc or {}).get("min") or 0))
+
+
+def sahte_sifir(v, dk):
+    """İddaa bazı liglerde korneri (kimisinde sarı kartı da) saymıyor ama boş bırakmak yerine 0 yazıyor. 27.12 denetimi: sonuna dek izlenen 464 maçın
+    29'unda korner 0-0 kalmış, ESPN aynı maçlarda 5-20 korner gösteriyor (Kilmarnock - Rangers 7-13). 30. dakikada hâlâ 0-0 ise "bilinmiyor" yazılır."""
+    if dk >= 30 and not any(int(x.get("k") or 0) for x in v):
+        for x in v:
+            x["k"] = None
+        if dk >= 60 and not any(int(x.get("s") or 0) for x in v):
+            for x in v:
+                x["s"] = None
     return v
+
+
+def saat_duzelt(dk, onceki, simdi):
+    """İddaa'nın saati ikinci yarıda bir an 45'e dönebiliyor (22-25.12: 553 maçın 7'si; Dodoma - Young Africans 0-3 iken 45 görünüyordu, gerçekte
+    70. dakikaydı). Kalan süre yanlış hesaplanmasın: son görülen dakikaya geçen süre eklenir."""
+    if onceki and len(onceki) > 7 and onceki[7] == 3 and onceki[2] >= 52 and dk <= 46:
+        return max(onceki[2], min(90, onceki[2] + int((simdi.timestamp() - onceki[3]) / 60)))
+    return dk
 
 
 def dilim(dk):
@@ -739,8 +759,20 @@ def defter_isle(defter, e, sc, dk, simdi, lb):
                     if x:
                         mac["o"].remove(x)
                     en[i][tur] = b_
+        # tek golün iptali skoru 0-0'a döndürür; sayaç sıfırlanması da öyle görünür. Dört tur üst üste 0-0 ise ve öbür sayılar düşmediyse gol iptaldir
+        # (27.12 denetimi: Standard Liege - Union 43. dakikadaki iptal gol defterde kalmış, 79. dakikadaki gerçek gol yazılmamıştı)
+        if en[0]["g"] + en[1]["g"] == 1 and None not in (yeni[0].get("g"), yeni[1].get("g")) and not int(yeni[0]["g"]) + int(yeni[1]["g"]) and dk < 88 \
+                and all(int(yeni[i].get(tur) or 0) >= en[i][tur] for i in (0, 1) for tur in ("k", "s")):
+            mac["sifir"] = mac.get("sifir", 0) + 1
+            if mac["sifir"] >= 4:
+                mac["o"] = [o for o in mac["o"] if o[1] != "g"]
+                en[0]["g"] = en[1]["g"] = 0
+        else:
+            mac.pop("sifir", None)
     elif dk <= 3:
         mac["bas"] = True  # maçı başından izledik: defterdeki dakikalar eksiksiz
+        for i in (0, 1):  # ilk bakışta gol olmuşsa o da yazılır (27.12)
+            mac["o"] += [[dk, "g", i]] * min(3, int(yeni[i].get("g") or 0))
     mac["son"] = yeni
     mac["dk"] = dk
     mac["st"] = simdi.timestamp()
@@ -1088,14 +1120,23 @@ def makul_sonuc(sk, mac):
 
 def an_sonucu(x, o, sk):
     """Ölçüm anındaki bir seçeneğin sonucu (1/0/None). Bitiş skoru o anki skordan küçükse gol iptal edilmiştir: o an sayılmaz."""
-    if sk[0] < x["h"] or sk[1] < x["a"]:
+    if x.get("iptal") or sk[0] < x["h"] or sk[1] < x["a"]:
         return None
     r = sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, sk[0], sk[1], x["ilk"])
     return None if r is None else int(bool(r))
 
 
+def an_isaretle(m_):
+    """Sonradan yanlış olduğu anlaşılan ölçüm anları: skor daha sonra geriye gittiyse (iptal edilen gol) ya da saat geriye gittiyse o anın hesabı
+    gerçek maça ait değildir; hiçbir karneye girmez."""
+    for i, x in enumerate(m_["s"]):
+        if any(y_["h"] < x["h"] or y_["a"] < x["a"] for y_ in m_["s"][i + 1:]) or x["dk"] <= 46 and any(y_["dk"] >= 52 for y_ in m_["s"][:i]):
+            x["iptal"] = 1
+
+
 def olcum_sonuclandir(durum, biten, son, simdi):
     for kid, m_ in durum.get("_olcum", {}).items():
+        an_isaretle(m_)
         sk = biten.get(kid) or biten.get(m_.get("mpi") or "-")
         if m_.get("son"):  # sonuçlanmış maç: bitiş skoru sonradan değiştiyse ya da "sıradaki gol" yanlış yazıldıysa düzelt
             yeni = [sk[0], sk[1]] if sk else m_["son"]
@@ -1107,7 +1148,7 @@ def olcum_sonuclandir(durum, biten, son, simdi):
                 for o in x["o"]:
                     if len(o) < 7:  # 27.12: erken "bitti" denen maçın sonraki anları sonuçsuz kalıyordu (54 maç, 192 an)
                         o.append(an_sonucu(x, o, yeni))
-                    elif o[0] == 34 or yeni != m_["son"]:
+                    elif o[0] == 34 or yeni != m_["son"] or x.get("iptal"):
                         o[6] = an_sonucu(x, o, yeni)
             m_["son"] = yeni
             continue
@@ -1137,6 +1178,54 @@ def oran_sicradi(durum, kid, e, skor, simdi):
         bekle = simdi.timestamp() + 180
     g[kid] = {"skor": list(skor), "p": p or (x.get("p") if ayni else None), "t": simdi.timestamp() if p or not ayni else x.get("t", 0), "bekle": bekle}
     return bekle > simdi.timestamp()
+
+
+def kayit_onar(durum):
+    """27.12 denetiminin (kullanıcı: "eski canlı maç verilerini doğru kaydettin mi") bulduğu eski kayıt hatalarını bir kez düzeltir: korner saymayan
+    liglerin sahte sıfırları, iptal edilip defterde kalan goller, saati geriye giden maçlar, önerinin yanında eski kalan bitiş skoru."""
+    n = Counter()
+    olcum, defter = durum.get("_olcum", {}), durum.get("_defter", {})
+    for kid, mac in defter.items():
+        if mac.get("onar") or not mac.get("bitti") or not mac.get("son"):
+            continue
+        mac["onar"] = 1
+        if mac["son"][0].get("k") is not None and sahte_sifir(mac["son"], mac.get("dk") or 0)[0]["k"] is None:
+            n["korner 0 değil, bilinmiyor"] += 1
+        if any(q_[0] <= 46 and p_[0] >= 52 for p_, q_ in zip(mac["o"], mac["o"][1:])):
+            mac["bas"] = False  # dakikaları güvenilir değil: takım profiline girmez
+            n["saati geriye giden maç"] += 1
+            continue
+        for x in (olcum.get(kid) or {}).get("s", []):
+            for i, y_ in ((0, "h"), (1, "a")):
+                once = [o for o in mac["o"] if o[1] == "g" and o[2] == i and o[0] <= x["dk"] - 2]
+                for o in once[x[y_]:]:
+                    mac["o"].remove(o)
+                    n["iptal edilen gol silindi"] += 1
+    for kid, m_ in olcum.items():
+        an_isaretle(m_)
+        if m_.get("ks") and m_["ks"][2] >= 30 and not sum(m_["ks"][:2]):
+            m_.pop("ks"), m_.pop("kor", None)
+            n["korner oranı kaydı (sonucu bilinemez)"] += 1
+    for o in durum.get("oneriler", []):
+        g = (olcum.get(o["canli"]) or {}).get("son")
+        d_ = defter.get(o["canli"]) or {}
+        if not g and d_.get("bitti") and 88 <= (d_.get("dk") or 0) < 104:
+            g = [int(x.get("g") or 0) for x in d_["son"]]
+        e_ = o.get("son_skor")
+        # yalnız önerinin yanındaki skorda olmayan gol görülmüşse (22.12 Sheffield Wednesday U21 - Peterborough U21: servis erken "bitti 1-0" dedi, maç 1-2
+        # bitti; "başka gol olmaz" 17.45 ve "kalanı berabere" 2.96 tuttu yazılmıştı)
+        if not g or o.get("sonuc") is None or not e_ or list(e_[:2]) == list(g) or g[0] < e_[0] or g[1] < e_[1]:
+            continue
+        r = sonuclandir(o, g[0], g[1], o.get("ilk_gol"))
+        if r is None:
+            continue
+        if bool(r) != o["sonuc"]:
+            n["önerinin sonucu düzeltildi"] += 1
+            print(f"Eski öneri düzeltildi: {o['mac']}, {o['ad']} {o['oran']:.2f}, bitiş {g[0]}-{g[1]}: {'tuttu' if r else 'yattı'}")
+        o["sonuc"], o["son_skor"] = bool(r), list(g)
+        n["önerinin yanındaki skor"] += 1
+    if n:
+        print("Eski kayıt onarımı: " + ", ".join(f"{a_} {b_}" for a_, b_ in n.items()))
 
 
 def temiz_an(x, mac):
@@ -1396,6 +1485,8 @@ def korner_olc(durum, kid, e, dk, sc):
     m_ = durum.get("_olcum", {}).get(kid)
     ht, at = (sc or {}).get("ht") or {}, (sc or {}).get("at") or {}
     if not m_ or ht.get("co") is None or at.get("co") is None:
+        return
+    if dk >= 30 and not int(ht["co"]) + int(at["co"]):  # korner sayılmayan lig (sahte_sifir): sonucu bilinemez
         return
     m_["ks"] = [int(ht["co"]), int(at["co"]), dk]
     i_ = m_["s"][-1]["i"] if m_["s"] else None
@@ -1672,6 +1763,7 @@ def dongu(durum, simdi, konu):
             continue
         h, a, dk, kh, ka, durum_kodu = sk
         kid = str(e.get("i"))
+        dk = saat_duzelt(dk, son.get(kid), simdi)
         say("futbol", kid)
         ist_ = mac_sutu(e, h, a, espn_)
         if ist_:
@@ -1685,7 +1777,7 @@ def dongu(durum, simdi, konu):
         except Exception as h_:
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         onceki = son.get(kid)
-        son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or ""), kh, ka]
+        son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or ""), kh, ka, durum_kodu if dk == sk[2] else 3]
         if onceki and (h < onceki[0] or a < onceki[1]):  # gol geri alındı (VAR ya da veri hatası): o gol ilk gol sayılmaz
             for o in acik_bahisler(durum):
                 if o["canli"] == kid and [h, a] == list(o["skor"]):
@@ -1728,7 +1820,9 @@ def dongu(durum, simdi, konu):
         sayac["izlenen"] += 1
         sayac["şut verisi olan"] += bool(ist_)
         ko_ = [((e.get("sc") or {}).get(y_) or {}).get("co") for y_ in ("ht", "at")]
-        ko_ = None if None in ko_ else [int(x) for x in ko_]
+        ko_ = None if None in ko_ or not sum(map(int, ko_)) else [int(x) for x in ko_]
+        if ko_ is None and ist_ and sum(ist_["korner"]):  # İddaa saymıyorsa ESPN'den
+            ko_ = ist_["korner"]
         sayac["kadrosu bilinen"] += bool(kd)
         sayac["değeri bilinen"] += bool(kd and any(k_["pay"] is not None for k_ in kd))
         sayac["kupa"] += kupa
@@ -1852,7 +1946,7 @@ def dongu(durum, simdi, konu):
             if dk < ILK_DAKIKA:
                 continue
             des_, kar_ = uyum(yrm.get("isaret") or {}, sayilan_isaretler(durum))
-            if yuksek and kar_ > des_:  # verisi olmayan maçta hesap yeter: yüksek oranın kaydı öyle oluştu (44 öneride 13, 100 TL'den 243)
+            if yuksek and kar_ > des_:  # verisi olmayan maçta hesap yeter: yüksek oranın kaydı öyle oluştu (düzeltilmiş kayıt: 43 öneride 9, 100 TL'den 151)
                 sayac["yüksek oran, veriler ters yönde"] += 1
                 continue
             if yuksek:
@@ -2299,6 +2393,10 @@ def main():
         durum["_olcum"] = json.loads(OLCUM.read_text(encoding="utf-8"))
     except Exception:
         durum["_olcum"] = {}
+    try:
+        kayit_onar(durum)
+    except Exception as h_:
+        print(f"Eski kayıt onarımı yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     durum["_profil"] = profil_kur(durum["_defter"])
     try:
         print("Öğrenilen canlı eşikler: " + "; ".join(f"{k_} oran: {'eşik %.2f' % v_['esik'] if v_['esik'] else 'KAPALI'} ({v_['mac']} maçta {v_['tuttu']} tuttu, "
