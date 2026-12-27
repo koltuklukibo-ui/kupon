@@ -1567,7 +1567,8 @@ def ad_benzer(x, y_):
     k = []
     for ad in (x, y_):
         if ad not in _AD_KOD:
-            _AD_KOD[ad] = (u.ad_anahtari(ad), frozenset(re.findall(r"\b(u ?\d\d|k|w|ii|b|rezerv|gencler|women|ladies)\b", re.sub(r"[^a-z0-9]+", " ", ad.lower().replace("ç", "c")))))
+            sade = unicodedata.normalize("NFKD", ad.lower().replace("ı", "i")).encode("ascii", "ignore").decode()  # 28.12: "Béja" içindeki "b" ikinci takım sanılıyordu
+            _AD_KOD[ad] = (u.ad_anahtari(ad), frozenset({"w": "k", "women": "k", "ladies": "k"}.get(z, z.replace(" ", "")) for z in re.findall(r"\b(u ?\d\d|k|w|ii|b|rezerv|gencler|women|ladies)\b", re.sub(r"[^a-z0-9]+", " ", sade))))
         k.append(_AD_KOD[ad])
     (a, i1), (b, i2) = k
     if i1 != i2 or not a or not b:
@@ -1648,7 +1649,11 @@ def espn_canli(simdi):
                 continue
             say_ = [{z.get("name"): z.get("displayValue") for z in t_[k]["statistics"]} for k in ("home", "away")]
             sayi_ = lambda ad: [int(float(z.get(ad) or 0)) for z in say_]
-            v.append({"ad": [u.ad_anahtari(t_[k]["team"].get("displayName") or "") for k in ("home", "away")], "skor": [int(t_[k].get("score") or 0) for k in ("home", "away")],
+            try:
+                bas = datetime.fromisoformat(str(e.get("date")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                bas = None
+            v.append({"bas": bas, "ham": [str(t_[k]["team"].get("displayName") or "") for k in ("home", "away")], "ad": [u.ad_anahtari(t_[k]["team"].get("displayName") or "") for k in ("home", "away")], "skor": [int(t_[k].get("score") or 0) for k in ("home", "away")],
                       # [ev sarı, dep sarı, ev kırmızı, dep kırmızı]: İddaa kart vermeyen maçta hesap ve kayıt bunu kullanır
                       "kart": [sum(1 for z in e["competitions"][0].get("details") or [] if z.get(tur) and str((z.get("team") or {}).get("id")) == str(t_[k]["team"].get("id")))
                                for tur in ("yellowCard", "redCard") for k in ("home", "away")],
@@ -1689,7 +1694,7 @@ def bsd_canli():
         for e in d if isinstance(d, list) else d.get("results") or d.get("events") or d.get("data") or []:
             ev, dep = (ad(e.get(f"{y_}_team") or e.get(f"{y_}_team_name") or e.get(y_)) for y_ in ("home", "away"))
             if ev and dep and e.get("id") is not None and e.get("home_score") is not None and e.get("away_score") is not None:
-                v.append({"id": e["id"], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "skor": [int(e["home_score"]), int(e["away_score"])]})
+                v.append({"id": e["id"], "ham": [ev, dep], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "skor": [int(e["home_score"]), int(e["away_score"])]})
         if not v and _BSD["hata"] != "bos":
             _BSD["hata"] = "bos"
             print(f"BSD canlı listesi boş ya da tanınmadı: {str(d)[:300]}")
@@ -1763,7 +1768,7 @@ def pitch_liste(simdi):
             for m in (pitch_al(f"/date/{g}?status=all") or {}).get("matches") or []:
                 ev, dep = ((m.get(k) or {}).get("name") or "" for k in ("home_team", "away_team"))
                 if ev and dep and m.get("id") and m.get("time_utc") and m.get("status") != "finished":
-                    v.append({"id": m["id"], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "bas": datetime.fromisoformat(str(m["time_utc"]).replace("Z", "+00:00")).timestamp()})
+                    v.append({"id": m["id"], "ham": [ev, dep], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "bas": datetime.fromisoformat(str(m["time_utc"]).replace("Z", "+00:00")).timestamp()})
         _PITCH.update(t=time.time(), v=v)
     except Exception as h_:
         if _PITCH["hata"] != type(h_).__name__:
@@ -1799,7 +1804,7 @@ def pitch_sayilar(o):
 def pitch_istatistik(e, h, a, dk, simdi):
     """İddaa'nın canlı maçının PitchAPI'deki şut, isabet, korner ve kart sayıları (3 dakikada bir okunur). Ad ve başlama saati tutmalı, özetin skoru da."""
     bas = simdi.timestamp() - 60 * (dk + (15 if dk > 45 else 0))
-    x = mac_sutu(e, h, a, [{"id": z["id"], "ad": z["ad"], "skor": [h, a]} for z in pitch_liste(simdi) if abs(z["bas"] - bas) <= 30 * 60])
+    x = mac_sutu(e, h, a, [{"id": z["id"], "ham": z["ham"], "ad": z["ad"], "skor": [h, a]} for z in pitch_liste(simdi) if abs(z["bas"] - bas) <= 30 * 60])
     if not x:
         return None
     t_, v = _PITCH["ist"].get(x["id"], (0, None))
@@ -1812,6 +1817,126 @@ def pitch_istatistik(e, h, a, dk, simdi):
                 print(f"PitchAPI canlı özeti okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
         _PITCH["ist"][x["id"]] = (time.time(), v)
     return v if v and v["skor"] == [h, a] else None
+
+
+# 28.12 01.23 (kullanıcı: "verisi olmayan maçları vermem dersen çok maç kaybederiz, her ligde sıra sıra bu verileri veren siteler varsa al"): dördüncü kaynak,
+# API-Football (1.200 lig; Tayland 2, Endonezya, Mısır 2, BAE, Fas, Ruanda, Gana, Umman, Bahreyn...). Ücretsiz hesap dün-bugün-yarın maçlarını veriyor ama günde
+# 100, dakikada 10 istek: bu yüzden her maça değil, yalnız öneri adayı çıkan ve başka kaynakta verisi olmayan maça sorulur. Anahtar APIF_ANAHTAR; yoksa atlanır.
+AF = "https://v3.football.api-sports.io"
+AF_GUNLUK, AF_DUSUK = 95, 60  # 60'tan sonrası yalnız yüksek orana
+_AF = {"t": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": "", "iste": {}, "son": [], "tarih": False}
+AF_AD = {"total shots": "sut", "shots on goal": "isabet", "corner kicks": "korner", "ball possession": "top", "yellow cards": "sari", "red cards": "kirmizi", "expected_goals": "xg"}
+
+
+def af_hak():
+    gun = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    if _AF["gun"] != gun:
+        _AF.update(gun=gun, n=0)
+    return AF_GUNLUK - _AF["n"] if os.environ.get("APIF_ANAHTAR", "").strip() else 0
+
+
+def af_al(yol):
+    _AF["son"] = [x for x in _AF["son"] if time.time() - x < 60]
+    if af_hak() <= 0 or len(_AF["son"]) >= 8:
+        raise RuntimeError("API-Football hakkı doldu")
+    _AF["n"] += 1
+    _AF["son"].append(time.time())
+    istek = urllib.request.Request(AF + yol, headers={"x-apisports-key": os.environ["APIF_ANAHTAR"].strip(), "Accept": "application/json"})
+    with urllib.request.urlopen(istek, timeout=20) as r:
+        d = json.loads(r.read())
+    if d.get("errors"):
+        raise RuntimeError(str(d["errors"])[:120])
+    return d.get("response") or []
+
+
+def af_hata(h_, ne):
+    if _AF["hata"] != str(h_)[:40]:
+        _AF["hata"] = str(h_)[:40]
+        print(f"API-Football {ne} okunamadı: {type(h_).__name__}: {str(h_)[:120]}")
+
+
+def af_liste():
+    """API-Football'da o an oynanan maçlar; en çok 7 dakikada bir okunur (tek istek)."""
+    if time.time() - _AF["t"] < 420 or af_hak() <= 0:
+        return _AF["v"]
+    _AF["t"], r = time.time(), []
+    try:
+        if not _AF["tarih"]:
+            try:
+                r = af_al("/fixtures?live=all")
+            except RuntimeError as h_:
+                if "plan" not in str(h_).lower():
+                    raise
+                _AF["tarih"] = True  # ücretsiz hesap canlı listeyi vermezse günün listesi
+        if _AF["tarih"]:
+            r = af_al(f"/fixtures?date={datetime.now(timezone.utc):%Y-%m-%d}")
+    except Exception as h_:
+        af_hata(h_, "listesi")
+        return _AF["v"]
+    v = []
+    for x in r:
+        try:
+            if x["fixture"]["status"]["short"] in ("1H", "HT", "2H", "ET", "LIVE") and None not in (x["goals"]["home"], x["goals"]["away"]):
+                ham = [str(x["teams"][y_]["name"]) for y_ in ("home", "away")]
+                v.append({"id": x["fixture"]["id"], "bas": x["fixture"].get("timestamp"), "ham": ham, "ad": [u.ad_anahtari(z) for z in ham], "skor": [int(x["goals"]["home"]), int(x["goals"]["away"])],
+                          "ev": x["teams"]["home"]["id"], "lig": str(x["league"]["id"]), "ligad": f"{x['league'].get('country')} {x['league'].get('name')}"})
+        except (KeyError, TypeError, ValueError):
+            continue
+    _AF["v"] = v
+    return v
+
+
+def af_sayilar(r, ev_id):
+    """/fixtures/statistics yanıtı -> bsd_istatistik biçimi; şut yoksa None. Boş (null) sayı sıfır sayılmaz."""
+    y = {}
+    for t_ in r or []:
+        y[0 if (t_.get("team") or {}).get("id") == ev_id else 1] = {AF_AD.get(str(z.get("type")).lower()): z.get("value") for z in t_.get("statistics") or []}
+    if set(y) != {0, 1}:
+        return None
+
+    def sayi_(k):
+        z = [str(y[i].get(k)).rstrip("%") for i in (0, 1)]
+        return [float(q) for q in z] if all(re.fullmatch(r"\d+(\.\d+)?", q) for q in z) else None
+    tam = lambda k: (lambda z: z and [int(q) for q in z])(sayi_(k))
+    if not tam("sut") or not sum(tam("sut")):
+        return None
+    return {"sut": tam("sut"), "isabet": tam("isabet"), "korner": tam("korner"), "top": tam("top"), "kart": tam("sari") + tam("kirmizi") if tam("sari") and tam("kirmizi") else None,
+            "atak": None, "xg": sayi_("xg"), "kaynak": "API-Football"}
+
+
+def af_sor(kid, dusuk=False):
+    """Öneri adayı çıkan verisiz maçı API-Football'a sordurur. True: bu tur ilk kez istendi, yanıt sonraki turda; öneri bir tur beklesin."""
+    if af_hak() <= (AF_GUNLUK - AF_DUSUK if dusuk else 0):
+        return False
+    t_, simdi_ = _AF["iste"].get(kid), time.time()
+    if t_ and simdi_ - t_[0] < 1800:
+        t_[1] = simdi_
+        return False
+    _AF["iste"][kid] = [simdi_, simdi_]
+    return True
+
+
+def af_istatistik(durum, e, h, a):
+    """Sorulması istenen maçın şutları (7 dakikada bir). Dört maçında hiç şut vermeyen lig bir daha sorulmaz (durum["af_lig"]: ad, sorulan, şutu gelen)."""
+    x = mac_sutu(e, h, a, af_liste())
+    if not x:
+        return None
+    lig_ = durum.setdefault("af_lig", {}).setdefault(x["lig"], [x["ligad"], 0, 0])
+    if lig_[1] >= 4 and not lig_[2]:
+        return None
+    ilk = x["id"] not in _AF["ist"]
+    t_, v = _AF["ist"].get(x["id"], (0, None))
+    if time.time() - t_ >= 420:
+        try:
+            v = af_sayilar(af_al(f"/fixtures/statistics?fixture={x['id']}"), x["ev"])
+            if ilk:
+                lig_[1] += 1
+                lig_[2] += bool(v)
+                print(f"API-Football: {e.get('hn')} - {e.get('an')} ({x['ligad']}): " + (f"şut {v['sut'][0]}-{v['sut'][1]}" if v else "şut verisi yok"))
+        except Exception as h_:
+            af_hata(h_, "istatistiği")
+        _AF["ist"][x["id"]] = (time.time(), v)
+    return v
 
 
 def veri_yazisi(ist, bt, atak, korner):
@@ -1835,15 +1960,35 @@ def tamamla_sc(sc, ist):
     return sc
 
 
+# İddaa'nın kısalttığı, kaynaklarda bambaşka yazılan adlar (28.12: 336 canlı maçın kaynaklarla eşleşmesi tarandı)
+AD_TAKMA = {"uts union touarga": "union touarga", "hearts": "heart midlothian", "mk dons": "milton keynes dons", "r casablanca": "raja", "c mariners": "mariners"}
+
+
 def mac_sutu(e, h, a, liste):
     """İddaa'nın canlı maçının ESPN'deki sayıları; adları benzemeyen ya da skoru tutmayan maçta None."""
-    ev, dep = u.ad_anahtari(e.get("hn") or ""), u.ad_anahtari(e.get("an") or "")
+    ev, dep = (AD_TAKMA.get(x, x).replace(" utd", " united") for x in (u.ad_anahtari(e.get("hn") or ""), u.ad_anahtari(e.get("an") or "")))
+    ad_benzer(str(e.get("hn")), str(e.get("an")))
+    isaret = tuple(_AD_KOD[str(e.get(k))][1] for k in ("hn", "an"))
+
+    sk = skor_oku(e.get("sc")) if e.get("sc") else None
+    bas_ = time.time() - 60 * (sk[2] + (15 if sk[2] > 45 or sk[5] in (3, 4) else 0)) if sk else None
+
+    def ayni_tur(x):  # kadın, genç ve ikinci takım maçı A takımınınkiyle karışmasın (28.12: Adelaide kadınlar maçı erkeklerinkiyle eşleşebiliyordu)
+        if bas_ and x.get("bas") and abs(x["bas"] - bas_) > 35 * 60:
+            return False  # başlama saati tutmuyor
+        if "ham" not in x:
+            return True
+        ad_benzer(*x["ham"])
+        return tuple(_AD_KOD[q][1] for q in x["ham"]) == isaret
 
     def benzer(x, y_):
         if x and y_ and (set(x.split()) <= set(y_.split()) or set(y_.split()) <= set(x.split())):
             return 1.0
         return difflib.SequenceMatcher(None, x, y_).ratio()
-    v = sorted(((min(benzer(ev, x["ad"][0]), benzer(dep, x["ad"][1])), i) for i, x in enumerate(liste) if x["skor"] == [h, a]), reverse=True)
+    def puan(x):  # 28.12: "Malut United - Dewa United" ile "Buriram United - Bangkok United" 0.62 benziyor; iki ad da orta karar benziyorsa başka maçtır
+        p_ = sorted((benzer(ev, x["ad"][0]), benzer(dep, x["ad"][1])))
+        return p_[0] if p_[1] >= 0.85 or p_[0] >= 0.75 else 0.0
+    v = sorted(((puan(x), i) for i, x in enumerate(liste) if x["skor"] == [h, a] and ayni_tur(x)), reverse=True)
     if not v or v[0][0] < 0.6 or len(v) > 1 and v[1][0] > v[0][0] - 0.1:
         return None
     x = liste[v[0][1]]
@@ -2007,7 +2152,7 @@ def dongu(durum, simdi, konu):
         v_ = huni.setdefault(ad, [])
         if kid_ not in v_:
             v_.append(kid_)
-    for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH)):  # günlük istek sayısı turlar (50 dakikalık çalışmalar) arasında da sürsün
+    for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF)):  # günlük istek sayısı turlar (50 dakikalık çalışmalar) arasında da sürsün
         x_ = (durum.get("hak") or {}).get(ad_) or {}
         if not k_["gun"] and x_:
             k_.update(gun=x_["gun"], n=x_["n"])
@@ -2038,6 +2183,12 @@ def dongu(durum, simdi, konu):
                     ist_ = {**ek_, **{k_: ek_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": ek_["kart"] or [0, 0, 0, 0]}
                 sayac["şutu BSD'den"] += bool(ist_)
                 sayac["atağı BSD'den"] += bool(atak_)
+        if not ist_ and kid in _AF["iste"] and time.time() - _AF["iste"][kid][1] < 900:
+            af_ = af_istatistik(durum, e, h, a)
+            if af_:
+                ist_ = {**af_, **{k_: af_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": af_["kart"] or (ek_ or {}).get("kart") or [0, 0, 0, 0]}
+                ek_ = ek_ or (None if af_["kart"] else af_)
+                sayac["şutu API-Football'dan"] += 1
         if ist_:
             durum["_sutlar"][kid] = ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"] + ist_["kart"]
         try:
@@ -2270,6 +2421,9 @@ def dongu(durum, simdi, konu):
                 sayac["oran ters yönde"] += 1
             if yuksek and not veri_var:
                 sayac["yüksek oran, maçta veri yok"] += p_ham * od >= 1.0
+                e_ = yuksek_esik(durum, od)
+                if e_ is not None and dk >= ILK_DAKIKA and kart_var and not yrm["ters"] and p_ham * od >= e_ and 0.02 <= p_ham - ipi <= FARK_UST:
+                    af_sor(kid)  # verisi gelirse sonraki turda yeniden hesaplanır
                 red("bu maçta şut, baskı ya da atak verisi yok; 3.00 ve üstünde verisiz öneri verilmiyor")
                 continue
             if dk >= 8 and kart_var and not zayif_ and not yrm["ters"] and g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
@@ -2314,6 +2468,9 @@ def dongu(durum, simdi, konu):
             elif g < ESIK or not (0.03 <= p - ipi <= FARK_UST):
                 red("maçın verileri bahsin tersini gösteriyor" if kar_ or yrm["eksi"] and not yrm["arti"] else "fark yeterli değil")
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
+            if not veri_var and af_sor(kid, True):
+                red("şut verisi soruluyor, bir dakika sonra yeniden bakılacak")
+                continue
             k = f"{kid}|{st}|{sov}|{n}"
             if k in gonderilen and simdi.timestamp() - gonderilen[k] < 20 * 60:
                 continue
@@ -2431,7 +2588,7 @@ def dongu(durum, simdi, konu):
               + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if yrm["ters"] else "sessiz (düşük oran)" if od < 3.0 else "sessiz (aynı bahis zaten gönderildi)" if ayni else "sessiz (bildirim kapalı saat)")
               + f"; lehte: {' | '.join(yrm['arti']) or '-'}; aleyhte: {' | '.join(yrm['eksi']) or '-'}; {kadro_notu[:160]}")
     durum["_sayac"] = sayac
-    durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH)) if k_["gun"]}
+    durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF)) if k_["gun"]}
     try:
         canli_surpriz(durum, aday100, simdi, konu)
     except Exception as h_:
