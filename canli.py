@@ -1470,8 +1470,8 @@ def espn_canli(simdi):
     _ESPN["t"] = time.time()
     v = []
     try:
-        g1, g2 = f"{simdi - timedelta(hours=9):%Y%m%d}", f"{simdi:%Y%m%d}"  # ESPN'in günü Amerika saatine göre
-        for e in al(f"{ESPN_CANLI}&dates={g2 if g1 == g2 else g1 + '-' + g2}").get("events") or []:
+        # ESPN'in günü Amerika saatine göre: gece yarısından sonra oynananlar bir önceki günde durur (iki günü tek sorguda kabul etmiyor)
+        for e in [e for g_ in sorted({f"{simdi - timedelta(hours=9):%Y%m%d}", f"{simdi:%Y%m%d}"}) for e in al(f"{ESPN_CANLI}&dates={g_}").get("events") or []]:
             if ((e.get("status") or {}).get("type") or {}).get("state") != "in":
                 continue
             t_ = {x.get("homeAway"): x for x in e["competitions"][0].get("competitors") or []}
@@ -1510,7 +1510,9 @@ def sut_destek(st, n, skor, sut, lb, dk):
     gücünün beklettiğinden ne kadar fazla. Gol bahsinde: toplam şut, bu güçteki maçta bu dakikaya dek beklenenden ne kadar fazla.
     Sınama 27.12, devre arasında 2.916 maç, hesabımızın %55-78 dediği bahisler: destek 0.08+ %69.6 (hesap %67.5), arada %66.8 (%67.3), -0.08 ve altı
     %63.4 (%66.0). %10-35 dediği bahisler: destek %24.3 (%21.7), karşı %22.5 (%25.4), fark 5.5 ±3.5 puan; altı ligin altısında aynı yönde, şutlar
-    maçlar arasında karıştırılınca kayboluyor (0.7), ama 2026/27'de zayıf (0 ±6). Güçlü iz, kesin kanıt değil; karnesi ayrıca tutulur."""
+    maçlar arasında karıştırılınca kayboluyor (0.7). Dakika dakika (2.687 maç, %10-35): 60'ta fark 4.3 ±3.8, 65'te 6.8, 70'te 8.9 (z 4.7), 75'te 6.6;
+    iki sezonda da aynı yönde. Ayrı ESPN verisinde (707 maç, 2026/27) fark daha küçük: düşük oranda 1.5 ve 0.1, yüksek oranda -2.1 ve 1.2 puan; yani
+    işaret gerçek ama zayıf, tek başına kazandırmaz. Canlı karnesi ayrıca tutulur (dusuk_ogren "sut")."""
     if not sut or not lb or dk < ILK_DAKIKA:
         return None
     n, (h_, a_), (lh, la) = str(n), sut[:2], lb
@@ -1530,12 +1532,14 @@ def sut_destek(st, n, skor, sut, lb, dk):
 
 
 def sut_carpani(sut, lb, dk):
-    """Takımların kalan gol hızına çarpan: kendi şutu beklenenden fazla olan biraz daha çok gol buluyor. Üs 0.10: iki sezonun ikisinde de kazanç
-    (z +3.4 ve +0.4); 0.20 ve üstü yeni sezonda kazandırmadı."""
+    """Takımların kalan gol hızına çarpan: kendi şutu beklenenden fazla olan biraz daha çok gol buluyor. İki ayrı arşivde sınandı (27.12):
+    PitchAPI 2.687 maç (bir sezonda seçilen ağırlık ötekinde de kazandırdı: 55-75. dakikada z +1.0 ve +2.4) ve ESPN 707 maç (2026/27, okunan şut resmî
+    toplamla birebir; 30-75. dakikanın hepsinde artı, z +0.3 ile +1.6). Yeni veride etki küçük: üs 0.15, 60'tan sonra 0.20. Korner aynı sınamada
+    işe yaramadı (30-45'te z -1.4, sonra 0): yalnız kaydedilir, öneri sebebi olmaz."""
     if not sut or not lb or dk < ILK_DAKIKA:
         return 1.0, 1.0
-    pay = min(dk, 45) / 45 + 1.12 * max(0, dk - 45) / 45
-    return tuple(((x + SUT_ORT) / (SUT_ORT * pay * (l_ / 1.35) ** 0.7 + SUT_ORT)) ** 0.10 for x, l_ in zip(sut[:2], lb))
+    pay, us = min(dk, 45) / 45 + 1.12 * max(0, dk - 45) / 45, 0.15 + 0.05 * min(1.0, max(0, dk - 45) / 15)
+    return tuple(((x + SUT_ORT) / (SUT_ORT * pay * (l_ / 1.35) ** 0.7 + SUT_ORT)) ** us for x, l_ in zip(sut[:2], lb))
 
 
 def onden_oku(canli, on, sinir=40):
@@ -1595,6 +1599,7 @@ def dongu(durum, simdi, konu):
         if kid_ not in v_:
             v_.append(kid_)
     espn_ = espn_canli(simdi) if canli else []
+    durum["_sutlar"] = {}
     for e in canli:
         sk = skor_oku(e.get("sc"))
         if not sk:
@@ -1602,10 +1607,15 @@ def dongu(durum, simdi, konu):
         h, a, dk, kh, ka, durum_kodu = sk
         kid = str(e.get("i"))
         say("futbol", kid)
+        ist_ = mac_sutu(e, h, a, espn_)
+        if ist_:
+            durum["_sutlar"][kid] = ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]
         try:
             mp_ = str(e.get("mpi") or "")
             b_ = on.get(mp_) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
             defter_isle(defter, e, e.get("sc"), dk, simdi, beklenti(b_) if b_ else None)
+            if ist_ and (not defter[kid].get("su") or dk - defter[kid]["su"][-1][0] >= 5):  # 5 dakikada bir: [dk, şut, isabet, korner, top (ev, dep)]
+                defter[kid].setdefault("su", []).append([dk, *durum["_sutlar"][kid]])
         except Exception as h_:
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         onceki = son.get(kid)
@@ -1650,7 +1660,6 @@ def dongu(durum, simdi, konu):
             print(f"Kadro okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
         D = dagilim(lh, la, dk, h, a, kh, ka, kadro_carpani(kd, dk))
         sayac["izlenen"] += 1
-        ist_ = mac_sutu(e, h, a, espn_)
         sayac["şut verisi olan"] += bool(ist_)
         sayac["kadrosu bilinen"] += bool(kd)
         sayac["değeri bilinen"] += bool(kd and any(k_["pay"] is not None for k_ in kd))
@@ -2290,6 +2299,7 @@ def main():
         if kd_ and durum["_canli"] is not None:  # liste okunamadıysa bu tur atlanır (maçlar "bitti" sanılmasın)
             t_ = time.time()
             arsiv.guvenli("canlı", arsiv.canli_tur, kd_, durum["_canli"], al, SITE, ISTAT, t_, lambda: time.time() - t_ > 30)
+            arsiv.guvenli("canlı", arsiv.sut_yaz, kd_, durum.get("_sutlar") or {}, t_)
             if turlar % 3 == 1:
                 arsiv.guvenli("canlı", kd_.bosalt, time.time())
         yakin = any(simdi.timestamp() - 300 <= v.get("d", 0) <= simdi.timestamp() + 5400 for v in durum.get("on", {}).values())

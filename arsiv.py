@@ -9,8 +9,10 @@ Satır: {"y": tür, "t": saniye, "i": İddaa maç no, ...}
   b  maçın kimliği (ev, dep, lig no, başlama, öbür numaraları)
   c  canlı an: "s" skor kutusu [dk, durum, gol ev, gol dep, korner ev, korner dep, sarı ev, sarı dep, kırmızı ev, kırmızı dep], "p" değişen oranlar
   a  canlı bütün bahis türleri (yalnız değişenler)      o  maç önü bülten (yalnız değişenler)
-  k  maç önü bütün bahis türleri ("ilk" ya da "kapanis")  s  maç bitti: son skor kutusu, dakika dakika baskı, kadro
+  k  maç önü bütün bahis türleri ("ilk" ya da "kapanis")  i  maç içi: "su" = şut, isabetli şut, korner, topa sahip olma yüzdesi (her biri ev, dep); korner ve kart "c" satırında da var
+  s  maç bitti: son skor kutusu, dakika dakika baskı, kadro
   r  resmî sonuç (servisin skor kutusu olduğu gibi)
+  i  maç içi "su": [şut ev, dep, isabetli ev, dep, korner ev, dep, topa sahip olma ev, dep]; şut İddaa'da yok, ESPN'den (korner ve kart "c" satırında)
 "p": {"tür_alttür|çizgi": [oranlar]}; oranların sırası adlar.json'da. Boş liste: bahis o an kapalı. null: listeden kalktı."""
 import gzip
 import json
@@ -185,6 +187,15 @@ def canli_tur(df, canli, al, site, istat, simdi, dur=None):
             x["p"], x["w"] = {}, []
         elif simdi - x["g"] > 6 * 3600:
             del df.son[i]
+
+
+def sut_yaz(df, sutlar, simdi):
+    """Maç içi sayılar (ESPN): şut, isabetli şut, korner, topa sahip olma (ev, dep). Yalnız değişince yazılır. Kullanıcı 27.12: "kaydet"."""
+    for i, v in sutlar.items():
+        x = df.son.get(i)
+        if x is not None and x.get("su") != v[:6]:  # topa sahip olma her dakika oynar; tek başına satır açmaz
+            x["su"] = v[:6]
+            df.satir.append({"y": "i", "t": round(simdi), "i": i, "su": v})
 
 
 ONCE_TUR = 40         # bir turda en çok bu kadar maçın bütün bahis türleri istenir (kapanış önce gelir)

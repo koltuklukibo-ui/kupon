@@ -12700,7 +12700,8 @@ def dusuk_html(v, giden=""):
     kay += "".join(f"<li>{ad_}: {x_[0]} maçta {x_[1]} tuttu, 100 TL'den {x_[2]} TL</li>" for k_, ad_ in (("destek", "Şutların desteklediği"), ("karşı", "Şutların yalanladığı (gitmez)"))
                    for x_ in [su_.get(k_) or [0]] if x_[0])
     return ("<div class='karne'><p><b>Düşük oran sekmesi (1.40-1.65)</b></p><ul>" + kay + "</ul><p><small>27.12'den beri yalnız oran farkına bakan öneri gitmez: maçın içindeki şutlar, baskı, "
-            "kırmızı kart ya da değişiklikler bahsi desteklemeli. 2.916 maçta şutların desteklediği bahisler %69.6, yalanladıkları %63.4 tuttu.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
+            "kırmızı kart ya da değişiklikler bahsi desteklemeli. Şutların desteklediği bahisler bir arşivde (2.916 maç) %70, yalanladıkları %63 tuttu; bağımsız ikinci arşivde "
+            "(707 maç) %67 ve %66: işaret doğru yönde ama küçük. Şut verisi İngiltere, İtalya, İspanya, Almanya, Fransa, Hollanda, Portekiz, Belçika, İskoçya gibi liglerde var.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
             + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
             + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
@@ -20515,7 +20516,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271420"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271456"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
