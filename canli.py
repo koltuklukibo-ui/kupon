@@ -20,6 +20,7 @@ import time
 import unicodedata
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -592,8 +593,8 @@ ISTAT = "https://statisticsv2.iddaa.com/statistics/soccer"
 _BASKI, _ICGORU = {}, {}  # canlı maç no -> (zaman, veri): 3 dakika (baskı) ve 5 dakika (içgörü) önbellek
 
 
-def baski(kid, dk):
-    """İddaa'nın dakika dakika baskı (momentum) verisi: son 10 dakikada ev sahibinin baskı payı (0-1) ya da None."""
+def momentum(kid):
+    """İddaa'nın dakika dakika baskı listesi (3 dakikada bir yenilenir)."""
     x = _BASKI.get(kid)
     if not x or time.time() - x[0] > 180:
         try:
@@ -601,7 +602,12 @@ def baski(kid, dk):
         except Exception:
             mo = []
         x = _BASKI[kid] = (time.time(), mo)
-    son = [y for y in x[1] if isinstance(y, dict) and dk - 10 <= (y.get("m") or 0) <= dk]
+    return x[1]
+
+
+def baski(kid, dk):
+    """İddaa'nın dakika dakika baskı (momentum) verisi: son 10 dakikada ev sahibinin baskı payı (0-1) ya da None."""
+    son = [y for y in momentum(kid) if isinstance(y, dict) and dk - 10 <= (y.get("m") or 0) <= dk]
     h_, a_ = sum(y.get("h") or 0 for y in son), sum(y.get("a") or 0 for y in son)
     return h_ / (h_ + a_) if len(son) >= 5 and h_ + a_ > 0 else None
 
@@ -738,9 +744,10 @@ def defter_isle(defter, e, sc, dk, simdi, lb):
     mac["dk"] = dk
     mac["st"] = simdi.timestamp()
     # dakika dakika baskı maç sırasında da saklanır (İddaa maç bitince vermeyebiliyor): 5 dakikada bir
-    if dk >= 5 and dk - mac.get("mo_dk", -99) >= 5:
+    # gücü bilinmeyen maçın baskısı hesapta kullanılmıyor; onu kayıt defteri (arsiv.py) maç bitince bir kez alır
+    if mac["lb"] and dk >= 5 and dk - mac.get("mo_dk", -99) >= 5:
         try:
-            mo = (al(f"{ISTAT}/momentum/{kid}").get("data") or {}).get("mo") or []
+            mo = momentum(kid)
             v = [[y.get("m"), y.get("h"), y.get("a")] for y in mo if isinstance(y, dict) and y.get("m") is not None]
             if len(v) >= len(mac.get("mo") or []):
                 mac["mo"] = v
@@ -1062,6 +1069,14 @@ def makul_sonuc(sk, mac):
     return sk if sk[0] + sk[1] - sum(g) <= 3 else None
 
 
+def an_sonucu(x, o, sk):
+    """Ölçüm anındaki bir seçeneğin sonucu (1/0/None). Bitiş skoru o anki skordan küçükse gol iptal edilmiştir: o an sayılmaz."""
+    if sk[0] < x["h"] or sk[1] < x["a"]:
+        return None
+    r = sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, sk[0], sk[1], x["ilk"])
+    return None if r is None else int(bool(r))
+
+
 def olcum_sonuclandir(durum, biten, son, simdi):
     for kid, m_ in durum.get("_olcum", {}).items():
         sk = biten.get(kid) or biten.get(m_.get("mpi") or "-")
@@ -1073,9 +1088,10 @@ def olcum_sonuclandir(durum, biten, son, simdi):
             yeni = list(dv_[:2]) if dv_ else m_["son"]
             for x in m_["s"]:
                 for o in x["o"]:
-                    if len(o) >= 7 and (o[0] == 34 or yeni != m_["son"]):
-                        r = sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, yeni[0], yeni[1], x["ilk"])
-                        o[-1] = None if r is None else int(bool(r))
+                    if len(o) < 7:  # 27.12: erken "bitti" denen maçın sonraki anları sonuçsuz kalıyordu (54 maç, 192 an)
+                        o.append(an_sonucu(x, o, yeni))
+                    elif o[0] == 34 or yeni != m_["son"]:
+                        o[6] = an_sonucu(x, o, yeni)
             m_["son"] = yeni
             continue
         s_ = son.get(kid)
@@ -1086,8 +1102,7 @@ def olcum_sonuclandir(durum, biten, son, simdi):
         m_["son"] = [sk[0], sk[1]]
         for x in m_["s"]:
             for o in x["o"]:
-                r = sonuclandir({"st": o[0], "sov": o[1], "n": o[2], "skor": [x["h"], x["a"]]}, sk[0], sk[1], x["ilk"])
-                o.append(None if r is None else int(bool(r)))
+                o.append(an_sonucu(x, o, sk))
 
 
 OLCUM_AD = {4: "maç sonucu", 14: "alt/üst", 18: "alt/üst", 23: "maçın kalanı", 34: "sıradaki gol", 131: "karşılıklı gol"}
@@ -1218,9 +1233,14 @@ def esik_ogren(durum):
 # düşük oranlı canlılar ntfy'de ayrı konuya (konu adı + "-dusuk") gider. Ölçümde bu oranların %52'si tuttu, başa baş için %67 gerekir. İki aile
 # izlenir. "gollu" ancak en az 15 maçta, 15 maçlık İddaa ortalaması ön bilgisiyle bile yatırılanı geri getirince açılır. "hesap" 27.12'de
 # kullanıcının üçüncü isteğiyle açıldı: hesap x oran >= 0.90 olan ilk anlar 41 maçta 27 tuttu (%66), 100 TL'den 101: başa baş, kâr değil.
-# Günde ~8 öneri. 20+ maçta 100 TL'den dönen 88'in altına inerse kendiliğinden kapanır
 DUSUK = (1.40, 1.65)
 DUSUK_DEGER = 0.90
+# 27.12 (kullanıcı: "maçlar artınca kâr azalmasın"): "hesap" ailesinin eşiği artık kayıttan öğreniliyor. En düşük eşik seçilir; yeter ki 20+ maçta,
+# 15 maçlık İddaa ortalaması (85) ön bilgisiyle bile 100 TL'den en az 93 dönsün ve daha sıkı eşikler ortalamadan kötü olmasın. Gevşek dilim (0.86) ancak kendi
+# kaydı bunu tutturunca açılır; 0.90 bozulursa eşik kendiliğinden sıkılaşır. Kart bilgisi olmayan maçlar hiç alınmaz: orada hesabın yüksek dediği
+# oranlar da kaybettiriyor (hesap x oran 0.90+ iken 495 oranda 100 TL'den 72; kart bilgisi olanlarda 889 oranda 98)
+DUSUK_ESIK = (0.86, 0.90, 0.93, 0.96)
+DUSUK_HEDEF = 0.93
 DUSUK_AD = {"hesap": "hesabımızın tutmaya yakın gördüğü", "gollu": "bol gol beklenen maçta geciken gol (üst)"}
 
 
@@ -1232,11 +1252,20 @@ def on_ust(lh, la, sov):
         return 0.0
 
 
-def dusuk_aile(st, sov, n, od, p, ipi, lb, kart_var):
+def dusuk_esik_sec(olc):
+    """olc: [(eşik, maç, toplam dönüş)] artan eşikle. Seçilen eşik ya da None (hepsi kapalı)."""
+    iyi = lambda n, don: (don + 15 * 0.85) / (n + 15) >= DUSUK_HEDEF
+    for i, (e, n, don) in enumerate(olc):
+        if n >= 20 and iyi(n, don) and all(d_ / n_ >= 0.85 for _, n_, d_ in olc[i + 1:] if n_ >= 20):  # daha sıkısı ortalamadan kötüyse kayıt çelişkili
+            return e
+    return next((e for e, n, _ in olc if e >= DUSUK_DEGER and n < 20), None)  # hepsi zayıfsa henüz ölçülmemiş en düşük sıkı eşik
+
+
+def dusuk_aile(st, sov, n, od, p, ipi, lb, kart_var, esik=DUSUK_DEGER):
     """1.40-1.65 oranlı bahsin girdiği izleme aileleri."""
     v = []
     if DUSUK[0] <= od <= DUSUK[1]:
-        if kart_var and p * od >= DUSUK_DEGER and p - ipi <= FARK_UST:
+        if kart_var and p * od >= esik and p - ipi <= FARK_UST:
             v.append("hesap")
         if kart_var and st in (14, 18) and str(n) == "Üst" and lb and on_ust(lb[0], lb[1], sov) >= 0.75:
             v.append("gollu")
@@ -1244,32 +1273,39 @@ def dusuk_aile(st, sov, n, od, p, ipi, lb, kart_var):
 
 
 def dusuk_ogren(durum):
-    """Düşük oran ailelerinin karnesi (her maçtan ilk uygun an) ve sayfada gösterilecek son izlenenler."""
-    aile, liste = {a_: [] for a_ in DUSUK_AD}, []
-    for kid, m_ in durum.get("_olcum", {}).items():
-        gorulen = set()
-        for x in sorted(m_["s"], key=lambda x: x["dk"]):
-            if x["dk"] < ILK_DAKIKA or not temiz_an(x, (durum.get("_defter") or {}).get(kid)):
-                continue
-            aday = {}
-            for o in x["o"]:
-                for a_ in dusuk_aile(o[0], o[1], o[2], o[3], o[5], o[4], x.get("lb"), x.get("rc") != 0):
-                    if a_ not in gorulen and not ters_an(x, o[0], o[2]) and (a_ not in aday or o[5] * o[3] > aday[a_][5] * aday[a_][3]):
-                        aday[a_] = o
-            for a_, o in aday.items():
-                gorulen.add(a_)
-                y = o[6] if len(o) > 6 else None
-                if y in (0, 1):
-                    aile[a_].append((o[3], y, o[4]))
-                ev, _, dep = m_["ad"].partition(" - ")
-                liste.append({"t": m_["t"], "mac": m_["ad"], "ad": bahis_adi(o[0], o[1], o[2], ev, dep, x["h"], x["a"]), "oran": o[3], "dk": x["dk"],
-                              "skor": [x["h"], x["a"]], "sonuc": None if y is None else bool(y), "aile": a_})
+    """Düşük oran ailelerinin karnesi (her maçtan ilk uygun an), "hesap" ailesinin öğrenilen eşiği ve sayfada gösterilecek son izlenenler."""
+    def topla(esik):
+        aile, liste = {a_: [] for a_ in DUSUK_AD}, []
+        for kid, m_ in durum.get("_olcum", {}).items():
+            gorulen = set()
+            for x in sorted(m_["s"], key=lambda x: x["dk"]):
+                if x["dk"] < ILK_DAKIKA or not temiz_an(x, (durum.get("_defter") or {}).get(kid)):
+                    continue
+                aday = {}
+                for o in x["o"]:
+                    for a_ in dusuk_aile(o[0], o[1], o[2], o[3], o[5], o[4], x.get("lb"), x.get("rc") != 0, esik):
+                        if a_ not in gorulen and not ters_an(x, o[0], o[2]) and (a_ not in aday or o[5] * o[3] > aday[a_][5] * aday[a_][3]):
+                            aday[a_] = o
+                for a_, o in aday.items():
+                    gorulen.add(a_)
+                    y = o[6] if len(o) > 6 else None
+                    if y in (0, 1):
+                        aile[a_].append((o[3], y, o[4]))
+                    ev, _, dep = m_["ad"].partition(" - ")
+                    liste.append({"t": m_["t"], "mac": m_["ad"], "ad": bahis_adi(o[0], o[1], o[2], ev, dep, x["h"], x["a"]), "oran": o[3], "dk": x["dk"],
+                                  "skor": [x["h"], x["a"]], "sonuc": None if y is None else bool(y), "aile": a_})
+        return aile, liste
+    hepsi = {e: topla(e) for e in DUSUK_ESIK}
+    olc = [(e, len(hepsi[e][0]["hesap"]), sum(o * y for o, y, _ in hepsi[e][0]["hesap"])) for e in DUSUK_ESIK]
+    esik = dusuk_esik_sec(olc)
+    aile, liste = hepsi[esik or DUSUK_DEGER]
     kay = {}
     for a_, v in aile.items():
         don = sum(o * y for o, y, _ in v)
         kay[a_] = {"mac": len(v), "tuttu": sum(y for _, y, _ in v), "iddaa": round(sum(q for _, _, q in v), 1), "don": round(100 * don / max(1, len(v))),
-                   "acik": len(v) < 20 or don / len(v) >= 0.88 if a_ == "hesap" else len(v) >= 15 and (don + 15 * 0.85) / (len(v) + 15) >= 1.0}
-    durum["dusuk"] = {"aile": kay, "liste": sorted(liste, key=lambda z: -z["t"])[:25]}
+                   "acik": esik is not None if a_ == "hesap" else len(v) >= 15 and (don + 15 * 0.85) / (len(v) + 15) >= 1.0}
+    durum["dusuk"] = {"aile": kay, "esik": esik, "dilim": [[e, n, round(100 * d_ / max(1, n))] for e, n, d_ in olc],
+                      "liste": sorted(liste, key=lambda z: -z["t"])[:25]}
     return kay
 
 
@@ -1320,8 +1356,9 @@ def korner_olc(durum, kid, e, dk, sc):
         return
     m_["ks"] = [int(ht["co"]), int(at["co"]), dk]
     i_ = m_["s"][-1]["i"] if m_["s"] else None
-    if i_ is None or m_.get("ki") == i_ or m_.get("kyok", 0) >= 2:
+    if i_ is None or m_.get("ki") == i_ or m_.get("kyok", 0) >= 2 or durum.get("_korner_hak", 1) <= 0:
         return
+    durum["_korner_hak"] = durum.get("_korner_hak", 1) - 1
     m_["ki"] = i_
     v = [[m.get("st"), m.get("sov"), str(o.get("n")), o.get("odd")] for m in (al(f"{SITE}/event/{e.get('i')}").get("data") or {}).get("m") or []
          if m.get("t") == 4 and m.get("s") == 1 and m.get("st") in (210, 211, 217, 218, 731, 732) for o in m.get("o") or []]
@@ -1357,13 +1394,77 @@ def olcum_notu(durum):
     return f" Şimdiye dek {y[5]} maçta kârlı görünen {y[0]} orandan {y[1]} tuttu, 100 TL'den {100 * y[4] / y[0]:.0f} TL döndü."
 
 
+def canli_liste(on):
+    """O an oynanan bütün futbol maçları: oranlar ve skor kutusu. 27.12'ye dek "live-events-for-widget" okunuyordu; o liste İddaa'nın ana sayfa
+    vitrini ve en çok 15 futbol maçı veriyor: 26.12 saat 18.00'de oranı bilinen 125 maçın 20'si görüldü. Tam liste canlı bültende (type=1);
+    skorlar ayrı sözlükte ("sc"). Vitrin yine okunur: aynı maçta skoru daha yeni olan alınır, maç önü numarası (mpi) oradan gelir; vitrinde
+    olmayan maçın numarası maç önü bülteninden adla bulunur."""
+    tam, hata = {}, None
+    try:
+        d = al(f"{SITE}/events?st=1&type=1&version=0").get("data") or {}
+        sc = d.get("sc") or {}
+        tam = {str(e.get("i")): {**e, "sc": sc[str(e.get("i"))]} for e in d.get("events") or [] if sc.get(str(e.get("i")))}
+    except Exception as h_:
+        hata = h_
+    try:
+        vitrin = al(f"{SITE}/live-events-for-widget?sportId=1").get("data") or []
+    except Exception:
+        if hata:
+            raise
+        vitrin = []
+    if hata:
+        print(f"Canlı bülten okunamadı ({type(hata).__name__}); bu tur yalnız vitrindeki {len(vitrin)} maç")
+    for e in vitrin:
+        i = str(e.get("i"))
+        t_ = tam.get(i)
+        if t_ is None or ((e.get("sc") or {}).get("t") or 0) > ((t_.get("sc") or {}).get("t") or 0):
+            tam[i] = e  # vitrinin oranı ve skoru birlikte alınır: ikisi aynı ana ait kalır
+        elif e.get("mpi"):
+            t_["mpi"] = e["mpi"]
+    # 23.12: vitrin sportId=1 istense de basketbolu da veriyor; sayıya ve maç defterine karışıyordu
+    canli = [e for e in tam.values() if (e.get("sid") or (e.get("sc") or {}).get("sid") or 1) == 1]
+    adla = {v["ad"]: k for k, v in on.items()}
+    for e in canli:
+        if not e.get("mpi"):
+            k = adla.get(f"{e.get('hn')} - {e.get('an')}")
+            if k and k != str(e.get("i")):
+                e["mpi"] = int(k) if k.isdigit() else k
+    return canli
+
+
+def onden_oku(canli, on, sinir=40):
+    """Turda gereken baskı ve kadro sayfalarını aynı anda okur (sonuçlar _BASKI ve _KADRO önbelleğine düşer): 100+ maçta tek tek okumak turu
+    dakikalarca uzatırdı. sinir saniyede bitmeyenler bu tur beklenmez, döngü onları kendisi okur."""
+    adla = {v["ad"]: v for v in on.values()}
+    isler = []
+    for e in canli:
+        sk = skor_oku(e.get("sc"))
+        mp = str(e.get("mpi") or "")
+        if sk and 5 <= sk[2] <= 85 and (on.get(mp) or adla.get(f"{e.get('hn')} - {e.get('an')}")):
+            kid = str(e.get("i"))
+            isler.append((momentum, (kid,)))
+            if sk[2] >= 8:
+                isler.append((kadro_oku, (kid, mp)))
+    if len(isler) < 6:
+        return
+    oyuncu_deposu()
+    h = ThreadPoolExecutor(max_workers=6)
+    _, kalan = wait([h.submit(f, *a) for f, a in isler], timeout=sinir)
+    h.shutdown(wait=False, cancel_futures=True)
+    if kalan:
+        print(f"Ön okuma {sinir} saniyede bitmedi: {len(kalan)}/{len(isler)} sayfa kaldı")
+
+
 def dongu(durum, simdi, konu):
     """Bir tur: canlı maçlar, öneriler, sonuçlar."""
-    canli = al(f"{SITE}/live-events-for-widget?sportId=1").get("data") or []
-    # 23.12: bu uç sportId=1 istense de basketbolu da veriyor (gece 12 "canlı maçın" 11'i basketboldu); sayıya ve maç defterine karışıyordu
-    canli = [e for e in canli if (e.get("sid") or (e.get("sc") or {}).get("sid") or 1) == 1]
+    canli = canli_liste(durum.get("on", {}))
+    durum["_korner_hak"] = 12  # tur başına en çok bu kadar maç ayrıntısı (korner oranları); sıra gelmeyen bir sonraki turda sorulur
     durum["_canli"] = canli  # kayıt defteri (arsiv.py) elemeden hepsini yazar
     on = durum.get("on", {})
+    try:
+        onden_oku(canli, on)
+    except Exception as h_:
+        print(f"Ön okuma yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     gonderilen = durum.setdefault("gonderilen", {})
     gun = f"{simdi:%Y-%m-%d}"
     bugun_gonderilen = sum(1 for o in durum.get("oneriler", []) if o.get("gun") == gun and o.get("bildirildi"))
@@ -1532,7 +1633,8 @@ def dongu(durum, simdi, konu):
                 continue
             yuksek, p_ham = od >= 3.0, p
             aile_ = (durum.get("dusuk") or {}).get("aile") or {}
-            dus_ = dk >= ILK_DAKIKA and any((aile_.get(a_) or {}).get("acik") for a_ in dusuk_aile(st, sov, n, od, p_ham, ipi, (lh, la), kart_var))
+            dus_ = dk >= ILK_DAKIKA and any((aile_.get(a_) or {}).get("acik") for a_ in dusuk_aile(
+                st, sov, n, od, p_ham, ipi, (lh, la), kart_var, (durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER))
             w_ = max(0.5, agirlik) if yuksek or dus_ else agirlik  # yüksek oranda karar öğrenilen eşikle; gösterilen ihtimal yine İddaa'ya çekilir
             if w_ < 1.0:
                 q_ = min(0.99, max(0.01, ipi))
@@ -1871,6 +1973,11 @@ def sonuclari_isle(durum, simdi):
                         biten[harita[str(k)]] = sk
     except Exception as h:
         print(f"Canlı sonuç servisi okunamadı: {type(h).__name__}")
+    for kid, s_ in durum.get("son_skor", {}).items():
+        # 27.12: servis bazı maçlara devre arasında "bitti" diyor (gençlik ve küçük ligler); az önce canlı gördüğümüz maç bitmiş sayılmaz
+        if s_[2] < 88 and simdi.timestamp() - s_[3] < 600:
+            biten.pop(kid, None)
+            biten.pop(s_[4] or "-", None)
     for kid, dv_ in defter.items():  # servis, gözümüzle gördüğümüz skorla çelişiyorsa ona uyulmaz
         for no in {kid, dv_.get("mpi") or kid}:
             if no in biten:
@@ -1998,7 +2105,8 @@ def main():
         print("Öğrenilen canlı eşikler: " + "; ".join(f"{k_} oran: {'eşik %.2f' % v_['esik'] if v_['esik'] else 'KAPALI'} ({v_['mac']} maçta {v_['tuttu']} tuttu, "
               f"İddaa {v_['iddaa']}, 100 TL'den {v_['don']})" for k_, v_ in esik_ogren(durum).items()))
         print("Düşük oran aileleri: " + "; ".join(f"{a_}: {'AÇIK' if x['acik'] else 'kapalı'} ({x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']}, "
-              f"100 TL'den {x['don']})" for a_, x in dusuk_ogren(durum).items()))
+              f"100 TL'den {x['don']})" for a_, x in dusuk_ogren(durum).items())
+              + f"; öğrenilen eşik {durum['dusuk']['esik']} (" + ", ".join(f"{e_:.2f}: {n_} maç, {d_}" for e_, n_, d_ in durum["dusuk"]["dilim"]) + ")")
         dusuk_mesaj(durum, datetime.now(TR), os.environ.get("NTFY_KONU", "").strip())
     except Exception as h:
         print(f"Eşik öğrenilemedi: {type(h).__name__}: {str(h)[:100]}")
@@ -2014,7 +2122,7 @@ def main():
     turlar = 0
     kd_ = arsiv.guvenli("açılış", arsiv.Defter, KLASOR, "canli")
     while time.time() - bas < sure:
-        simdi = datetime.now(TR)
+        simdi, tur_bas = datetime.now(TR), time.time()
         durum["_canli"] = None
         try:
             if time.time() - son_on > 600:
@@ -2063,7 +2171,7 @@ def main():
             if turlar % 3 == 1:
                 arsiv.guvenli("canlı", kd_.bosalt, time.time())
         yakin = any(simdi.timestamp() - 300 <= v.get("d", 0) <= simdi.timestamp() + 5400 for v in durum.get("on", {}).values())
-        time.sleep(60 if (n_canli or yakin) else 300)
+        time.sleep(max(8, 60 - (time.time() - tur_bas)) if (n_canli or yakin) else 300)  # maç çokken de dakikada bir tur
     if kd_:
         arsiv.guvenli("canlı", kd_.bosalt, time.time())
         durum["ham"] = {"gun": f"{datetime.now(TR):%Y-%m-%d}", **(arsiv.guvenli("sayım", kd_.sayim, time.time()) or {})}

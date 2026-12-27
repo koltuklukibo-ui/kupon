@@ -12530,7 +12530,8 @@ def dusuk_html(v, giden=""):
     sat = "".join(f"<li>{isaret[x['sonuc']]} <b>{e(x['mac'])}</b> <small>{datetime.fromtimestamp(x['t'], TR):%d.%m} · dk {x['dk']}, {x['skor'][0]}-{x['skor'][1]}</small><br>"
                   f"{e(x['ad'])} · {x['oran']:.2f}</li>" for x in (v.get("liste") or [])[:15])
     return ("<div class='karne'><p><b>Düşük oran sekmesi (1.40-1.65)</b></p><ul>" + kay + "</ul><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
-            "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; kayıt bozulursa kendiliğinden kapanır.</small></p>"
+            "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
+            + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
             + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
             + (f"<details><summary><b>Son izlenenler</b></summary><ul class='ms-liste'>{sat}</ul></details>" if sat else "") + "</div>")
 
@@ -20330,7 +20331,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271039"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271124"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
