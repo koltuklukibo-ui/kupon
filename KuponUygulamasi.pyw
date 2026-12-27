@@ -8911,6 +8911,8 @@ def tablo(baslik, kupon, detay):
         siklik = (f"<p class='fis-not'><small>Oranı yüksek olduğu için riski de yüksek: yaklaşık <b>{1 / p:.0f} denemede 1</b> tutar."
                   + (" Ana kuponla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if PL_DURUM["ortak"] else "")
                   + "</small></p>") + siklik
+    if baslik == TEKK_BASLIK:
+        siklik = f"<p class='fis-not'>Bugünün en sağlamı: <b>10 denemede yaklaşık {10 * p:.0f}</b> tutar, tutarsa 100 TL'den {100 * oran:.0f} TL.</p>" + iddaa_oynanirlik(sec)
     if baslik == KOMB_BASLIK:
         siklik = (f"<p class='fis-not'><small>Yalnız bilinen bahisler: taraf, alt/üst, karşılıklı gol, takım golü, en çok bir korner. Her bacak ayrı maçtan "
                   f"ve hepsi aynı tür değil. {len(sec)} maçın hepsi tutmalı: yaklaşık <b>{1 / p:.0f} denemede 1</b>."
@@ -10525,6 +10527,117 @@ def gunun_kombinesi(havuzlar, detay, once=None):
     return k, len(aday), len({z[3] for z in aday} | {z[3] for z in kalan})
 
 
+TEKK_BASLIK = "Günün tek kuponu"
+TEKK_HAVUZ = []  # bu çalışmada bölümlerin süzülmüş bahisleri
+TEKK_ALT, TEKK_UST, TEKK_EN_AZ = 2.0, 2.6, 0.36
+
+
+def tek_kupon(havuz, detay, simdi):
+    """Kullanıcı isteği (27.12): "benim kurallarım işe yarıyor mu bak, oluyorsa en sağlamından 1 tane koysun ama tutma ihtimali artsın".
+    Sınama: 24.939 maç, 620 gün, günde tek kupon, gerçek oran ve sonuç, fiyat İddaa'nın ölçülen payıyla. 5-6 oranda maç sayısına göre tutma:
+    2 maç %17.4, 3 maç %14.8, 4 maç %14.5, 5 maç %12.7 (100 TL'den 89, 75, 73, 65): 4-5 maç kuralı zarar veriyor. Beraberlik yok (%14.5'e %14.2) ve
+    "hepsi aynı tür olmasın" (%14.4) ne artırıyor ne azaltıyor: korunur. 2.00-2.60 oranda 1-3 maç %46.6 (beklenen %43), yalnız 2 maç %40.8.
+    15.472 gerçek İddaa bahsinde de aynı yön (2.00-2.60'ta 2 maç %39.7, beklenen %39.6). Bu yüzden: 1-3 maç, 2.00-2.60 oran, tutma ihtimali en yüksek
+    olan. Yalnız bilinen bahisler, beraberlik yok, iki maç aynı tür değil, öbür kuponlara ters bahis yok. Döner: (kupon ya da None, aday sayısı)."""
+    aday = []
+    for m, sec in ihtimal_duzelt(havuz, detay, sessiz=True):
+        n_, bas_ = mac_no(m), baslama_ms(m)
+        if m["Div"] in AVRUPA or not bas_ or bas_ < (simdi.timestamp() + 1200) * 1000:  # okuyup oynayacak en az 20 dakika
+            continue
+        for x in sec:
+            io = IDDAA.get((n_, x[0]))
+            if not io or not GUN_BILINEN.fullmatch(x[0]) or x[7] or not 1.12 <= io[0] <= TEKK_UST or x[2] < 0.40 or x[2] * io[0] < 0.82 or (n_, x[0]) in HAREKET_KOTU:
+                continue
+            x = (x[0], io[0]) + tuple(x[2:])
+            if any(b_ != x[0] and celisir(detay, m, x[0], b_) for b_ in SECILEN.get((n_, m.get("Date")), ())):
+                continue
+            try:
+                g_ = guven_sinyalleri(detay, m, x)
+                eksi = sum(not ok for _, ok in g_)
+                if eksi > 1 or not any(ok for _, ok in g_) or not esikten_uzak(detay, m, x, p_min=0.40) or kotu_fiyat(m, x) or gerekcesiz_bahis(detay, m, x) \
+                        or senaryo_karsiti(detay, m, x) or mantik_kontrolu(detay, m, x)[0] or benim_gorusum(detay, m, x)[0] == "kotu":
+                    continue
+            except Exception:
+                continue
+            tanidik = 0.02 if m["Div"] in BUYUK else 0.01 if m["Div"] in KOMB_TANIDIK else 0.0
+            aday.append((math.log(x[2]) + tanidik - 0.015 * eksi, x[2], x[1], n_, _komb_tur(x[0]), iddaa_mbs(m, x), m, x))
+    en = None
+    # aynı toplam oranda en sık tutan, bacaklarının fiyatı (ihtimal × oran) en iyi olandır
+    aday.sort(key=lambda z: -(z[0] + math.log(z[2])))
+    for n, sinir in ((1, 400), (2, 160), (3, 60)):
+        for c in itertools.combinations(aday[:sinir], n):
+            o = math.prod(z[2] for z in c)
+            if not TEKK_ALT <= o <= TEKK_UST or max(z[5] for z in c) > n or len({z[3] for z in c}) < n or n > 1 and len({z[4] for z in c}) < 2:
+                continue
+            p = math.prod(z[1] for z in c)
+            if p >= TEKK_EN_AZ and (en is None or sum(z[0] for z in c) > en[0]):
+                en = (sum(z[0] for z in c), p, o, c)
+    if not en:
+        return None, len(aday)
+    return (math.log(en[1]), en[2], [(z[6], z[7]) for z in sorted(en[3], key=lambda z: baslama_ms(z[6]))]), len(aday)
+
+
+def kupon_kaydi(k):
+    """Kuponun saklanan hali (kilit dosyaları)."""
+    return {"oran": round(k[1], 4), "sec": [
+        {"no": mac_no(m), "mac": f"{m['HomeTeam']} - {m['AwayTeam']}", "tarih": m["Date"], "saat": m.get("Time"), "bas": baslama_ms(m), "ad": s[0],
+         "oran": s[1], "p": round(s[2], 4), "f": int((mac_no(m), s[0]) in FIYATLI), "i": (IDDAA_OLAY.get(mac_no(m)) or (None,))[0],
+         "s": _json_uygun(list(s))} for m, s in k[2]]}
+
+
+def tekk_karnesi(simdi):
+    """Tek kuponun kendi karnesi: geçmiş günlerin tek kuponları."""
+    try:
+        g = json.loads((veri_klasoru() / "gecmis.json").read_text(encoding="utf-8"))
+    except Exception:
+        g = {}
+    v = []
+    for a_, k in sorted(g.items()):
+        if a_.endswith(" · " + TEKK_BASLIK) and k.get("maclar"):
+            s_ = [b.get("sonuc") for b in k["maclar"]]
+            if False in s_ or all(x is True for x in s_):
+                v.append((a_[:10], False not in s_, k["oran"]))
+    if not v:
+        return "<p class='fis-not'><small>Karnesi bugün başlıyor; her günün sonucu burada sayılacak.</small></p>"
+    return (f"<p class='fis-not'><b>Karnesi:</b> {len(v)} günde {sum(x[1] for x in v)} tuttu, 100 TL'den ortalama {100 * sum(x[2] for x in v if x[1]) / len(v):.0f} TL. "
+            + "<small>Son günler: " + " ".join("✅" if x[1] else "❌" for x in v[-10:]) + "</small></p>")
+
+
+def tekk_bolumu(detay, kayit, simdi):
+    """Sayfanın en üstü: günün tek kuponu. 10.00'dan sonra yayımlanan kupon gün boyu değişmez (tek_kupon.json)."""
+    dosya, an, eski = veri_klasoru() / "tek_kupon.json", f"{simdi:%H.%M}", None
+    anahtar = f"Bütün ligler · {TEKK_BASLIK}"
+    if simdi.hour >= 10:
+        try:
+            x = json.loads(dosya.read_text(encoding="utf-8"))
+            eski = x if x.get("gun") == f"{simdi:%Y-%m-%d}" and x.get("k") else None
+        except Exception:
+            eski = None
+    if eski:
+        icerik = kilitli_kuponlar("Bütün ligler", detay, kayit, simdi, {anahtar: eski["k"]}, eski.get("an") or an)
+        print(f"Günün tek kuponu kilitli ({eski.get('an')}): oran {eski['k']['oran']:.2f}, " + " + ".join(f"{b['mac']} {b['ad']} {b['oran']:.2f}" for b in eski["k"]["sec"]))
+    else:
+        k, n_ = tek_kupon(TEKK_HAVUZ, detay, simdi) if IDDAA else (None, 0)
+        if not k:
+            print(f"Günün tek kuponu kurulamadı: {n_} aday bahis")
+            return ("<section class='oneri'><h2>Bugün tek kupon yok</h2><p>Kontrollerden geçen bahislerle 2.00-2.60 oranda, tutma ihtimali en az "
+                    f"%{100 * TEKK_EN_AZ:.0f} olan bir kupon çıkmadı. Zorla kupon kurulmadı.</p></section>") if IDDAA and simdi.hour >= 10 else ""
+        for m, x in k[2]:
+            SECILEN.setdefault((mac_no(m), m.get("Date")), []).append(x[0])
+        kayit.append((anahtar, k))
+        print(f"Günün tek kuponu: {n_} aday; {len(k[2])} maç, oran {k[1]:.2f}, tutma %{100 * math.exp(k[0]):.0f}, 100 TL'den {100 * math.exp(k[0]) * k[1]:.0f}; "
+              + " + ".join(f"{m['HomeTeam']}-{m['AwayTeam']} ({m['Time']}) {x[0]} {x[1]:.2f} %{100 * x[2]:.0f}" for m, x in k[2]))
+        if simdi.hour >= 10:
+            dosya.write_text(json.dumps({"gun": f"{simdi:%Y-%m-%d}", "an": an, "k": kupon_kaydi(k)}, ensure_ascii=False), encoding="utf-8")
+        icerik = tablo(TEKK_BASLIK, k, detay)
+    neden = ("<details><summary><small>Neden 4-5 maç ve 5-6 oran değil?</small></summary><p><small>Kuralların 620 günde, günde tek kuponla sınandı (24.939 maç, gerçek oran "
+             "ve sonuç). 10 kuponda tutan:</small></p><ul><li><small>5 maç, 5-6 oran: <b>1.3</b> (100 TL'den 65)</small></li><li><small>4 maç, 5-6 oran: <b>1.5</b> "
+             "(100 TL'den 73)</small></li><li><small>2 maç, 5-6 oran: <b>1.7</b> (100 TL'den 89)</small></li><li><small>2 maç, 2.00-2.60 oran: <b>4.1</b> (100 TL'den 83)</small></li>"
+             "<li><small>1-3 maçın en sağlamı, 2.00-2.60 oran: <b>4 ile 4.7 arası</b></small></li></ul><p><small>Beraberlik oynamamak ve türleri karıştırmak tutmayı değiştirmiyor, o yüzden "
+             "o kuralların duruyor. İddaa her maçta pay kestiği için maç eklemek hep zarar. Hiçbiri uzun vadede kâr ettirmez; bu, en sık tutanı.</small></p></details>")
+    return "<div class='tek-kupon'>" + icerik.replace("<div class='delik'></div>", tekk_karnesi(simdi) + neden + "<div class='delik'></div>", 1) + "</div>"
+
+
 # 24.12 ölçümü: 31.390 maç, 182 bahis adı, İddaa fiyatıyla. 5.5 orana, bacakları hep o aralıkta olan kombineyle çıkınca tutma:
 # (bacak oranı, gereken maç, tutma %)
 ORTA_ORAN = (("1.15-1.25", 9, 3.9), ("1.25-1.35", 6, 6.1), ("1.35-1.45", 5, 7.3), ("1.45-1.60", 4, 8.5), ("1.60-1.80", 3, 10.1),
@@ -10875,7 +10988,7 @@ def kilit_secenek(detay, m, sec, b):
     return s
 
 
-def kilitli_metin(baslik, x, simdi):
+def kilitli_metin(baslik, x, simdi, an=None):
     """Maçlarından biri başlamış (ya da verisi gelmeyen) kilitli kupon: bacaklar, yayımlandığı oranlar ve belli olan sonuçlar."""
     e = html.escape
     try:
@@ -10893,13 +11006,13 @@ def kilitli_metin(baslik, x, simdi):
     hal = "tutmadı" if False in durum else "tuttu" if all(durum) else "başladı" if any(b["bas"] <= simdi.timestamp() * 1000 for b in x["sec"]) else "maç verisi şu an gelmedi"
     return (f"<section class='fis'><div class='fis-ust'><div><h2>{e(baslik.split(' · ', 1)[-1])}</h2><p class='fis-alt'>{len(x['sec'])} maçlık kupon · {hal}</p></div>"
             f"<div class='fis-oran'><span>Toplam oran</span><b>{x['oran']:.2f}</b></div></div><ul class='ms-liste'>{''.join(satir)}</ul>"
-            f"<p class='fis-not'><small>Saat {e(KUPON_KILIT_AN[0])} itibarıyla yayımlanan hali. ▶ başladı, ⏳ bekleniyor. Yeni kuponlar yarın kurulur.</small></p></section>")
+            f"<p class='fis-not'><small>Saat {e(an or KUPON_KILIT_AN[0])} itibarıyla yayımlanan hali. ▶ başladı, ⏳ bekleniyor. Yeni kuponlar yarın kurulur.</small></p></section>")
 
 
-def kilitli_kuponlar(bolum_adi, detay, kayit, simdi):
+def kilitli_kuponlar(bolum_adi, detay, kayit, simdi, kaynak=None, an=None):
     """Bölümün kilitli kuponları: bacaklar aynı, oran ve ihtimal güncel. Kupon değişmez; zayıflayan bacak açıkça yazılır."""
     parca, e = [], html.escape
-    for baslik, x in KUPON_KILIT.items():
+    for baslik, x in (KUPON_KILIT if kaynak is None else kaynak).items():
         if not baslik.startswith(bolum_adi + " · "):
             continue
         b_, sec, uyari = baslik.split(" · ", 1)[1], [], []
@@ -10926,12 +11039,12 @@ def kilitli_kuponlar(bolum_adi, detay, kayit, simdi):
             for b in x["sec"]:
                 if b["ad"] not in SECILEN.setdefault((b["no"], b["tarih"]), []):
                     SECILEN[(b["no"], b["tarih"])].append(b["ad"])
-            parca.append(kilitli_metin(baslik, x, simdi))
+            parca.append(kilitli_metin(baslik, x, simdi, an))
             continue
         k = (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
         if not any(z in b_ for z in KARNESIZ):
             kayit.append((baslik, k))
-        not_ = (f"<p class='fis-not'><small>🔒 Saat {e(KUPON_KILIT_AN[0])} itibarıyla sabit: bacakları gün içinde değişmez, oran ve ihtimal güncellenir (o andaki toplam {x['oran']:.2f})."
+        not_ = (f"<p class='fis-not'><small>🔒 Saat {e(an or KUPON_KILIT_AN[0])} itibarıyla sabit: bacakları gün içinde değişmez, oran ve ihtimal güncellenir (o andaki toplam {x['oran']:.2f})."
                 + (f" <b>Sonradan zayıflayan:</b> {e(' | '.join(uyari))} Karar senin." if uyari else "") + "</small></p>")
         parca.append(tablo(b_, k, detay).replace("<div class='delik'></div>", not_ + "<div class='delik'></div>", 1))
         if x.get("sis"):
@@ -20030,6 +20143,7 @@ def calistir(a):
         print(f"Oran hareketi süzgeci kurulamadı: {type(h).__name__}: {h}")
     govde, kayit, ozet = "", [], Counter()
     KARMA_HAVUZ.clear()
+    TEKK_HAVUZ.clear()
     TUR_SAYI.clear()
     KUPON_HEPSI.clear()
     SISTEM_HEPSI.clear()
@@ -20085,6 +20199,7 @@ def calistir(a):
             ozet["eski oran"] += len(eski)
             bolum_k = [x for x in bolum_k if x not in eski]
         bolum_k = iddaa_suzgeci(bolum_k, ozet)
+        TEKK_HAVUZ.extend(bolum_k)
         if not a.klasor:
             try:
                 print(f"İddaa süzgecinden sonra ({baslik}): {_say(bolum_k)}")
@@ -20153,6 +20268,12 @@ def calistir(a):
             govde = (f"<section class='fis'><div class='fis-ust'><h2>{html.escape(komb_metin[0])}</h2></div><p class='fis-bos'>{html.escape(komb_metin[1])}</p></section>") + govde
     except Exception as h:
         print(f"Karma kupon kurulamadı: {type(h).__name__}: {h}")
+    n_ober, tekk_ = len([1 for _, k_ in kayit if k_]), ""
+    if not a.klasor:
+        try:
+            tekk_ = tekk_bolumu(detay, kayit, simdi)
+        except Exception as h:
+            print(f"Günün tek kuponu kurulamadı: {type(h).__name__}: {h}")
     gunluk_kaydet(havuz, kayit, simdi, a.klasor)
     try:
         mac_arsivi_kaydet(havuz, detay, ham, kayit, simdi, a.klasor)
@@ -20165,8 +20286,13 @@ def calistir(a):
     except Exception as h:
         genis_ = ""
         print(f"Geniş havuz bölümü yazılamadı: {type(h).__name__}: {h}")
-    govde = (gunun_onerisi(kayit) + nobet_kutusu(simdi) + genis_ + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
-             + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde)
+    # 27.12 (kullanıcı: "en sağlamından 1 tane koysun"): en üstte tek kupon, öbür kuponlar kapalı bölümde
+    ober_ = genis_ + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde
+    if tekk_:
+        ober_ = ("<details class='oburleri'><summary><b>Öbür kuponlar ve seçenekler</b>" + (f" <small>({n_ober} kupon, daha riskli)</small>" if n_ober else "")
+                 + "</summary>" + gunun_onerisi([x for x in kayit if TEKK_BASLIK not in x[0]]) + ober_ + "</details>")
+    alt_ = nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
+    govde = tekk_ + ober_ + alt_ if tekk_ else gunun_onerisi(kayit) + alt_ + ober_
     # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
                 if gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)]
@@ -20331,7 +20457,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271124"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271305"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
