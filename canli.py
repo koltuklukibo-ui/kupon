@@ -2060,7 +2060,7 @@ def dongu(durum, simdi, konu):
                 red("maç kopmuş, geride olan takım")
                 continue
             if not dus_ and ((p_ham * od if yuksek else g) < 0.98 or (p_ham if yuksek else p) - ipi < 0.02):
-                red("hesabımız İddaa'nın oranını yeterince ucuz bulmadı")
+                red("oran, tutma ihtimaline göre düşük kalıyor")
                 if not orta_aile(st, n, od, p_ham, ipi, h, a):
                     continue
                 zayif_ = True  # orta oranın kendi karnesi var (tur_ogren); canlı kuponlara girmez
@@ -2357,7 +2357,7 @@ def ek_sonuclandir(m_):
             o[6:] = [r]
 
 
-ORTA = {"hesap": "orta oran: hesabın ucuz bulduğu", "önde": "orta oran: öndeki takım"}
+ORTA = {"hesap": "orta oran: ihtimaline göre iyi para veren", "önde": "orta oran: öndeki takım"}
 ORTA_KARTSIZ = "orta oran: kırmızı kart bilgisi olmayan maç"  # 27.12: 11 maçta 5 tuttu, 107; 3.00 üstü aynı maçlarda 18'de 2 (41): yüksek oran kapalı kalır
 
 
@@ -2447,7 +2447,7 @@ def bakis_doldur(durum, simdi):
         for x in m_["s"]:
             for o in x["o"]:
                 if x["dk"] >= ORTA_DAKIKA:
-                    bakis_aday(x_, "kırmızı kart bilgisi yok, öneri aranmadı" if x.get("rc") == 0 else "hesabımız İddaa'nın oranını yeterince ucuz bulmadı", o[0], o[1], o[2], o[3], o[5], o[4], x["dk"],
+                    bakis_aday(x_, "kırmızı kart bilgisi yok, öneri aranmadı" if x.get("rc") == 0 else "oran, tutma ihtimaline göre düşük kalıyor", o[0], o[1], o[2], o[3], o[5], o[4], x["dk"],
                                (x["h"], x["a"]), ev, dep)
 
 

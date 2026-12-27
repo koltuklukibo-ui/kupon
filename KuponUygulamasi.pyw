@@ -12738,13 +12738,13 @@ def bakis_html(d, gun):
             alt = "📲 Telefona gitti: " + "; ".join(f"{e(bas_harf(y[0]))} {y[1]:.2f} (dk {y[2]})" for y in gitti[-4:])
         elif en:
             alt = (f"En iyi aday: {e(bas_harf(en['ad']))} {en['o']:.2f} <small>(dk {en['dk']}, {en['sk'][0]}-{en['sk'][1]}; hesap %{100 * en['p']:.0f}, İddaa %{100 * en['q']:.0f}, "
-                   f"100 TL'den ortalama {100 * en['d']:.0f} TL)</small><br><small>Öneri çıkmadı: {e(en['neden'])}.</small>")
+                   f"100 TL'den ortalama {100 * en['d']:.0f} TL)</small><br><small>Öneri çıkmadı: {e(en['neden'].replace("hesabımız İddaa'nın oranını yeterince ucuz bulmadı", "oran, tutma ihtimaline göre düşük kalıyor"))}.</small>")
         else:
             alt = f"<small>Öneri aranmadı: {e(x['neden'])}.</small>" if x.get("neden") else "<small>Maç yeni başladı: kayıt başladı, öneri 8. dakikadan sonra aranır.</small>"
         satir.append(f"<li><b>{e(str(x.get('ad')))}</b> <small>dk {x.get('dk')}, {x['sk'][0]}-{x['sk'][1]} · {x.get('n', 0)} seçeneğe bakıldı</small><br>{alt}</li>")
     tur = "".join(f"<li><b>{e(bas_harf(a))}:</b> {x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']:.1f} bekliyordu, 100 TL'den {x['don']} TL · "
                   + ("<b>telefona açık</b>" if x.get("acik") and a.startswith("orta oran") else "<b>öneriye açık</b>" if x.get("acik") else "izleniyor") + "</li>" for a, x in sorted((d.get("turler") or {}).items(), key=lambda z: -z[1]["mac"]))
-    return ((f"<details><summary><b>Bugün incelenen canlı maçlar ({len(v)})</b></summary><p><small>İnceleme maç İddaa'da canlıya düştüğü an başlar. 27.12'den beri her maçın İddaa sayfasındaki alt/üst çizgilerinin hepsine, "
+    return ((f"<details><summary><b>Bugün incelenen canlı maçlar ({len(v)})</b></summary><p><small>İnceleme maç İddaa'da canlıya düştüğü an başlar. Düşük oranlı diye bahis elenmez; tutma ihtimaline göre az para veren bahis elenir. Kayıtta (189 maç, 1.40-2.99 oran) elenenler 100 TL'den 78, geçenler 97 TL döndürdü. 27.12'den beri her maçın İddaa sayfasındaki alt/üst çizgilerinin hepsine, "
              "handikaba, takım gollerine, çifte şansa, skora ve ilk yarı bahislerine bakılıyor (birkaç dakikada bir). Takımların genel gol istatistiği maç öncesi oranın içinde: "
              "25.648 eski maçta, aynı oranda, çok gollü takımların maçları 3.5 üste fazladan yaklaşmadı (%29.0'a karşı %28.1).</small></p>"
              f"<ul class='ms-liste'>{''.join(satir)}</ul></details>" if v else "")
@@ -12828,7 +12828,7 @@ def canli_html(simdi):
             " Elenenler: " + "; ".join(elenen_) + "." if elenen_ else "") + " " if n_.get("futbol") else "")
         + (f"Şimdiye dek ölçülen {tum_} canlı orandan yalnız {karli_} tanesi hesaba göre kârlıydı: fırsat gerçekten seyrek. " if tum_ >= 200 else "")
         + "26 Aralık'ta kopmuş maç (fark 3 ve üstü) için hesap 15.628 maçla düzeltildi; o maçlarda geride olan takıma öneri verilmez. Aynı gün "
-          "eşik önce fazla gevşetildi; şimdi 3.00 ve üstü oranlarda ne kadar ucuzluk aranacağını sistem kendi kayıtlarından öğreniyor (aşağıda “Öğrenilen kurallar”). Yüksek ve düşük "
+          "eşik önce fazla gevşetildi; şimdi 3.00 ve üstü oranlarda ne kadar fark aranacağını sistem kendi kayıtlarından öğreniyor (aşağıda “Öğrenilen kurallar”). Yüksek ve düşük "
           "oranda ilk 20, orta oranda ilk 8 dakikada öneri yok; aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlarda 3.00 ve üstü kapalı: 18 maçta 2 tuttu. "
           "O maçların orta oranları izleniyor, kaydı yeterli olunca açılır.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
@@ -12837,7 +12837,7 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler ile 1.66-2.99 arasında bariz görünenler (hesabın ucuz bulduğu ya da öndeki takımı destekleyen) gider (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler ile 1.66-2.99 arasında bariz görünenler (tutma ihtimaline göre iyi para veren ya da öndeki takımı destekleyen) gider (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -20547,7 +20547,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271716"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271736"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
