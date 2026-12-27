@@ -1042,11 +1042,31 @@ def olcum_gol(durum, kid, kim):
             x["ilk"] = kim
 
 
+def makul_sonuc(sk, mac):
+    """Sonuç servisinin bitiş skoru, maçı canlı izlerken gördüğümüz skorla bağdaşıyor mu? 27.12 denetimi: 225 maçın 6'sında servis yanlıştı
+    (Charlton U21 - Stoke U21 2-2 bitti, servis 0-0 yazdı; Al Nasr - Fanja 0-0 bitip penaltılara gitti, servis 7-6 yazdı) ve bu skorlar
+    kuralları öğrendiğimiz kayda girmişti. Maçı 88. dakikadan sonra da gördüysek son sözü gördüğümüz skor söyler. None: bilinmiyor."""
+    if not sk or not mac or len(mac.get("son") or []) != 2 or (mac.get("dk") or 0) < 88:
+        return sk
+    g = [int(x.get("g") or 0) for x in mac["son"]]
+    if mac["dk"] >= 104:  # uzatma oynandı: 90 dakikanın skoru gerekir
+        if not any(o[1] == "g" and o[0] > 90 for o in mac.get("o") or []):
+            return (g[0], g[1], *sk[2:])  # uzatmada gol yok: 90 dakika da böyle bitti (servis penaltıları gol saymış olabilir)
+        return sk if sk[0] <= g[0] and sk[1] <= g[1] else None
+    if sk[0] < g[0] or sk[1] < g[1]:  # gördüğümüz gol serviste yok
+        return (g[0], g[1], *sk[2:])
+    return sk if sk[0] + sk[1] - sum(g) <= 3 else None
+
+
 def olcum_sonuclandir(durum, biten, son, simdi):
     for kid, m_ in durum.get("_olcum", {}).items():
         sk = biten.get(kid) or biten.get(m_.get("mpi") or "-")
         if m_.get("son"):  # sonuçlanmış maç: bitiş skoru sonradan değiştiyse ya da "sıradaki gol" yanlış yazıldıysa düzelt
             yeni = [sk[0], sk[1]] if sk else m_["son"]
+            dv_ = makul_sonuc(tuple(yeni), durum.get("_defter", {}).get(kid))  # eski yanlış kayıtlar da düzelir
+            if dv_ and list(dv_[:2]) != list(m_["son"]):
+                print(f"Canlı kayıtta yanlış sonuç düzeltildi: {m_.get('ad')} {m_['son'][0]}-{m_['son'][1]} → {dv_[0]}-{dv_[1]}")
+            yeni = list(dv_[:2]) if dv_ else m_["son"]
             for x in m_["s"]:
                 for o in x["o"]:
                     if len(o) >= 7 and (o[0] == 34 or yeni != m_["son"]):
@@ -1815,6 +1835,14 @@ def sonuclari_isle(durum, simdi):
                         biten[harita[str(k)]] = sk
     except Exception as h:
         print(f"Canlı sonuç servisi okunamadı: {type(h).__name__}")
+    for kid, dv_ in defter.items():  # servis, gözümüzle gördüğümüz skorla çelişiyorsa ona uyulmaz
+        for no in {kid, dv_.get("mpi") or kid}:
+            if no in biten:
+                yeni_ = makul_sonuc(biten[no], dv_)
+                if yeni_:
+                    biten[no] = yeni_
+                else:
+                    del biten[no]
     son = durum.get("son_skor", {})
     for kid in bekleyen:
         v = defter[kid]

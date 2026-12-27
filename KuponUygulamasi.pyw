@@ -3443,13 +3443,15 @@ def takip(kayit, ham, sezon, klasor, simdi):
     satirlar = ""
     for anahtar, k in sorted(gecmis.items(), reverse=True)[:60]:
         gun, baslik = anahtar.split(" | ", 1)
-        maclar = "".join(f"<li>{isaret_[b['sonuc']]} {e(b['ev'])} - {e(b['dep'])}: {e(b['ad'])} ({b['oran']:.2f})"
+        yok_ = lambda b: b["sonuc"] is None and tarih(b["tarih"]) and (simdi.date() - tarih(b["tarih"])).days > 5  # kaynaklar 5 günden eskiyi vermiyor
+        maclar = "".join(f"<li>{'➖' if yok_(b) else isaret_[b['sonuc']]} {e(b['ev'])} - {e(b['dep'])}: {e(b['ad'])} ({b['oran']:.2f})"
+                         + (" <small>sonuç verisi bulunamadı</small>" if yok_(b) else "")
                          + (f" <small>kapanış {b['son_oran']:.2f} ({100 * clv(b):+.1f}%)</small>"
                             if clv(b) is not None and abs(clv(b)) >= 0.005 else "")
                          + (f"<br><small class='neden-yatti'>Neden tutmadı: {e(b['neden'][1])} "
                             f"<i>({e(b['neden'][0])})</i></small>" if b.get("sonuc") is False and b.get("neden") else "")
                          + "</li>" for b in k["maclar"])
-        satirlar += (f"<details><summary>{isaret_[durum(k)]} {date.fromisoformat(gun):%d.%m} · {e(baslik)} · "
+        satirlar += (f"<details><summary>{'➖' if durum(k) is None and any(map(yok_, k['maclar'])) else isaret_[durum(k)]} {date.fromisoformat(gun):%d.%m} · {e(baslik)} · "
                      f"oran {k['oran']:.2f}</summary><ul>{maclar}</ul></details>")
     ozet = (f"<p>Sonuçlanan {len(bitmis)} kupondan <b>{sum(bitmis)}</b> tanesi tuttu. 5 oranın altındakiler: "
             f"<b>{sum(d for _, d in alt_)}/{len(alt_)}</b>; 5 ve üstü oranlılar: <b>{sum(d for _, d in bes_)}/{len(bes_)}</b>. "
@@ -3559,7 +3561,7 @@ def takip(kayit, ham, sezon, klasor, simdi):
             print(f"Kupon karnesi yazılamadı: {type(h).__name__}: {h}")
     ozet += ders_defteri_html(gecmis, simdi) + yorumcu_karnesi_html() + iddaa_karnesi_html() + keskin_karnesi_html()
     return (f"<section><h2>Geçmiş kuponlar: tuttu mu?</h2>{ozet}{satirlar}<p><small>✅ tuttu · ❌ yattı · "
-            "⏳ sonuç bekleniyor. Sonuçlar genelde ertesi akşam gelir. 100+ kuponlar takip edilmez.</small></p></section>")
+            "⏳ sonuç bekleniyor · ➖ sonucu hiçbir kaynakta bulunamadı, karneye girmez. Sonuçlar genelde ertesi akşam gelir. 100+ kuponlar takip edilmez.</small></p></section>")
 
 
 HABERLER = {}  # (ev, dep) -> haber başlığı listesi
@@ -8796,6 +8798,7 @@ def tablo(baslik, kupon, detay):
                   + (" Öbür kuponlarla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if KOMB_NOT.get("ortak") else "")
                   + " Gün içinde bu kupon korunur; bacak ancak oranı bozulursa ya da kontrolden geçemezse değişir."
                   + (f" <b>Değişen:</b> {e('; '.join(KOMB_NOT['cikan']))} çıkarıldı." if KOMB_NOT.get("cikan") else "")
+                  + (f" <b>Yayımlandıktan sonra çıkan uyarı:</b> {e(' | '.join(KOMB_NOT['uyari']))} Kupon değiştirilmedi, karar senin." if KOMB_NOT.get("uyari") else "")
                   + "</small></p>") + siklik
     try:
         zh_ = zayif_halka(detay, sec) if detay is not None and "100+" not in baslik else ""
@@ -9858,8 +9861,10 @@ def kupon_listesi(havuz, detay=None):
         takilan_ = Counter()
 
         def temiz_(m, s):
-            if gerekcesiz_bahis(detay, m, s) or senaryo_karsiti(detay, m, s) or kotu_fiyat(m, s):  # 27.12: ihtimal tavanından sonra fiyat yeniden bakılır
-                return False
+            for ad_, f_ in (("gerekçesiz", lambda: gerekcesiz_bahis(detay, m, s)), ("senaryoya ters", lambda: senaryo_karsiti(detay, m, s)), ("fiyatı kötü", lambda: kotu_fiyat(m, s))):
+                if f_():  # 27.12: ihtimal tavanından sonra fiyat yeniden bakılır
+                    takilan_[ad_] += 1
+                    return False
             try:
                 c_, u_ = mantik_kontrolu(detay, m, s)
             except Exception:
@@ -10139,6 +10144,10 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
                 continue
             if not BILINEN_BAHIS.fullmatch(s[0]):
                 continue
+            # 27.12 denetimi: ham seçenek listesinden geldiği için kombine kilidini atlıyordu (Premier Lig kombinesi, günün kombinesindeki
+            # "Palace - Arsenal karşılıklı gol var"a karşı "karşılıklı gol yok" seçti ve kilitli bacak kombineden düştü)
+            if detay is not None and mac_no(m) in KOMB_KILIT and celisir(detay, m, s[0], KOMB_KILIT[mac_no(m)]):
+                continue
             p = gercekci_p(s)
             # 1.03 üstü çoğunlukla bizim hatamızdır; özel bahislerde hesap ayrı ve sınanmış olduğundan sınır 1.20
             if not p_alt <= p < p_ust or not deger <= p * x[0] <= (1.20 if s[3] == "özel" else 1.03):
@@ -10224,6 +10233,7 @@ def _komb_tur(ad):
             "üst" if ad.endswith("Üst") else "alt")
 
 
+KOMB_HAM = {}  # (maç no, bahis) -> (maç, seçenek): kilitli kombine bacaklarının süzgeçten önceki güncel hali
 KOMB_KILIT = {}  # maç no -> bugün yayımlanmış kombinedeki bahis: öbür kuponlar aynı maça ters bahis almaz
 
 
@@ -10276,6 +10286,34 @@ def zayif_halka(detay, sec):
             + (": " + "; ".join(eksi[:3]) if eksi else "") + ".")
 
 
+def kilitli_bacak(detay, b):
+    """27.12 denetimi: kombine 10.00'dan sonra "sabit" denirken iki kez değişti (Coventry - Chelsea ve Palace - Arsenal karşılıklı gol): bacak, küçük
+    bir uyarı ya da öbür kuponun seçimi yüzünden havuzdan düşünce kombineden de düşüyordu. Yayımlanan bacak artık ancak maç bültenden kalkarsa,
+    ertelenirse ya da tutma ihtimali gerçekten çökerse değişir. Döner: gunun_kombinesi'nin aday satırı ya da None."""
+    x = KOMB_HAM.get((b["no"], b["ad"]))
+    if not x or (b["no"], b["ad"]) not in IDDAA:
+        return None
+    m, s = x
+    s = (s[0], IDDAA[(b["no"], b["ad"])][0]) + tuple(s[2:])
+    try:
+        s = ihtimal_duzelt([(m, [s])], detay, sessiz=True)[0][1][0]
+    except Exception:
+        pass
+    if not 1.15 <= s[1] <= 2.8 or s[2] < 0.45 or s[2] * s[1] < 0.74 or any(h_["tur"] == "erteleme" for h_ in ISTIHBARAT.get(b["no"], [])):
+        return None
+    try:
+        cikar, uyari = mantik_kontrolu(detay, m, s)
+        if cikar and uyari:
+            KOMB_NOT.setdefault("uyari", []).append(f"{b['mac']} {b['ad']}: {uyari[0]}")
+    except Exception:
+        pass
+    try:
+        eksi = sum(not ok for _, ok in guven_sinyalleri(detay, m, s))
+    except Exception:
+        eksi = 0
+    return math.log(s[2]), s[2], s[1], b["no"], _komb_tur(s[0]), eksi, m, s
+
+
 def gunun_kombinesi(havuzlar, detay, once=None):
     """Kullanıcı isteği (26.12): "hepsini karşılıklı gol seçme; 4-5 maç en fazla seçerek 6-7 orana ulaş; hangi bahsi alıyorsan al ama saçma
     sapan bahisler alma". Bütün liglerin süzgeçten geçmiş bahislerinden, yalnız herkesin bildiği bahisler (GUN_BILINEN), her bacak ayrı maç, tek
@@ -10319,6 +10357,9 @@ def gunun_kombinesi(havuzlar, detay, once=None):
     aday.sort(key=lambda z: -(z[0] + math.log(z[2])))
     en = None
     if once:
+        for b in once:
+            if all(z[3] != b["no"] for z in kalan) and (z_ := kilitli_bacak(detay, b)):
+                kalan.append(z_)
         KOMB_NOT["cikan"] = [f"{b['mac']} {b['ad']}" for b in once if (b["no"], b["ad"]) not in {(z[3], z[7][0]) for z in kalan}]
         if len(kalan) == len(once):
             en = (0.0, math.prod(z[2] for z in kalan), tuple(kalan))
@@ -10405,6 +10446,8 @@ def karma_kuponlar(havuzlar, detay, adet=2):
                 for c in itertools.combinations(v, n):
                     o = math.prod(x[2] for x in c)
                     if not 5 <= o <= 9 or max(x[6] for x in c) > n:
+                        continue
+                    if all(x[3] in dolu for x in c):  # 27.12 denetimi: karma kupon "İkinci kupon"un aynısı çıkmıştı; en az bir maçı yeni olmalı
                         continue
                     p_ = math.prod(x[1] for x in c)
                     puan_ = math.log(p_) - sum(orta_ceza(x[2]) + cesit_ceza(x[8]) for x in c)
@@ -14278,8 +14321,9 @@ def mantik_kontrolu(detay, m, s):
     if taraf is not None and taraf in b["rotasyon"] and not b["rotasyon"][taraf].startswith("resmi ilk 11"):
         uyari.append(f"{takim[taraf]} {b['rotasyon'][taraf]}; rotasyon riski. Oranlar yorgunluğu genelde "
                      "fazlasıyla hesaba katıyor (21 sezonluk sınama), bu yüzden bahis çıkarılmadı, geri sıraya alındı.")
-    iddaa_fiyati = (mac_no(m), s[0]) in IDDAA and abs(s[1] - IDDAA[(mac_no(m), s[0])][0]) < 1e-9
-    if not s[7] and s[1] * s[2] < 0.93 and not iddaa_fiyati:  # İddaa kuponu bilerek İddaa oranıyla kurulur
+    # 27.12 denetimi: ilk süzgeçte s[1] henüz yabancı sitelerin oranıydı; İddaa'da oynanacak bahis (çoğu karşılıklı gol) onların payı yüzünden
+    # eleniyordu. İddaa'nın fiyatına kotu_fiyat ayrıca bakar
+    if not s[7] and s[1] * s[2] < 0.93 and (mac_no(m), s[0]) not in IDDAA:
         cikar = True
         uyari.append("Bu bahiste bahis şirketinin payı yüksek (%7'den fazla); kuponlara alınmadı.")
     if taraf is not None and b["derbi"]:
@@ -18431,10 +18475,17 @@ _HABER_IYI = re.compile(
     r"injury (boost|return)|no (new )?injur\w*|fit again|(suspension|ban) (lifted|overturned|over|ends|served)|recovered")
 _HABER_KNOCK = re.compile(r"\bknock(s|ed|ing)?[ -](out|off|them|down)\w*|\bknockouts?\b")
 _HABER_RE = {}
+# 27.12 denetimi: "superb news on Chelsea striker after injury" başlığı "injury" geçtiği için Chelsea aleyhine sayılıp galibiyetini eledi
+_HABER_MUJDE = re.compile(r"\b(good|great|superb|positive|encouraging|fantastic|brilliant|welcome|huge boost|major boost)( \w+){0,2} (news|update|boost)\b|"
+                          r"\b(huge|major|massive|double|big) (fitness |injury )?boost\b|\bmujde|\bguzel haber|\biyi haber|\bsevindir\w* haber|\bsevindirici")
+_HABER_KESIN = re.compile(r"ruled out|sidelined|will miss|set to miss|out for|blow|setback|worry|worrying|kadroda yok|kadroya alinmadi|forma giyemeyecek|oynayamayacak|"
+                          r"kotu haber|sok\b|bad news")
 
 
 def haber_turu(s):
     """Sadeleştirilmiş başlık -> (tür, yön) ya da None."""
+    if _HABER_MUJDE.search(s) and not _HABER_KESIN.search(s):
+        return "dönüş", 1
     kalan = _HABER_KNOCK.sub(" ", s)
     iyi = _HABER_IYI.search(kalan)
     if iyi:
@@ -19712,6 +19763,7 @@ def calistir(a):
         if not bolum:
             govde += "<p>Şu an bu bölümde kupon kurulacak maç yok.</p>"
             continue
+        KOMB_HAM.update({(mac_no(m_), s_[0]): (m_, s_) for m_, sec_ in bolum if mac_no(m_) in KOMB_KILIT for s_ in sec_ if s_[0] == KOMB_KILIT[mac_no(m_)]})
         bolum_k, sayac = mantik_suzgeci(bolum, detay)
         if not a.klasor and ligler == BUYUK:  # tanı: büyük maçların bilinen bahisleri neden elendi
             try:
@@ -19979,7 +20031,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270823"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270913"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
