@@ -8536,9 +8536,7 @@ def benim_gorusum(detay, m, s):
     en güçlü iki bilgi; risk en güçlü karşı bilgi."""
     ev, dep, ad = m["HomeTeam"], m["AwayTeam"], s[0]
     o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
-    p = gercekci_p(s)  # kuponları kuran hesapla aynı ihtimal (tutarlılık denetimi 21.12)
-    if abs(p - s[2]) < 0.02:  # 22.12: aynı kutuda "%54" ve "%53" yan yana yazıyordu; küçük farkta kuponda yazan sayı kullanılır
-        p = s[2]
+    p = gorunen_p(s)  # kuponları kuran hesapla aynı ihtimal (tutarlılık denetimi 21.12)
     deger = p * o
     tipik = iddaa_tipik_deger()
     if deger >= 1.02:
@@ -10108,7 +10106,7 @@ def kotu_fiyat(m, s):
     x = IDDAA.get((mac_no(m), s[0]))
     if not x:
         return False
-    p = gercekci_p(s)
+    p = gorunen_p(s)  # 27.12: süzgeç %55.5'e, görüş kutusu ekranda yazan %54'e bakıyordu; aynı bahis hem kupona giriyor hem "oynamam" deniyordu
     if s[3] in ("oyuncu", "takım", "özel"):  # 22.12: bu pazarlarda İddaa ortalama yarısını tutuyor; ihtimal yüksekse de fiyatı iyi olmalı
         return p * x[0] < 0.86
     return p < 0.70 and p * x[0] < iddaa_tipik_deger() - 0.02
@@ -10127,6 +10125,12 @@ def gercekci_p(s):
         p0, pm, pg = GORUS_SINAMA["karamsar" if d_ < 0 else "cok_iyimser" if d_ >= 0.08 else "iyimser"]
         return s[9] + max(0.0, (pg - p0) / (pm - p0)) * d_
     return s[2]
+
+
+def gorunen_p(s):
+    """Sayfada yazan ihtimal: gerçekçi ihtimal kuponda yazana 2 puandan yakınsa kuponda yazan (22.12)."""
+    p = gercekci_p(s)
+    return s[2] if abs(p - s[2]) < 0.02 else p
 
 
 FIYATLI_ELENEN = Counter()
@@ -10705,24 +10709,34 @@ def kupon_kilit_oku(simdi):
         x = json.loads((veri_klasoru() / "kupon_kilit.json").read_text(encoding="utf-8"))
     except Exception:
         return
-    if x.get("gun") == f"{simdi:%Y-%m-%d}" and x.get("k"):
+    if x.get("gun") == f"{simdi:%Y-%m-%d}" and x.get("k") and x.get("v") == KILIT_SURUM:
         KUPON_KILIT.update(x["k"])
         KUPON_KILIT_AN[0] = x.get("an") or ""
 
 
-def kupon_kilit_yaz(simdi):
+KILIT_SURUM = 2  # artınca bugünün kilidi yok sayılır ve kuponlar bir kez yeniden kurulup kilitlenir (hatalı kupon kilitlenmişse)
+
+
+def kupon_kilit_yaz(simdi, detay=None):
     """10.00'dan sonraki ilk tam çalışmada kuponlar kilitlenir. İddaa oranları gelmediyse beklenir."""
     if simdi.hour < 10 or KUPON_KILIT or not IDDAA or not any("100+" not in b for b, _ in KUPON_HEPSI):
         return
     v = {}
     for b, k in KUPON_HEPSI:
+        try:
+            kotu_ = [f"{m['HomeTeam']} - {m['AwayTeam']} {s[0]}" for m, s in k[2] if detay is not None and "100+" not in b and benim_gorusum(detay, m, s)[0] == "kotu"]
+        except Exception:
+            kotu_ = []
+        if kotu_:  # sayfanın kendisinin "oynamam" dediği bahis gün boyu sabit kalmaz
+            print(f"Kilitlenmedi: {b} ({kotu_[0]} için görüş 'oynamam')")
+            continue
         v[b] = {"oran": round(k[1], 4), "sec": [
             {"no": mac_no(m), "mac": f"{m['HomeTeam']} - {m['AwayTeam']}", "tarih": m["Date"], "saat": m.get("Time"), "bas": baslama_ms(m), "ad": s[0],
              "oran": s[1], "p": round(s[2], 4), "f": int((mac_no(m), s[0]) in FIYATLI), "i": (IDDAA_OLAY.get(mac_no(m)) or (None,))[0],
              "s": _json_uygun(list(s))} for m, s in k[2]]}
         if b in SISTEM_HEPSI:
             v[b]["sis"] = SISTEM_HEPSI[b]
-    (veri_klasoru() / "kupon_kilit.json").write_text(json.dumps({"gun": f"{simdi:%Y-%m-%d}", "an": f"{simdi:%H.%M}", "k": v}, ensure_ascii=False), encoding="utf-8")
+    (veri_klasoru() / "kupon_kilit.json").write_text(json.dumps({"gun": f"{simdi:%Y-%m-%d}", "an": f"{simdi:%H.%M}", "v": KILIT_SURUM, "k": v}, ensure_ascii=False), encoding="utf-8")
     print(f"Kuponlar sabitlendi ({simdi:%H.%M}): {len(v)} kupon, {sum(len(x['sec']) for x in v.values())} bacak")
 
 
@@ -20005,7 +20019,7 @@ def calistir(a):
         kayit.extend((f"Bütün ligler · {b_}", k_) for b_, k_ in karma_)
         KUPON_HEPSI.extend((f"Bütün ligler · {b_}", k_) for b_, k_ in karma_)
         if not a.klasor:
-            kupon_kilit_yaz(simdi)
+            kupon_kilit_yaz(simdi, detay)
         if karma_:
             govde = "<h3>Bütün ligler</h3>" + "".join(tablo(b_, k_, detay) for b_, k_ in karma_) + govde
         if komb_metin:
@@ -20190,7 +20204,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270938"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270945"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
