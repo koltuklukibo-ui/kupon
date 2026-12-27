@@ -44,9 +44,9 @@ jobs:
           if [ "$saat" -ge 5 ] && [ "$saat" -le 20 ] && { [ -z "$son" ] || [ $(( $(date -u +%s) - $(date -u -d "$son" +%s) )) -gt 3900 ]; }; then
             gh workflow run kupon.yml --repo "$GITHUB_REPOSITORY" && echo "Sayfa güncellemesi başlatıldı (son: $son)"
           fi
-          # canlı nöbet (Türkiye saatiyle 13:00-03:00): bir tur 50 dakika sürer ve bitince kaydını sayfaya bırakır. Sırada hep bir
+          # canlı nöbet (27.12'den beri günün her saati): bir tur 50 dakika sürer ve bitince kaydını sayfaya bırakır. Sırada hep bir
           # sonraki tur bekler (concurrency: canli), öncekinin bitmesiyle hemen başlar
-          if [ "$saat" -ge 10 ] && [ "$saat" -le 23 ]; then
+          if true; then
             acik=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow canli.yml --limit 5 --json status --jq '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting")] | length')
             if [ "$acik" = "0" ]; then gh workflow run canli.yml --repo "$GITHUB_REPOSITORY" && echo "Canlı nöbetin sıradaki turu eklendi"; fi
           fi

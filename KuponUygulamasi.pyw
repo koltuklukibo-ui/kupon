@@ -12273,11 +12273,11 @@ def canli_html(simdi):
           "öneri yok; aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlar elenmeye devam ediyor: o maçlardaki öneriler kötü sonuç verdi.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
-    return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet maç saatlerinde dakikada bir İddaa'nın canlı oranlarına "
+    return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet günün her saati dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; gece yarısından sonra öneri gelmez. 3.00 ve üstü oranlar "
+            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. 3.00 ve üstü oranlar "
             "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -19934,7 +19934,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270627"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270631"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

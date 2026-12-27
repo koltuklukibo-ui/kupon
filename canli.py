@@ -629,6 +629,11 @@ def skor_oku(sc):
     return int(ht["c"]), int(at["c"]), int(sc.get("min") or 0), int(ht.get("rc") or 0), int(at.get("rc") or 0), sc.get("s")
 
 
+def oncelik(simdi):
+    """Bildirim önceliği: 01.00-09.00 arası telefona sessiz düşer (ntfy 2: ses ve titreşim yok), öbür saatlerde sesli (4)."""
+    return 2 if 1 <= simdi.hour < 9 else 4
+
+
 def bitis_oku(sc):
     """Bitmiş maçın 90 dakikalık skoru. "r" normal sürenin, "c" ekrandaki skor. Uzatma golü varsa ve ikisi aynıysa hangisinin 90
     dakika olduğu bilinmez: None (bahis sonuçlandırılmaz). Penaltılar "pe"de, skora karışmıyor (22.12 Notts County - Blackpool)."""
@@ -1368,7 +1373,7 @@ def dongu(durum, simdi, konu):
         gonder = od >= 3.0 and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(konu, f"DENEME · {ev} - {dep} ({dk}')", metin, 4, "stopwatch")
+                u.bildirim_gonder(konu, f"DENEME · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
@@ -1455,7 +1460,7 @@ def canli_surpriz(durum, aday, simdi, konu, alt=100.0, ust=500.0):
         "\n" + gercek_olcum(durum))
     if konu and dayanak:
         try:
-            u.bildirim_gonder(konu, f"DENEME · Canlı sürpriz: oran {o:.0f}, {1 / p:.0f} denemede 1", metin, 4, "game_die")
+            u.bildirim_gonder(konu, f"DENEME · Canlı sürpriz: oran {o:.0f}, {1 / p:.0f} denemede 1", metin, oncelik(simdi), "game_die")
         except Exception as h_:
             print(f"Sürpriz bildirimi gönderilemedi: {type(h_).__name__}")
     liste.append(kayit)
@@ -1522,7 +1527,7 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
         + "\n" + gercek_olcum(durum))
     if konu and dayanak:
         try:
-            u.bildirim_gonder(konu, f"DENEME · Canlı 5'lik: oran {o:.2f}, tutma %{100 * p:.0f}", metin, 4, "ticket")
+            u.bildirim_gonder(konu, f"DENEME · Canlı 5'lik: oran {o:.2f}, tutma %{100 * p:.0f}", metin, oncelik(simdi), "ticket")
         except Exception as h_:
             print(f"Canlı 5'lik bildirimi gönderilemedi: {type(h_).__name__}")
     print(f"{simdi:%H:%M} canlı 5'lik ({'telefona' if dayanak else 'sessiz'}): oran {o:.2f}, hesap %{100 * p:.0f}, İddaa %{100 * ip:.0f}: " + " | ".join(
@@ -1707,7 +1712,7 @@ def main():
             if time.time() - son_on > 600:
                 on_mac_topla(durum, simdi)
                 son_on = time.time()
-            n_canli = dongu(durum, simdi, konu if 10 <= simdi.hour < 24 else "")  # gece yarısından sonra telefona öneri gitmez
+            n_canli = dongu(durum, simdi, konu)  # 27.12 (kullanıcı: "mantıklıysa günün her anı canlı oran verebilir"): saat sınırı yok; gece sessiz (oncelik)
             if time.time() - son_sonuc > 300:
                 sonuclari_isle(durum, simdi)
                 olcum_karne(durum)
