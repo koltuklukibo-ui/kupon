@@ -1532,6 +1532,36 @@ def olcum_notu(durum):
     return f" Şimdiye dek {y[5]} maçta kârlı görünen {y[0]} orandan {y[1]} tuttu, 100 TL'den {100 * y[4] / y[0]:.0f} TL döndü."
 
 
+_AD_KOD = {}
+
+
+def ad_benzer(x, y_):
+    """İki takım adının benzerliği (0-1). Yaş grubu, kadın ve ikinci takım işareti tutmuyorsa 0."""
+    k = []
+    for ad in (x, y_):
+        if ad not in _AD_KOD:
+            _AD_KOD[ad] = (u.ad_anahtari(ad), frozenset(re.findall(r"\b(u ?\d\d|k|w|ii|b|rezerv|gencler|women|ladies)\b", re.sub(r"[^a-z0-9]+", " ", ad.lower().replace("ç", "c")))))
+        k.append(_AD_KOD[ad])
+    (a, i1), (b, i2) = k
+    if i1 != i2 or not a or not b:
+        return 0.0
+    if set(a.split()) <= set(b.split()) or set(b.split()) <= set(a.split()):
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def mac_esle(e, on, simdi):
+    """Canlı maçın maç önü kaydı (numarası), adı farklı yazılmışsa benzerlikle. 27.12: İddaa maç önünde "AC Cesena - AC Pisa", canlıda "Cesena - Pisa"
+    yazıyor; numara da yalnız vitrindeki 15 maçta geliyor, öbürleri "maç öncesi oranı yok" sayılıp atlanıyordu. Başlama saati de tutmalı."""
+    sk = skor_oku(e.get("sc"))
+    if not sk:
+        return None
+    bas = simdi - 60 * (sk[2] + (15 if sk[2] > 45 or sk[5] in (3, 4) else 0))
+    v = sorted(((min(ad_benzer(str(e.get("hn")), x[0]), ad_benzer(str(e.get("an")), x[2])), k) for k, o in on.items()
+                if abs(o.get("d", 0) - bas) <= 45 * 60 for x in [str(o["ad"]).partition(" - ")]), reverse=True)
+    return v[0][1] if v and v[0][0] >= 0.7 and (len(v) < 2 or v[1][0] <= v[0][0] - 0.15) else None
+
+
 def canli_liste(on):
     """O an oynanan bütün futbol maçları: oranlar ve skor kutusu. 27.12'ye dek "live-events-for-widget" okunuyordu; o liste İddaa'nın ana sayfa
     vitrini ve en çok 15 futbol maçı veriyor: 26.12 saat 18.00'de oranı bilinen 125 maçın 20'si görüldü. Tam liste canlı bültende (type=1);
@@ -1564,7 +1594,7 @@ def canli_liste(on):
     adla = {v["ad"]: k for k, v in on.items()}
     for e in canli:
         if not e.get("mpi"):
-            k = adla.get(f"{e.get('hn')} - {e.get('an')}")
+            k = adla.get(f"{e.get('hn')} - {e.get('an')}") or mac_esle(e, on, time.time())
             if k and k != str(e.get("i")):
                 e["mpi"] = int(k) if k.isdigit() else k
     return canli
