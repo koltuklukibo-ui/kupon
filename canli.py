@@ -184,6 +184,17 @@ def fark_carpani(f, s):
     return FARK_CARPAN.get((max(-4, min(4, f)), s >= 75), 1.0)
 
 
+def tempo_carpani(lh, la, h, a, dk):
+    """Kalan gol hızına çarpan: o ana dek beklenenden çok gol olduysa maç açıktır, az olduysa kapalıdır; dengesiz maç da hesaptan biraz golcü.
+    28.12 (kullanıcı: "20'de 12 tutmuş, nerede hata yapmışsın bak"): 27.12'de yatan üç "Alt"ın üçü de ilk yarısında gol olan dengesiz maçtı. 15.631 maçın 25, 35,
+    45, 60 ve 75. dakikasında öğrenildi (sezon dışarıda bırakılarak 5 sezonun 4'ünde kazandırdı, z 2.8); katsayılar 31.374 maçlık öteki arşivde hiç
+    değiştirilmeden denendi, 5 sezonun 5'inde kazandırdı (alt/üst z 5.1, maç sonucu 4.0). Etki küçük: "Alt" ihtimali gol olmuş maçta 1-3 puan düşer."""
+    if lh <= 0 or la <= 0:
+        return 1.0
+    bek = (lh + la) * sum(DK_PAY[:int(max(0, min(89, dk))) + 1])
+    return math.exp(min(1.0, dk / 25) * (0.005 + 0.105 * math.log((h + a + 3) / (bek + 3)) + 0.031 * min(2.0, abs(math.log(lh / la)))))
+
+
 def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0), bitis=90):
     """Kalan sürenin gol dağılımı, dakika dakika (hız her golden sonra yeni skora göre değişir). Döner: {"J": [ev golü][dep golü]
     ihtimalleri, "ilk": (sıradaki golü ev atar, dep atar), "rh", "ra": beklenen kalan goller}. ek: kadro çarpanları; bitis: 45 ise ilk yarının kalanı."""
@@ -1098,6 +1109,28 @@ def olcum_yaz(durum, kid, e, dk, h, a, kirmizi, D, simdi, etiket=None):
         m_["s"].append({"i": i_, "dk": dk, "h": h, "a": a, "k": kirmizi, "ilk": None, "o": v, "sr": OLCUM_SURUM, **(etiket or {})})
 
 
+def olcum_cevir(durum):
+    """28.12: hesap değişince (tempo_carpani) eski ölçümlerin ihtimali de yeni hesaba çevrilir; sınırlar tek hesabın kaydından öğrenilsin. Kayıtlı güç, dakika
+    ve skorla iki hesabın farkı, yazılmış ihtimale (kadro, kart etkisi içinde) eklenir. Bir kez yapılır ("tv")."""
+    lo = lambda q: math.log(min(0.995, max(0.005, q)) / (1 - min(0.995, max(0.005, q))))
+    n_ = 0
+    for m_ in durum.get("_olcum", {}).values():
+        for x in m_.get("s") or []:
+            if x.get("tv") or not x.get("lb") or x.get("cg"):
+                continue
+            (lh, la), dk, h, a = x["lb"], int(x["dk"]), x["h"], x["a"]
+            tm = tempo_carpani(lh, la, h, a, dk)
+            D0, D1 = dagilim(lh, la, dk, h, a, 0, 0), dagilim(lh, la, dk, h, a, 0, 0, (tm, tm))
+            for o in x["o"]:
+                p0, p1 = (ihtimal(o[0], o[1], o[2], h, a, D_) for D_ in (D0, D1))
+                if p0 is not None and o[5] is not None:
+                    o[5] = round(1 / (1 + math.exp(-(lo(o[5]) + lo(p1) - lo(p0)))), 4)
+            x["tv"], n_ = 1, n_ + 1
+    if n_:
+        print(f"Eski ölçümler yeni hesaba çevrildi: {n_} an")
+    return n_
+
+
 def olcum_gol(durum, kid, kim):
     for x in (durum.get("_olcum", {}).get(kid) or {}).get("s", []):
         if x["ilk"] is None:
@@ -1776,7 +1809,7 @@ def pitch_liste(simdi):
         for g in sorted({f"{su_an - timedelta(hours=3):%Y-%m-%d}", f"{su_an + timedelta(minutes=40):%Y-%m-%d}"}):
             for m in (pitch_al(f"/date/{g}?status=all") or {}).get("matches") or []:
                 ev, dep = ((m.get(k) or {}).get("name") or "" for k in ("home_team", "away_team"))
-                if ev and dep and m.get("id") and m.get("time_utc") and m.get("status") != "finished":
+                if ev and dep and m.get("id") and m.get("time_utc") and m.get("status") != "finished" and all(z["id"] != m["id"] for z in v):
                     v.append({"id": m["id"], "ham": [ev, dep], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "bas": datetime.fromisoformat(str(m["time_utc"]).replace("Z", "+00:00")).timestamp()})
         _PITCH.update(t=time.time(), v=v)
     except Exception as h_:
@@ -1895,6 +1928,25 @@ def af_liste():
     return v
 
 
+def af_kapsam(durum):
+    """Şut istatistiği olan liglerin numaraları (1.246 ligin 133'ü, 28.12). Haftada bir tek istekle yenilenir; okunamazsa None (her lig denenir)."""
+    k_ = durum.get("af_kap") or {}
+    if time.time() - k_.get("t", 0) > 7 * 86400 and time.time() - _AF.get("kap_t", 0) > 3600 and af_hak() > 0:
+        _AF["kap_t"] = time.time()
+        try:
+            v = []
+            for x in af_al("/leagues?current=true"):
+                s_ = [q for q in x.get("seasons") or [] if q.get("current")]
+                if s_ and ((s_[-1].get("coverage") or {}).get("fixtures") or {}).get("statistics_fixtures"):
+                    v.append(str(x["league"]["id"]))
+            if len(v) >= 50:
+                k_ = durum["af_kap"] = {"t": time.time(), "v": v}
+                print(f"API-Football: şut istatistiği olan {len(v)} lig")
+        except Exception as h_:
+            af_hata(h_, "lig listesi")
+    return set(k_.get("v") or ()) or None
+
+
 def af_sayilar(r, ev_id):
     """/fixtures/statistics yanıtı -> bsd_istatistik biçimi; şut yoksa None. Boş (null) sayı sıfır sayılmaz."""
     y = {}
@@ -1930,6 +1982,9 @@ def af_istatistik(durum, e, h, a):
     x = mac_sutu(e, h, a, af_liste())
     if not x:
         return None
+    kap_ = af_kapsam(durum)
+    if kap_ and x["lig"] not in kap_:
+        return None  # bu ligin şutunu kaynak yayınlamıyor; istek harcanmaz
     lig_ = durum.setdefault("af_lig", {}).setdefault(x["lig"], [x["ligad"], 0, 0])
     if lig_[1] >= 4 and not lig_[2]:
         return None
@@ -2272,7 +2327,8 @@ def dongu(durum, simdi, konu):
         except Exception as h_:
             kd = None
             print(f"Kadro okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
-        D = dagilim(lh, la, dk, h, a, kh, ka, kadro_carpani(kd, dk))
+        tm = 1.0 if cg else tempo_carpani(lh, la, h, a, dk)  # gücü canlı orandan kurulan maçta tempo zaten oranın içinde
+        D = dagilim(lh, la, dk, h, a, kh, ka, tuple(x_ * tm for x_ in kadro_carpani(kd, dk)))
         sayac["izlenen"] += 1
         sayac["şut verisi olan"] += bool(ist_)
         ko_ = [((e.get("sc") or {}).get(y_) or {}).get("co") for y_ in ("ht", "at")]
@@ -2298,13 +2354,13 @@ def dongu(durum, simdi, konu):
         try:
             if oturmus and not sicradi:  # 27.12 denetimi: golün yazıldığı turda da ölçülüyordu; bayat oran sahte "ucuz oran" gösteriyordu
                 olcum_yaz(durum, kid, e, dk, h, a, kh + ka, D, simdi, {
-                    "ta": 1, **({"cg": 1} if cg else {}), "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
+                    "ta": 1, "tv": 1, **({"cg": 1} if cg else {}), "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
                     "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
                     "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None,
                     **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {}), **({"at": atak_} if atak_ else {}),
                     **({"xg": ist_["xg"]} if ist_ and ist_.get("xg") else {}), **({"kay": ist_["kaynak"]} if ist_ and ist_.get("kaynak") else {})})
                 if e.get("_ek"):
-                    ek_olc(durum, kid, e, dk, h, a, D, dagilim(lh, la, dk, h, a, kh, ka, kadro_carpani(kd, dk), 45) if durum_kodu == 2 and dk < 43 else None)
+                    ek_olc(durum, kid, e, dk, h, a, D, dagilim(lh, la, dk, h, a, kh, ka, tuple(x_ * tm for x_ in kadro_carpani(kd, dk)), 45) if durum_kodu == 2 and dk < 43 else None)
         except Exception as h_:
             print(f"Canlı ölçüm yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         try:
@@ -2361,7 +2417,7 @@ def dongu(durum, simdi, konu):
         if sh is not None:
             ce *= max(0.9, min(1.1, 1 + 0.2 * (sh - 0.5)))
             cd *= max(0.9, min(1.1, 1 + 0.2 * (0.5 - sh)))
-        k0 = kadro_carpani(kd, dk)
+        k0 = tuple(x_ * tm for x_ in kadro_carpani(kd, dk))
         s0 = sut_carpani(ist_ and ist_["sut"], lb, dk)
         ce, cd = ce * s0[0], cd * s0[1]
         D = dagilim(lh, la, dk, h, a, kh, ka, (k0[0] * ce, k0[1] * cd))
@@ -2527,8 +2583,9 @@ def dongu(durum, simdi, konu):
         # 26.12: Prachuap maçında aynı dakikada aynı fikre (deplasman) üç öneri gitti; üçü birden yatar. Aynı maçta aynı fikirden bir öneri:
         # yenisi ancak önceki tuttuysa ya da fikir değiştiyse. Bu turda da fikir başına en iyi öneri (liste kazanca göre sıralı)
         fk_ = fikir(m.get("st"), n, h, a)
-        if (kid, str(m.get("st")), str(m.get("sov")), str(n)) in orta_acik and any(
-                str(o.get("canli")) == kid and o.get("bildirildi") and not o.get("dusuk") and o.get("sonuc") is not True
+        # 28.12: Pyramids maçında aynı fikre (Pyramids gol atar) iki düşük oran gitti, ikisi birden yattı; 3.00 altının hepsinde aynı fikir bir kez
+        if od < 3.0 and any(
+                str(o.get("canli")) == kid and o.get("bildirildi") and o.get("oran", 0) < 3.0 and o.get("sonuc") is not True
                 and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
             sayac["aynı maçta aynı fikir"] += 1
             continue
@@ -3264,6 +3321,10 @@ def main():
         print(f"Eski kayıt onarımı yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     print("Veri kaynağı anahtarları: " + ", ".join(f"{a_} {'var' if os.environ.get(k_, '').strip() else 'YOK'}" for a_, k_ in (
         ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"))) + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}")
+    try:
+        olcum_cevir(durum)
+    except Exception as h_:
+        print(f"Eski ölçümler çevrilemedi: {type(h_).__name__}: {str(h_)[:80]}")
     durum["_profil"] = profil_kur(durum["_defter"])
     try:
         print("Öğrenilen canlı eşikler: " + "; ".join(f"{k_} oran: {'eşik %.2f' % v_['esik'] if v_['esik'] else 'KAPALI'} ({v_['mac']} maçta {v_['tuttu']} tuttu, "
