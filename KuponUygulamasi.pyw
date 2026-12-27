@@ -12673,7 +12673,7 @@ def mac_sayfalari(havuz, detay):
     return "".join(sablon), harita
 
 
-def ham_html(canli, gun):
+def ham_html(canli, gun, kk=None):
     """Kayıt defteri (arsiv.py): bugün kaç maçın kaç oranı yazıldı."""
     try:
         once = json.loads((Path.home() / "KuponNobet" / "ham_ozet.json").read_text(encoding="utf-8"))
@@ -12681,8 +12681,10 @@ def ham_html(canli, gun):
         once = {}
     b = lambda n: f"{n:,}".replace(",", ".")
     v = [f"{ad} <b>{x['mac']}</b> maç, {b(x['oran'])} oran" for ad, x in (("canlı", canli), ("maç önü", once)) if x.get("gun") == gun and x.get("mac")]
+    kk_ = (f"<p><small>Korner ve kart: izlenip biten {kk['mac']} maçın {kk['korner']} tanesinde korner, {kk['kart']} tanesinde kart sayısı dakikasıyla kayıtlı; "
+           f"{kk['korner_oran']} maçta canlı korner, {kk['kart_oran']} maçta canlı kart oranı da yazıldı. İddaa'nın vermediğini ESPN'den alıyoruz; ikisi de vermiyorsa boş kalır.</small></p>") if kk else ""
     return ("<div class='karne'><p><b>Kayıt defteri</b></p><p><small>Bugün yazılan: " + "; ".join(v) + ". Her maç elenmeden kaydedilir: oranlar dakika dakika, "
-            "skor, korner, kart, baskı, kadro ve sonuç.</small></p></div>") if v else ""
+            "skor, korner, kart, baskı, kadro ve sonuç.</small></p>" + kk_ + "</div>") if v else ""
 
 
 def dusuk_html(v, giden=""):
@@ -12741,13 +12743,13 @@ def bakis_html(d, gun):
             alt = f"<small>Öneri aranmadı: {e(x['neden'])}.</small>" if x.get("neden") else "<small>İlk 20 dakika: yalnız kayıt.</small>"
         satir.append(f"<li><b>{e(str(x.get('ad')))}</b> <small>dk {x.get('dk')}, {x['sk'][0]}-{x['sk'][1]} · {x.get('n', 0)} seçeneğe bakıldı</small><br>{alt}</li>")
     tur = "".join(f"<li><b>{e(bas_harf(a))}:</b> {x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']:.1f} bekliyordu, 100 TL'den {x['don']} TL · "
-                  + ("<b>öneriye açık</b>" if x.get("acik") else "izleniyor") + "</li>" for a, x in sorted((d.get("turler") or {}).items(), key=lambda z: -z[1]["mac"]))
+                  + ("<b>telefona açık</b>" if x.get("acik") and a.startswith("orta oran") else "<b>öneriye açık</b>" if x.get("acik") else "izleniyor") + "</li>" for a, x in sorted((d.get("turler") or {}).items(), key=lambda z: -z[1]["mac"]))
     return ((f"<details><summary><b>Bugün incelenen canlı maçlar ({len(v)})</b></summary><p><small>27.12'den beri her maçın İddaa sayfasındaki alt/üst çizgilerinin hepsine, "
              "handikaba, takım gollerine, çifte şansa, skora ve ilk yarı bahislerine bakılıyor (birkaç dakikada bir). Takımların genel gol istatistiği maç öncesi oranın içinde: "
              "25.648 eski maçta, aynı oranda, çok gollü takımların maçları 3.5 üste fazladan yaklaşmadı (%29.0'a karşı %28.1).</small></p>"
              f"<ul class='ms-liste'>{''.join(satir)}</ul></details>" if v else "")
-            + (f"<details><summary><b>Yeni izlenen bahislerin karnesi</b></summary><ul>{tur}</ul><p><small>Maç başına ilk uygun an sayılır. 30 maçtan sonra kaydı "
-               "yeterliyse kendiliğinden öneriye açılır, bozulursa kapanır.</small></p></details>" if tur else ""))
+            + (f"<details><summary><b>Yeni izlenen bahislerin karnesi</b></summary><ul>{tur}</ul><p><small>Maç başına ilk uygun an sayılır. Orta oranlar (1.66-2.99) 27.12'den beri telefona açık; 15 maçtan sonra "
+               "kaydı bozuksa kapanır. Öbürleri 30 maçtan sonra kaydı yeterliyse kendiliğinden açılır.</small></p></details>" if tur else ""))
 
 
 def canli_html(simdi):
@@ -12834,7 +12836,7 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler ile 1.66-2.99 arasında bariz görünenler (hesabın ucuz bulduğu ya da öndeki takımı destekleyen) gider (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -12856,7 +12858,7 @@ def canli_html(simdi):
             + bes_ + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
-            + ham_html(d.get("ham") or {}, gun) + dusuk_html(d.get("dusuk") or {}, satir_(giden_d)) + ogrenilen_html(d.get("esik_ogren") or {})
+            + ham_html(d.get("ham") or {}, gun, d.get("kk")) + dusuk_html(d.get("dusuk") or {}, satir_(giden_d)) + ogrenilen_html(d.get("esik_ogren") or {})
             + canli_olcum_html(d.get("olcum_karne") or {})
             + mac_defteri_html()
             + "</section>")
@@ -20544,7 +20546,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271643"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271703"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

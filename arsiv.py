@@ -190,11 +190,11 @@ def canli_tur(df, canli, al, site, istat, simdi, dur=None):
 
 
 def sut_yaz(df, sutlar, simdi):
-    """Maç içi sayılar (ESPN): şut, isabetli şut, korner, topa sahip olma (ev, dep). Yalnız değişince yazılır. Kullanıcı 27.12: "kaydet"."""
+    """Maç içi sayılar (ESPN): şut, isabetli şut, korner, topa sahip olma, sarı ve kırmızı kart (ev, dep). Yalnız değişince yazılır. Kullanıcı 27.12: "kaydet"."""
     for i, v in sutlar.items():
         x = df.son.get(i)
-        if x is not None and x.get("su") != v[:6]:  # topa sahip olma her dakika oynar; tek başına satır açmaz
-            x["su"] = v[:6]
+        if x is not None and x.get("su") != v[:6] + v[8:]:  # topa sahip olma her dakika oynar; tek başına satır açmaz
+            x["su"] = v[:6] + v[8:]
             df.satir.append({"y": "i", "t": round(simdi), "i": i, "su": v})
 
 
