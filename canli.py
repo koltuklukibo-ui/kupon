@@ -80,6 +80,22 @@ def adil(oranlar):
     return [(1 / o) / t for o in oranlar]
 
 
+def adil_guc(oranlar):
+    """Payı güç yöntemiyle ayıklar: (1/oran)^k toplamı 1. 27.12 (kullanıcı: "sağlam favori maç sonunda ağır bastırır"): 15.500 maçta payı eşit
+    bölmek favoriyi az, zayıfı çok gösteriyordu (%74.6 dediğimiz favori %79.0, %15.4 dediğimiz zayıf %12.6 kazandı). Güç yöntemiyle %76.9 ve %13.9."""
+    r = [1 / o for o in oranlar]
+    if min(oranlar) <= 1.0 or sum(r) <= 1.0:
+        return adil(oranlar)
+    lo, hi = 1.0, 4.0
+    for _ in range(40):
+        k = (lo + hi) / 2
+        if sum(x ** k for x in r) > 1:
+            lo = k
+        else:
+            hi = k
+    return [x ** k for x in r]
+
+
 def beklenti(on):
     """Maç öncesi İddaa oranlarından (maç sonucu + alt/üst) beklenen goller (ev, dep)."""
     ms, au = on.get("ms"), on.get("au") or {}
@@ -93,10 +109,10 @@ def beklenti(on):
         if not hc or not au:
             return None
         kay = min(hc, key=lambda k: abs(hc[k][0] - hc[k][2]))
-        p1, _, p2 = adil(hc[kay])
+        p1, _, p2 = adil_guc(hc[kay])
         kay = int(float(kay))
     else:
-        p1, _, p2 = adil(ms)
+        p1, _, p2 = adil_guc(ms)
     toplam = 2.6
     if au:
         cz = min(au, key=lambda s: abs(float(s) - 2.5))
@@ -149,6 +165,18 @@ EN_GOL = 7
 FARK_CARPAN = {(-3, False): 1.0, (-3, True): 0.88, (-4, False): 0.95, (-4, True): 0.73, (3, True): 0.97, (4, True): 0.885}
 
 
+# 27.12: güçlü takım (S = log(kendi beklentisi / rakibinki), ±1.8) skora göre farklı davranıyor: eşitken sona doğru bastırıyor, öndeyken rahatlıyor.
+# 15.628 maçın dakikalarından; ilk 3 sezonda öğrenilip görmediği 2 sezonda da aynı yönde (öndeyken gevşeme z -2.7 ve -3.7).
+# Sıra: S x (eşit, geride, önde) maç başında; S x (eşit, geride, önde) 90'a doğru
+GUC_SKOR = (-0.014, -0.060, -0.025, 0.050, -0.051, -0.085)
+
+
+def guc_etkisi(S, f, g):
+    """Gücü S olan takımın, skor farkı f iken (kendi açısından) gol hızına çarpanı; g: 45'ten sonra 0→1."""
+    i = 0 if f == 0 else 1 if f < 0 else 2
+    return math.exp(S * (GUC_SKOR[i] * (1 - g) + GUC_SKOR[3 + i] * g))
+
+
 def fark_carpani(f, s):
     return FARK_CARPAN.get((max(-4, min(4, f)), s >= 75), 1.0)
 
@@ -163,11 +191,12 @@ def dagilim(lh, la, dk, h, a, kh, ka, ek=(1.0, 1.0)):
     J[0][0] = 1.0
     ilk = [0.0, 0.0]
     f0 = h - a
+    S = max(-1.8, min(1.8, math.log(max(0.05, lh) / max(0.05, la))))
     for s in range(t0, 90):
         g, w = max(0.0, (s - 45) / 45), DK_PAY[s + 1]
         et = {-2: HIZ[1] + g * HIZ[5], -1: HIZ[2] + g * HIZ[5], 0: g * HIZ[7], 1: HIZ[3] + g * HIZ[6], 2: HIZ[4] + g * HIZ[6]}
-        pe = {f: 1 - math.exp(-c[0] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s)) for f in range(-4, 5)}
-        pd = {f: 1 - math.exp(-c[1] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s)) for f in range(-4, 5)}
+        pe = {f: 1 - math.exp(-c[0] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s) * guc_etkisi(S, f, g)) for f in range(-4, 5)}
+        pd = {f: 1 - math.exp(-c[1] * w * math.exp(et[max(-2, min(2, f))]) * fark_carpani(f, s) * guc_etkisi(-S, f, g)) for f in range(-4, 5)}
         N = [[0.0] * EN_GOL for _ in range(EN_GOL)]
         for i in range(EN_GOL):
             for j in range(EN_GOL):
