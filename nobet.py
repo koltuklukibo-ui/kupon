@@ -350,6 +350,7 @@ def firsat_isle(durum, satirlar, simdi, ts):
 # uyarıları 6 bahiste 1 tuttu, 600 TL'ye 336 döndü: telefona gitmez, yalnız kaydedilir. 5 oranlı fırsat kuponları 11'de 4 (1.100 → 1.996), ama
 # kârın hepsi 26 Aralık'tan: karne eksiye düşerse telefona gitmesi kendiliğinden durur, artıya geçince yeniden başlar
 DEGER_TELEFON = False
+MAC_ONU_TELEFON = False  # 27.12 10:47, kullanıcı ikinci kez: "maç önü bildirim atmasın": fırsat kuponu da telefona gitmez; sayfada ve karnede kalır
 
 
 def firsat_karda(liste, tur_="5", son=20):
@@ -382,9 +383,9 @@ def _firsat_tur(durum, liste, satirlar, simdi, t0, tur_, alt_, ust_, esik_, gunl
             or (bugun and p < bugun[-1]["p"] + 0.01 and {b["i"] for b in bugun[-1]["b"]} & {x[4].get("i") for x in c}):
         return
     karda, n_k, t_k, don_k = firsat_karda(liste)
-    konu = os.environ.get("NTFY_KONU", "").strip() if u.ANLIK_BILDIRIM and tur_ == "5" and karda else ""  # 3 oranlısı yalnız sayfada (kullanıcı isteği)
+    konu = os.environ.get("NTFY_KONU", "").strip() if MAC_ONU_TELEFON and u.ANLIK_BILDIRIM and tur_ == "5" and karda else ""  # 3 oranlısı yalnız sayfada (kullanıcı isteği)
     if tur_ == "5":
-        print(f"Maç önü bildirimi {'açık' if karda else 'kapalı (karne ekside)'}: son {n_k} fırsat kuponu, {t_k} tuttu, 100 TL'den {don_k:.0f}")
+        print(f"Maç önü bildirimi {'kapalı (kullanıcı isteği)' if not MAC_ONU_TELEFON else 'açık' if karda else 'kapalı (karne ekside)'}: son {n_k} fırsat kuponu, {t_k} tuttu, 100 TL'den {don_k:.0f}")
     if konu:
         try:
             u.bildirim_gonder(konu, f"Fırsat kuponu: oran {o:.2f}, tutma %{100 * p:.0f}",
