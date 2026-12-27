@@ -1,33 +1,25 @@
-"""Kuru deneme (yalnız okur): ESPN'in canlı skor listesinde şut/korner var mı, İddaa'nın canlı maçlarının kaçıyla eşleşiyor."""
-import difflib, json, os, sys, tempfile, time
+"""Kuru deneme (yalnız okur): yeni canlı kural gerçek maçlarda. Bildirim göndermez, gerçek kaydı değiştirmez."""
+import json, os, sys, tempfile, time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
+eski = Path.home() / "KuponCanli"
 os.environ["CANLI_KLASOR"] = tempfile.mkdtemp()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import canli as c  # noqa: E402
-u = c.u
-gun = datetime.now(c.TR).strftime("%Y%m%d")
-for yol in (f"all/scoreboard?dates={gun}&limit=900", "all/scoreboard?limit=900"):
-    try:
-        t = time.time()
-        d = c.al(f"https://site.api.espn.com/apis/site/v2/sports/soccer/{yol}")
-        ev = d.get("events") or []
-        can = [e for e in ev if ((e.get("status") or {}).get("type") or {}).get("state") == "in"]
-        ist = [e for e in can if any(x.get("statistics") for x in (e["competitions"][0].get("competitors") or []))]
-        print(yol, "maç", len(ev), "oynanan", len(can), "istatistikli", len(ist), round(time.time() - t, 1), "sn")
-        for e in ist[:3]:
-            print("  ", e["name"], e["status"].get("displayClock"), [(x["homeAway"], x["score"], {s["name"]: s.get("displayValue") for s in x["statistics"]}) for x in e["competitions"][0]["competitors"]])
-        print("   istatistiksiz örnek:", [(e["name"], (e.get("season") or {}).get("slug")) for e in can if e not in ist][:8])
-        L = c.canli_liste({})
-        n = 0
-        for x in L:
-            sk = c.skor_oku(x.get("sc"))
-            en = max(((min(difflib.SequenceMatcher(None, u.ad_anahtari(x["hn"]), u.ad_anahtari(y[0]["team"]["displayName"])).ratio(),
-                       difflib.SequenceMatcher(None, u.ad_anahtari(x["an"]), u.ad_anahtari(y[1]["team"]["displayName"])).ratio()), e)
-                      for e in can for y in [sorted(e["competitions"][0]["competitors"], key=lambda z: z["homeAway"] != "home")]), key=lambda z: z[0], default=(0, None))
-            n += en[0] >= .6
-            print("   ", x["hn"], "-", x["an"], sk and sk[:3], "→", round(en[0], 2), en[1] and en[1]["name"], "ist" if en[1] in ist else "-")
-        print("eşleşen", n, "/", len(L))
-        break
-    except Exception as h:
-        print(yol, type(h).__name__, str(h)[:200])
+oku = lambda ad: json.loads((eski / ad).read_text(encoding="utf-8"))
+d = {k: v for k, v in oku("canli.json").items() if k in ("on", "dusuk", "esik_ogren", "olcum_karne")}
+d["_olcum"], d["_defter"] = oku("olcum.json"), oku("defter.json")
+print("öğrenme", c.dusuk_ogren(d), d["dusuk"]["esik"], d["dusuk"]["dilim"], d["dusuk"]["sut"])
+for n in range(4):
+    b = time.time()
+    m = c.dongu(d, datetime.now(c.TR), "")
+    print("tur", n + 1, "maç", m, round(time.time() - b, 1), "sn |", {k: v for k, v in d["_sayac"].items() if v})
+    if n == 0:
+        for e in c.canli_liste(d["on"]):
+            sk = c.skor_oku(e.get("sc"))
+            i = sk and c.mac_sutu(e, sk[0], sk[1], c._ESPN["v"])
+            if i:
+                print("   ", e["hn"], "-", e["an"], sk[:3], "şut", i["sut"], "isabet", i["isabet"], "ad", i["ad"])
+    time.sleep(40)
+print("bu denemede öneri", len(d.get("oneriler", [])), "| şutlu ölçüm", sum(bool(x.get("su")) for m in d["_olcum"].values() for x in m["s"]))
