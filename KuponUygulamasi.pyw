@@ -12194,6 +12194,20 @@ def mac_sayfalari(havuz, detay):
     return "".join(sablon), harita
 
 
+def ogrenilen_html(v):
+    """27.12: canlı nöbetin ölçümden öğrendiği eşikler (canli.esik_ogren): hangi oran dilimi telefona açık, hangi kayıtla."""
+    if not v:
+        return ""
+    satir = []
+    for k_, x in v.items():
+        alt_, ust_ = (float(y) for y in k_.split("-"))
+        kayit = f"{x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']:.1f} bekliyordu, 100 TL'den {x['don']} TL" if x.get("mac") else "henüz kayıt yok"
+        satir.append(f"<li><b>{alt_:.2f}-{ust_:.2f} oran:</b> " + (f"açık, hesap × oran en az {x['esik']:.2f}" if x.get("esik") else "kapalı, kayıt yeterli değil")
+                     + f" <small>({kayit})</small></li>")
+    return ("<div class='karne'><p><b>Öğrenilen kurallar</b></p><ul>" + "".join(satir) + "</ul><p><small>Her maçtan yalnız ilk uygun an sayılır; kırmızı kart "
+            "bilgisi olmayan maçlar ve ilk 20 dakika hariç. Kayıt kötüleşirse dilim kendiliğinden kapanır. Az maçlık kayıt şansa da bağlı olabilir.</small></p></div>")
+
+
 def canli_html(simdi):
     """Canlı nöbetin (canli.py, GitHub'da maç saatlerinde dakikada bir) bugünkü önerileri ve canlı karne."""
     e = html.escape
@@ -12277,8 +12291,8 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. 3.00 ve üstü oranlar "
-            "“yüksek oran” sayılır, daha sıkı eşikle önerilir. <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
+            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
             + (f"<h3 class='ms-h'>Telefona gönderilen son {len(son5_)} öneri</h3><ul class='ms-liste'>{satir_(son5_)}</ul>" if son5_ else "<p>Telefona gönderilen canlı öneri henüz yok.</p>")
@@ -12299,6 +12313,7 @@ def canli_html(simdi):
             + bes_ + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
+            + ogrenilen_html(d.get("esik_ogren") or {})
             + canli_olcum_html(d.get("olcum_karne") or {})
             + mac_defteri_html()
             + "</section>")
@@ -19934,7 +19949,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270631"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270641"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
