@@ -9798,7 +9798,7 @@ def kupon_listesi(havuz, detay=None):
         takilan_ = Counter()
 
         def temiz_(m, s):
-            if gerekcesiz_bahis(detay, m, s) or senaryo_karsiti(detay, m, s):
+            if gerekcesiz_bahis(detay, m, s) or senaryo_karsiti(detay, m, s) or kotu_fiyat(m, s):  # 27.12: ihtimal tavanından sonra fiyat yeniden bakılır
                 return False
             try:
                 c_, u_ = mantik_kontrolu(detay, m, s)
@@ -19874,7 +19874,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270549"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270552"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
