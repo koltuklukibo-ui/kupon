@@ -8434,6 +8434,9 @@ def sade_gerekce(detay, m, s):
                      f"{n2} maçın {k2}'{_bulunma(k2)} oldu.")
     o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
     k = round(10 * s[2])
+    if korner_firsati(s):
+        madde = madde[:1] + [f"Bizim korner hesabımız %{100 * s[8]:.0f}, İddaa'nın oranı %{100 * s[9]:.0f} diyor. Hesabımız korner bahislerinde "
+                             "şimdiye dek İddaa'dan isabetli çıktı ama henüz az maç var."]
     madde.append(f"Tutma ihtimali %{100 * s[2]:.0f}: 10 maçın yaklaşık {k}'{_bulunma(k)} tutar (oran {o:.2f}).")
     return madde[:3]
 
@@ -8726,8 +8729,8 @@ def tablo(baslik, kupon, detay):
                   + (" Ana kuponla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if PL_DURUM["ortak"] else "")
                   + "</small></p>") + siklik
     if baslik == KOMB_BASLIK:
-        siklik = (f"<p class='fis-not'><small>Yalnız bilinen bahisler: taraf, alt/üst, karşılıklı gol, takım golü. Her bacak ayrı maçtan, tek başına en az "
-                  f"%53 tutuyor ve hepsi aynı tür değil. {len(sec)} maçın hepsi tutmalı: yaklaşık <b>{1 / p:.0f} denemede 1</b>."
+        siklik = (f"<p class='fis-not'><small>Yalnız bilinen bahisler: taraf, alt/üst, karşılıklı gol, takım golü, en çok bir korner. Her bacak ayrı maçtan "
+                  f"ve hepsi aynı tür değil. {len(sec)} maçın hepsi tutmalı: yaklaşık <b>{1 / p:.0f} denemede 1</b>."
                   + (" Öbür kuponlarla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if KOMB_NOT.get("ortak") else "")
                   + " Gün içinde bu kupon korunur; bacak ancak oranı bozulursa ya da kontrolden geçemezse değişir."
                   + (f" <b>Değişen:</b> {e('; '.join(KOMB_NOT['cikan']))} çıkarıldı." if KOMB_NOT.get("cikan") else "")
@@ -9714,7 +9717,7 @@ def ihtimal_duzelt(havuz, detay, sessiz=False):
     kirp = [0]
 
     def _t(s):
-        if s[7] or len(s) <= 9 or not s[9] or s[2] <= s[9] + 0.01:
+        if s[7] or len(s) <= 9 or not s[9] or s[2] <= s[9] + 0.01 or s[3] in MODEL_KANIT:  # kendi karnesiyle kanıtlanan tür serbest
             return s
         kirp[0] += 1
         p2 = s[9] + 0.01
@@ -10135,14 +10138,26 @@ GUN_BILINEN = re.compile(r"Maç sonucu [12]|Çifte şans (1X|X2|12)|[1-4]\.5 (Al
 BILINEN_BAHIS = re.compile(r"Maç sonucu [1X2]( ve (Karşılıklı gol (Var|Yok)|[1-4]\.5 (Alt|Üst)))?|Çifte şans (1X|X2|12)( ve [1-4]\.5 (Alt|Üst))?|[0-6]\.5 (Alt|Üst)|"
                            r"Karşılıklı gol (Var|Yok)( ve 2\.5 (Alt|Üst))?|(Ev sahibi|Deplasman) [0-3]\.5 (Alt|Üst)|İlk yarı sonucu [1X2]|İlk yarı Çifte şans (1X|X2|12)|"
                            r"İlk yarı [0-2]\.5 (Alt|Üst)|İlk yarı (Ev sahibi|Deplasman) 0\.5 Üst|İlk yarı Karşılıklı gol (Var|Yok)|İlk yarı/Maç sonucu [1X2]/[1X2]|"
-                           r"Handikap \(0:1\) 1|Handikap \(1:0\) 2|(Korner|Toplam kart|Sarı kart) \d+\.5 (Alt|Üst)|İlk yarı korner \d\.5 (Alt|Üst)")
+                           r"Handikap \(0:1\) 1|Handikap \(1:0\) 2|(Korner|Toplam kart|Sarı kart) \d+\.5 (Alt|Üst)|İlk yarı korner \d\.5 (Alt|Üst)|"
+                           r"(K|İlk yarı k)im daha çok korner kullanır [12]")
+# 27.12 (kullanıcı: "hakeme göre kart, korner bahislerine baktın mı, belki daha avantajlıdır"): sonuçlanan 23 maçta korner hesabımızın İddaa'dan
+# 4+ puan yüksek bulduğu 117 bahis İddaa'nın dediğinden 16.6 puan sık tuttu (maç bazında z +2.7), 100 TL'den 113; az maç ama tek olumlu iz bu.
+# Aynı fiyata, daha iyi bilgiyle: kombineye en çok bir korner bahsi girebilir. Kart giremez: kart bacaklarının 20'sinden 10'u tuttu (13.2 beklenirken)
+KOMB_KORNER = re.compile(r"(K|İlk yarı k)im daha çok korner kullanır [12]|(İlk yarı k|K)orner \d+\.5 (Alt|Üst)")
+
+
+def korner_firsati(x):
+    """Korner bahsinde kendi hesabımızla İddaa'nın ortalaması; hesabımız en az 4 puan yüksekse. Yoksa None."""
+    if x[3] != "korner" or len(x) <= 9 or not x[8] or not x[9] or x[8] - x[9] < 0.04 or not KOMB_KORNER.fullmatch(x[0]):
+        return None
+    return (x[8] + x[9]) / 2
 KOMB_TANIDIK = BUYUK + ("E1", "SC0", "N1", "P1", "B1", "G1", "T2", "E2", "D2", "I2", "E3")
 KOMB_NOT = {}
 KOMB_ONCE = [None]  # bugün daha önce yayımlanan kombine (komb_oku)
 
 
 def _komb_tur(ad):
-    return ("karşılıklı gol" if ad.startswith("Karşılıklı") else "ilk yarı" if ad.startswith("İlk yarı") else
+    return ("korner" if "korner" in ad.lower() else "karşılıklı gol" if ad.startswith("Karşılıklı") else "ilk yarı" if ad.startswith("İlk yarı") else
             "takım golü" if ad.startswith(("Ev sahibi", "Deplasman")) else "taraf" if ad.startswith(("Maç sonucu", "Çifte")) else
             "üst" if ad.endswith("Üst") else "alt")
 
@@ -10220,11 +10235,12 @@ def gunun_kombinesi(havuzlar, detay, once=None):
             n_ = mac_no(m)
             for x in sec:
                 if (n_, x[0]) in eski_:  # yayımlanmış bacak: küçük oran oynamaları kuponu değiştirmez
-                    if 1.20 <= x[1] <= 2.4 and x[2] >= 0.50 and x[2] * x[1] >= 0.80 and (n_, x[0]) not in HAREKET_KOTU and iddaa_mbs(m, x) <= 4 and not any(
+                    if 1.20 <= x[1] <= 2.4 and (korner_firsati(x) or x[2]) >= 0.50 and x[2] * x[1] >= 0.80 and (n_, x[0]) not in HAREKET_KOTU and iddaa_mbs(m, x) <= 4 and not any(
                             b_ != x[0] and celisir(detay, m, x[0], b_) for b_ in secili.get(n_, ())) and all(z[3] != n_ for z in kalan):
                         kalan.append((math.log(x[2]), x[2], x[1], n_, _komb_tur(x[0]), sum(not ok for _, ok in guven_sinyalleri(detay, m, x)), m, x))
                     continue
-                if (not GUN_BILINEN.fullmatch(x[0]) or not 1.30 <= x[1] <= 2.0 or x[2] < 0.53 or x[7] or x[2] * x[1] < 0.84
+                kf_ = korner_firsati(x)  # korner: puanlamada hesabımızla İddaa'nın ortalaması; sayfada temkinli olan yazar
+                if ((not kf_ and not GUN_BILINEN.fullmatch(x[0])) or not 1.30 <= x[1] <= 2.0 or (kf_ or x[2]) < 0.53 or x[2] < 0.48 or x[7] or x[2] * x[1] < 0.84
                         or iddaa_mbs(m, x) > 4 or (n_, x[0]) in HAREKET_KOTU or m["Div"] in AVRUPA):
                     continue
                 if any(b_ != x[0] and celisir(detay, m, x[0], b_) for b_ in secili.get(n_, ())):
@@ -10237,7 +10253,7 @@ def gunun_kombinesi(havuzlar, detay, once=None):
                 if arti < 1 or eksi > 2:
                     continue
                 pay = 0.05 if m["Div"] in BUYUK else 0.02 if m["Div"] in KOMB_TANIDIK else 0.0
-                aday.append((math.log(x[2]) + pay - 0.015 * eksi - cesit_ceza(x) / 2, x[2], x[1], n_, _komb_tur(x[0]), eksi, m, x))
+                aday.append((math.log(kf_ or x[2]) + pay - 0.015 * eksi - cesit_ceza(x) / 2, x[2], x[1], n_, _komb_tur(x[0]), eksi, m, x))
     aday.sort(key=lambda z: -(z[0] + math.log(z[2])))
     en = None
     if once:
@@ -10263,7 +10279,7 @@ def gunun_kombinesi(havuzlar, detay, once=None):
                 if en and puan_ <= en[0] or len({z[3] for z in c}) < n:
                     continue
                 t_ = Counter(z[4] for z in c)
-                if t_["karşılıklı gol"] > 1 or max(t_.values()) > 2 or len(t_) < 3 or max(Counter(z[7][0] for z in c if z[4] != "taraf").values(), default=0) > 1:
+                if t_["karşılıklı gol"] > 1 or t_["korner"] > 1 or max(t_.values()) > 2 or len(t_) < 3 or max(Counter(z[7][0] for z in c if z[4] != "taraf").values(), default=0) > 1:
                     continue
                 en = (puan_, o, c)
         if en:
@@ -19843,7 +19859,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270511"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270530"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
