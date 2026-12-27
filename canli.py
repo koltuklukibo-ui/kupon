@@ -2073,9 +2073,11 @@ def dongu(durum, simdi, konu):
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if dk >= 8 and kart_var and not zayif_ and not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
                 aday5.append((g, p, od, ipi, e, m, n, (h, a, dk)))
-            if dk < (ORTA_DAKIKA if 1.66 <= od < 3 else ILK_DAKIKA):
+            if dk < (ORTA_DAKIKA if 1.60 <= od < 3 else ILK_DAKIKA):
                 continue
             des_, kar_ = uyum(yrm.get("isaret") or {}, sayilan_isaretler(durum))
+            # "bariz" orta oran: maçın verisi karşı değil, maçın yorumu (kadro, değişiklik, şut) da yalnız aleyhte konuşmuyor
+            orta_ok = orta_acik_mi(durum, orta_aile(st, n, od, p_ham, ipi, h, a)) and not yrm["ters"] and not kar_ and bool(yrm["arti"] or not yrm["eksi"])
             if yuksek and kar_ > des_:  # verisi olmayan maçta hesap yeter: yüksek oranın kaydı öyle oluştu (düzeltilmiş kayıt: 43 öneride 9, 100 TL'den 151)
                 sayac["yüksek oran, veriler ters yönde"] += 1
                 red("maçın verileri bahsin tersini gösteriyor")
@@ -2090,7 +2092,7 @@ def dongu(durum, simdi, konu):
                     red("fark yeterli değil")
                     continue
                 g = p_ham * od
-            elif dus_:
+            elif dus_ and not (orta_ok and des_ < 1):
                 if des_ < 1 or kar_:
                     # 27.12 (kullanıcı): düşük oranda yalnız oran farkına dayanan öneri yok; sayılan verilerden en az biri bahisten yana olacak, hiçbiri
                     # tersini söylemeyecek
@@ -2101,9 +2103,8 @@ def dongu(durum, simdi, konu):
                     continue  # düşük oranda maç başına tek öneri
                 g = p_ham * od  # açık düşük oran ailesi
                 dusuk_acik.add((kid, str(st), str(sov), str(n)))
-            elif orta_acik_mi(durum, orta_aile(st, n, od, p_ham, ipi, h, a)) and not yrm["ters"] and not kar_ and (yrm["arti"] or not yrm["eksi"]):
-                # "bariz": maçın yorumu (kadro, değişiklik, şut) yalnız aleyhte konuşuyorsa gitmez
-                g = p_ham * od
+            elif orta_ok:
+                g, p = p_ham * od, p_ham  # bu grupta hesabın kendisi tutarlı: 48 maçta hesap %56, tutan %58
                 orta_acik[(kid, str(st), str(sov), str(n))] = ORTA[orta_aile(st, n, od, p_ham, ipi, h, a)] if kart_var else ORTA_KARTSIZ
             elif g < ESIK or not (0.03 <= p - ipi <= FARK_UST):
                 red("maçın verileri bahsin tersini gösteriyor" if kar_ or yrm["eksi"] and not yrm["arti"] else "fark yeterli değil")
@@ -2138,6 +2139,10 @@ def dongu(durum, simdi, konu):
                 and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
             sayac["aynı maçta aynı fikir"] += 1
             continue
+        if orta_acik.get((kid, str(m.get("st")), str(m.get("sov")), str(n))) == ORTA["gelir"]:
+            if (kid, "gelir") in fikirler or any(str(o.get("canli")) == kid and o.get("orta") == ORTA["gelir"] for o in durum.get("oneriler", [])):
+                continue  # maç başına bir kez: karnesi de öyle ölçüldü
+            fikirler.add((kid, "gelir"))
         if (kid, fk_) in fikirler or any(str(o.get("canli")) == kid and o.get("sonuc") is not True and o.get("oran", 0) >= 3.0 and od >= 3.0
                                          and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
             sayac["aynı maçta aynı fikir"] += 1
@@ -2175,8 +2180,10 @@ def dongu(durum, simdi, konu):
                 "Yaklaşık başa baş: 10'da 3-4'ü yatar, yüksek girme."
         if orta_:
             x_ = (durum.get("turler") or {}).get(orta_) or {}
+            if orta_ == ORTA["gelir"]:
+                metin += f"\nSistem bunu tutar görüyor (%{100 * p:.0f}). {od:.2f} oranda başa baş için %{100 / od:.0f} tutmalı."
             metin += ("\nBu maçta kırmızı kart bilgisi yok: girmeden önce takımların kaç kişi olduğuna bak." if orta_ == ORTA_KARTSIZ else "") + f"\nOrta oran: tutarsa 100 TL'den {100 * od:.0f} TL döner." + (
-                f" Bu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu (İddaa {x_['iddaa']:.0f} bekliyordu); az maç, garanti değil." if x_.get("mac") else "")
+                f" Bu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu (İddaa {x_['iddaa']:.0f} bekliyordu), 100 TL'den {x_['don']} TL döndü; garanti değil." if x_.get("mac") else "")
         if od >= 3.0:
             metin += f"\nYüksek oran: tutarsa 100 TL'den {100 * od:.0f} TL döner."
             o_ = next((v_ for k_, v_ in (durum.get("esik_ogren") or {}).items() if float(k_.split("-")[0]) <= od < float(k_.split("-")[1])), None)
@@ -2357,17 +2364,19 @@ def ek_sonuclandir(m_):
             o[6:] = [r]
 
 
-ORTA = {"hesap": "orta oran: ihtimaline göre iyi para veren", "önde": "orta oran: öndeki takım"}
+ORTA = {"gelir": "orta oran: sistemin gelir dediği (1.60+, en az %54)", "hesap": "orta oran: ihtimaline göre iyi para veren", "önde": "orta oran: öndeki takım"}
 ORTA_KARTSIZ = "orta oran: kırmızı kart bilgisi olmayan maç"  # 27.12: 11 maçta 5 tuttu, 107; 3.00 üstü aynı maçlarda 18'de 2 (41): yüksek oran kapalı kalır
 
 
 def orta_aile(st, n, od, p, q, h, a):
-    """1.66-2.99 oranlı bahis hangi kuralla yüksek oran bildirimine girer (27.12, kullanıcı: "Chelsea örneği gibi bariz olanları da yüksek oranlıya
+    """1.60-2.99 oranlı bahis hangi kuralla yüksek oran bildirimine girer (27.12, kullanıcı: "Chelsea örneği gibi bariz olanları da yüksek oranlıya
     atsın"). "hesap": hesap x oran >= 1.00 (kayıtta 23 maçta 12 tuttu, İddaa 8.3 bekliyordu, 100 TL'den 116); "önde": öndeki takımın lehine ve hesap x
     oran >= 0.93 (9 maçta 6, İddaa 3.2, 153; 27.12'de Chelsea 0-1 öndeyken "maçın kalanını Chelsea kazanır" 1.82 böyleydi, 1-3 bitti). Az maç:
     karnesi tutulur, 15 maçtan sonra bozuksa kapanır (orta_acik_mi)."""
-    if not 1.66 <= od <= 2.99 or not 0.02 <= p - q <= FARK_UST:
+    if not 1.60 <= od <= 2.99 or not 0.02 <= p - q <= FARK_UST:
         return None
+    if p >= 0.54:  # 27.12 (kullanıcı): "sistem geleceğini düşünüyorsa ve oran 1.60 barajını karşılıyorsa ver". Kayıtta 46 maçta 27 tuttu, 100 TL'den 97;
+        return "gelir"  # sınır %50 olunca 132 maçta 66 (84), %52'de 97 maçta 50 (86)
     if p * od >= 1.0:
         return "hesap"
     yan = lehine(st, n)
