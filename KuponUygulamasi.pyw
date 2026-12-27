@@ -12704,7 +12704,7 @@ def dusuk_html(v, giden=""):
                      for k_, x_ in sorted((v.get("isaret") or {}).items(), key=lambda z_: z_[0] not in guclu_))
     return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>1.40-1.65 için ayrı kural, 1.60-2.99 için sistemin seçtiği sınırlar geçerli (yukarıda “Yeni izlenen bahislerin karnesi”).</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
             "kart, korner ve oranın yönü okunur. Veri varsa düşük oranda öneri ancak biri bahisten yanaysa ve hiçbiri karşı değilse gider; yüksek oranda karşıysa gitmez. Şut verisi bulunamayan maç bu yüzden elenmez. Korner "
-            "ve oran yönü şimdilik yalnız izlenir: tutan 8 yüksek oranlı önerinin 4'ünde tersini söylüyorlardı. Kayıtları kendini kanıtlarsa kendiliğinden sayılmaya başlar.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
+            "ve oran yönü ile tehlikeli atak sayısı (28.12'den beri, şut verilmeyen liglerde) şimdilik yalnız izlenir: korner ve oran yönü tutan 8 yüksek oranlı önerinin 4'ünde tersini söylüyordu. Kayıtları kendini kanıtlarsa kendiliğinden sayılmaya başlar.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
             + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
             + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
@@ -20553,7 +20553,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271826"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612272107"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -1016,7 +1016,7 @@ def yorum_kur(st, sov, n, ev, dep, b):
         v.append(((1 if abs(sd) >= 0.08 else 0.5) * (1 if sd > 0 else -1), yazi))
     v.sort(key=lambda x: -abs(x[0]))
     g_ = b.get("gidis")
-    return {"isaret": isaretler(st, n, b["skor"], b.get("lb"), b["dk"], ist and ist["sut"], b.get("korner"), g_ and [g_["ev"], g_["dep"]], b.get("sh"), b.get("bt"), b.get("kirmizi")),
+    return {"isaret": isaretler(st, n, b["skor"], b.get("lb"), b["dk"], ist and ist["sut"], b.get("korner"), g_ and [g_["ev"], g_["dep"]], b.get("sh"), b.get("bt"), b.get("kirmizi"), b.get("atak")),
             "sut": sd, "arti": [y for w, y in v if w > 0], "eksi": [y for w, y in v if w < 0], "puan": sum(w for w, _ in v), "ters": ters}
 
 
@@ -1420,7 +1420,7 @@ def dusuk_ogren(durum):
                 b_ = "düşük" if DUSUK[0] <= o[3] <= DUSUK[1] and o[5] * o[3] >= 0.86 else "yüksek" if 3 <= o[3] <= 12 and o[5] * o[3] >= 1.0 else None
                 if not b_ or len(o) < 7 or o[6] not in (0, 1):
                     continue
-                for k_, yon_ in isaretler(o[0], o[2], (x["h"], x["a"]), x.get("lb"), x["dk"], x.get("su"), ko_, x.get("gd"), x.get("b10"), x.get("bt"), say_("r")).items():
+                for k_, yon_ in isaretler(o[0], o[2], (x["h"], x["a"]), x.get("lb"), x["dk"], x.get("su"), ko_, x.get("gd"), x.get("b10"), x.get("bt"), say_("r"), x.get("at")).items():
                     if (k_, yon_) in gor:
                         continue
                     gor.add((k_, yon_))
@@ -1702,18 +1702,33 @@ def bsd_canli():
 
 
 def bsd_istatistik(x):
-    """Eşleşen BSD maçının sayıları, espn_canli ile aynı biçimde (3 dakikada bir okunur); şut sayısı vermiyorsa None."""
+    """Eşleşen BSD maçının sayıları (3 dakikada bir okunur). Şut veren maçta espn_canli ile aynı biçimde. 28.12 denemesi: Fas ve Portekiz 2. Lig'de maç
+    oynanırken şut, korner boş (null) geliyor, tehlikeli atak geliyor; o zaman "sut" None kalır. "atak": tehlikeli ataklar (ev, dep); "kart": [ev sarı,
+    dep sarı, ev kırmızı, dep kırmızı], kaynağın kart verdiği belli değilse None (boş, sıfır sayılmaz)."""
     t_, v = _BSD["ist"].get(x["id"], (0, None))
     if time.time() - t_ >= 170:
         try:
             s_ = (bsd_al(f"/events/{x['id']}/stats/") or {}).get("stats") or {}
-            sayi_ = lambda k: [int(float((s_.get(y_) or {}).get(k) or 0)) for y_ in ("home", "away")]
-            v = {"sut": sayi_("total_shots"), "isabet": sayi_("shots_on_target"), "korner": sayi_("corner_kicks"), "top": sayi_("ball_possession"),
-                 "kart": sayi_("yellow_cards") + sayi_("red_cards"), "kaynak": "BSD"} if s_ else None
+
+            def sayi_(k):
+                z = [(s_.get(y_) or {}).get(k) for y_ in ("home", "away")]
+                z = [q.get("value") if isinstance(q, dict) else q for q in z]
+                return None if None in z else [int(float(q)) for q in z]
+            sut, kart = sayi_("total_shots"), None
+            sari, kirmizi = sayi_("yellow_cards"), sayi_("red_cards")
+            if sari and kirmizi:
+                kart = sari + kirmizi
+            elif s_:
+                o_ = [z for z in (bsd_al(f"/events/{x['id']}/incidents/") or {}).get("incidents") or [] if z.get("type") == "card"]
+                if o_:  # en az bir kart yazılmışsa bu ligde kart veriyor demektir
+                    say_ = lambda ev, kir: sum(1 for z in o_ if bool(z.get("is_home")) == ev and (str(z.get("card_type")) != "yellow") == kir)
+                    kart = [say_(True, False), say_(False, False), say_(True, True), say_(False, True)]
+            v = {"sut": sut if sut and sum(sut) else None, "isabet": sayi_("shots_on_target"), "korner": sayi_("corner_kicks"),
+                 "top": sayi_("ball_possession"), "kart": kart, "atak": sayi_("dangerous_attack"), "kaynak": "BSD"} if s_ else None
         except Exception:
             pass
         _BSD["ist"][x["id"]] = (time.time(), v)
-    return {**v, "ad": x["ad"], "skor": x["skor"]} if v and sum(v["sut"]) else None
+    return {**v, "ad": x["ad"], "skor": x["skor"]} if v and (v["sut"] or v["kart"] or v["atak"]) else None
 
 
 def tamamla_sc(sc, ist):
@@ -1722,8 +1737,8 @@ def tamamla_sc(sc, ist):
         return sc
     sc = {**sc, "ht": dict(sc.get("ht") or {}), "at": dict(sc.get("at") or {})}
     bos = lambda k: any(sc[y_].get(k) is None for y_ in ("ht", "at")) or not int(sc["ht"][k]) + int(sc["at"][k])
-    for k, v in (("co", ist["korner"]), ("yc", ist["kart"][:2]), ("rc", ist["kart"][2:])):
-        if bos(k) and (sum(v) or sc["ht"].get(k) is None):
+    for k, v in (("co", ist["korner"]), ("yc", ist["kart"] and ist["kart"][:2]), ("rc", ist["kart"] and ist["kart"][2:])):
+        if v and bos(k) and (sum(v) or sc["ht"].get(k) is None):
             sc["ht"][k], sc["at"][k] = v
     return sc
 
@@ -1776,7 +1791,7 @@ KORNER_ORT = 2.2  # takım başına ilk yarı ortalama korneri
 GUCLU_ISARET = ("şut", "baskı", "kırmızı kart")
 
 
-def isaretler(st, n, skor, lb, dk, sut=None, korner=None, gd=None, sh=None, bt=None, kirmizi=None):
+def isaretler(st, n, skor, lb, dk, sut=None, korner=None, gd=None, sh=None, bt=None, kirmizi=None, atak=None):
     """Maçın verileri bu bahis için ne diyor: {"şut": +1/-1, "korner": .., "oran yönü": .., "baskı": .., "kırmızı kart": ..}; kararsız olan yazılmaz.
     27.12 (kullanıcı: "tüm maçlardaki verileri incelesin, verileri uyuştuğunda atsın"). Korner ve kart İddaa'dan, küçük liglerde de var."""
     v, yan = {}, lehine(st, n)
@@ -1797,6 +1812,10 @@ def isaretler(st, n, skor, lb, dk, sut=None, korner=None, gd=None, sh=None, bt=N
               + ([(bt if yan == 0 else 1 - bt) - lb[yan] / sum(lb)] if bt is not None and lb else [])]
         if sum(b_):
             v["baskı"] = 1 if sum(b_) > 0 else -1
+        if atak and lb and sum(atak) >= 15:  # 28.12: BSD'nin tehlikeli atak sayısı; kaydı kendini kanıtlayana dek yalnız izlenir
+            f_ = atak[yan] / sum(atak) - lb[yan] / sum(lb)
+            if abs(f_) >= 0.10:
+                v["tehlikeli atak"] = 1 if f_ > 0 else -1
         if kirmizi and kirmizi[0] != kirmizi[1]:
             v["kırmızı kart"] = 1 if kirmizi[1 - yan] > kirmizi[yan] else -1
     return v
@@ -1907,23 +1926,32 @@ def dongu(durum, simdi, konu):
         dk = saat_duzelt(dk, son.get(kid), simdi)
         say("futbol", kid)
         ist_ = mac_sutu(e, h, a, espn_)
+        ek_ = atak_ = None  # ek_: şutu olmayan ama kartı ya da atağı bilinen maç
         if not ist_ and 5 <= dk <= 88:
             x_ = mac_sutu(e, h, a, bsd_canli())
-            ist_ = bsd_istatistik(x_) if x_ and "id" in x_ else None
-            sayac["şutu BSD'den"] += bool(ist_)
+            ek_ = bsd_istatistik(x_) if x_ and "id" in x_ else None
+            if ek_:
+                atak_ = ek_["atak"]
+                if ek_["sut"]:
+                    ist_ = {**ek_, **{k_: ek_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": ek_["kart"] or [0, 0, 0, 0]}
+                sayac["şutu BSD'den"] += bool(ist_)
+                sayac["atağı BSD'den"] += bool(atak_)
         if ist_:
             durum["_sutlar"][kid] = ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"] + ist_["kart"]
         try:
             mp_ = str(e.get("mpi") or "")
             b_ = on.get(mp_) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
-            defter_isle(defter, e, tamamla_sc(e.get("sc"), ist_), dk, simdi, beklenti(b_) if b_ else None)
+            defter_isle(defter, e, tamamla_sc(e.get("sc"), ek_ or ist_), dk, simdi, beklenti(b_) if b_ else None)
+            if atak_ and (not defter[kid].get("at") or dk - defter[kid]["at"][-1][0] >= 5):  # 5 dakikada bir: [dk, tehlikeli atak (ev, dep)]
+                defter[kid].setdefault("at", []).append([dk, *atak_])
             if ist_ and (not defter[kid].get("su") or dk - defter[kid]["su"][-1][0] >= 5):  # 5 dakikada bir: [dk, şut, isabet, korner, top (ev, dep)]
                 defter[kid].setdefault("su", []).append([dk, *durum["_sutlar"][kid]])
         except Exception as h_:
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
-        kart_espn = ist_ and any("rc" not in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
+        kart_dis = (ek_ or ist_ or {}).get("kart")  # ek_ kartı bilmiyorsa None: sıfır sayılmaz
+        kart_espn = kart_dis and any("rc" not in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
         if kart_espn:
-            kh, ka = ist_["kart"][2:]
+            kh, ka = kart_dis[2:]
         onceki = son.get(kid)
         son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or ""), kh, ka, durum_kodu if dk == sk[2] else 3]
         if onceki and len(onceki) > 7 and onceki[7] == 2 and durum_kodu in (3, 4) and simdi.timestamp() - onceki[3] < 360 and kid in durum.get("_olcum", {}):
@@ -1971,7 +1999,7 @@ def dongu(durum, simdi, konu):
         lh, la = lb
         kupa = u.kupa_mi(bilgi.get("lig") or "")
         kart_var = bool(kart_espn) or all("rc" in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
-        sayac["kartı ESPN'den"] += bool(kart_espn)
+        sayac["kartı dış kaynaktan"] += bool(kart_espn)
         lig_ = bilgi.get("lig") or ""
         try:
             kd = kadro_oku(kid, mp)
@@ -2011,7 +2039,7 @@ def dongu(durum, simdi, konu):
                     "ta": 1, **({"cg": 1} if cg else {}), "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
                     "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
                     "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None,
-                    **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {})})
+                    **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {}), **({"at": atak_} if atak_ else {})})
                 if e.get("_ek"):
                     ek_olc(durum, kid, e, dk, h, a, D, dagilim(lh, la, dk, h, a, kh, ka, kadro_carpani(kd, dk), 45) if durum_kodu == 2 and dk < 43 else None)
         except Exception as h_:
@@ -2053,7 +2081,7 @@ def dongu(durum, simdi, konu):
         say("bakilan", kid)
         if kupa and turlar_yaz(durum, f"kupa+|{kid}"):
             print(f"Kupa maçı değerlendiriliyor: {e.get('hn')} - {e.get('an')} ({lig_}); {kadro_yazisi(kd, e.get('hn'), e.get('an'))[:260]}")
-        baglam = {"kd": kd, "sh": sh, "bt": bt, "lb": lb, "gidis": gidis, "kirmizi": (kh, ka), "skor": (h, a), "dk": dk, "ist": ist_, "korner": ko_}
+        baglam = {"kd": kd, "sh": sh, "bt": bt, "lb": lb, "gidis": gidis, "kirmizi": (kh, ka), "atak": atak_, "skor": (h, a), "dk": dk, "ist": ist_, "korner": ko_}
         # son 10 dakikanın baskısı (etkisi arşivde ölçülemedi; en çok ±%10) ve maç defterindeki dakika profili
         c1, n1 = zaman_carpani(profil, ev_, dk, "at")
         c2, n2 = zaman_carpani(profil, dep_, dk, "ye")
