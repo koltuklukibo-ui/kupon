@@ -279,6 +279,13 @@ def genis_yaz(durum, satirlar, simdi, n_mac):
             for _, x1, x2 in dislayan_ciftler(satirlar, simdi)]
     except Exception as h:
         print(f"Dışlayan çift kurulamadı: {type(h).__name__}: {h}")
+    yerel = simdi.astimezone(u.TR)
+    if yerel.hour >= 10:  # 27.12 kullanıcı isteği: "sabitle". 10.00'dan sonra geniş havuz kuponları da gün boyu aynı kalır
+        kl = durum.get("genis_kilit") or {}
+        if kl.get("gun") != f"{yerel:%Y-%m-%d}" and any(gen["k"].values()):
+            kl = durum["genis_kilit"] = {"gun": f"{yerel:%Y-%m-%d}", "k": gen["k"]}
+        if kl.get("gun") == f"{yerel:%Y-%m-%d}":
+            gen["k"], gen["kilit"] = kl["k"], 1
     durum["genis"] = gen
     print("Geniş havuz: " + " | ".join(f"{k_} oran: " + ", ".join(f"%{100 * x['p']:.1f} ({x['oran']}, {len(x['b'])} maç)" for x in v)
                                          for k_, v in gen["k"].items()))
@@ -305,8 +312,8 @@ def firsat_sonuclandir(durum, t0):
         biten = {}
         for k, sc in (d.get("sc") or {}).items():
             ht, at = (sc or {}).get("ht") or {}, (sc or {}).get("at") or {}
-            if int((sc or {}).get("s") or 0) >= 6 and ht.get("c") is not None and at.get("c") is not None:
-                v = (int(ht["c"]), int(at["c"]),
+            if int((sc or {}).get("s") or 0) >= 6 and ht.get("c") is not None and at.get("c") is not None and not 0 < int((sc or {}).get("min") or 0) < 85:
+                v = (int(ht["c"] if ht.get("r") is None else ht["r"]), int(at["c"] if at.get("r") is None else at["r"]),
                      # İddaa korner tutmadığı maçlara 0-0 yazıyor (22.12): sayı değil, veri yok
                      (int(ht["co"]) + int(at["co"])) if ht.get("co") is not None and at.get("co") is not None and int(ht["co"]) + int(at["co"]) else None)
                 x = harita.get(str(k)) or {}

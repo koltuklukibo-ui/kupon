@@ -3899,6 +3899,13 @@ def genis_kupon_html(simdi, kayit=()):
                 bizde.setdefault(IDDAA_OLAY[mac_no(m)][0], set()).add(s[0])
     # 22.12: geniş havuz yalnız fiyata bakıyor; aynı sayfanın "oranı kötüye gidiyor, oynanmaz" dediği bahis burada önerilebiliyordu
     kotu_ = {(IDDAA_OLAY[mn_][0], ad_) for mn_, ad_ in HAREKET_KOTU if IDDAA_OLAY.get(mn_)}
+    kilit_ = bool(g.get("kilit"))  # oran nöbeti geniş havuzu da 10.00'dan sonra sabitler
+    if kilit_:
+        kotu_ = set()
+        for x_ in KUPON_KILIT.values():
+            for b in x_["sec"]:
+                if b.get("i"):
+                    bizde.setdefault(b["i"], set()).add(b["ad"])
     paket, paket_mac, paket_i = [], set(), []
     for ad_, k_ in kayit:  # sayfanın kendi 5 oranlı ana kuponu da paketin bir parçası olabilir
         if k_ and "Ana kupon" in ad_ and 4.8 <= k_[1] <= 7.5 and math.exp(k_[0]) >= 0.14 and not paket:
@@ -3907,12 +3914,13 @@ def genis_kupon_html(simdi, kayit=()):
             paket_i.append(set(paket_mac))
     kart, say = [], 0
     for tur_, baslik, en_cok in (("5", "Geniş havuz: 5 oranlı kombine", 3), ("3", "Geniş havuz: 2.5-3.5 oran", 2)):
-        v = [k for k in (g.get("k") or {}).get(tur_) or [] if all((b.get("bas") or 0) > simdi.timestamp() + 300
+        v = [k for k in (g.get("k") or {}).get(tur_) or [] if all((kilit_ or (b.get("bas") or 0) > simdi.timestamp() + 300)
              and (b.get("i") not in bizde or b["ad"] in bizde[b["i"]]) and (b.get("i"), b["ad"]) not in kotu_ for b in k["b"])]
         for i, k in enumerate(v[:en_cok]):
             say += 1
             p = k["p"]
-            if tur_ == "5" and not {b["i"] for b in k["b"]} & paket_mac:
+            basladi_ = any((b.get("bas") or 0) <= simdi.timestamp() + 300 for b in k["b"])
+            if tur_ == "5" and not basladi_ and not {b["i"] for b in k["b"]} & paket_mac:
                 paket.append((p, k["oran"], f"{baslik}{f' ({i + 1})' if i else ''}", [
                     f"{datetime.fromtimestamp(b['bas'], TR):%d.%m %H:%M} {b['mac']}: {b['ad']} · {b['oran']:.2f}"
                     + (f" · MBS {b['mbs']}" if (b.get("mbs") or 1) > 1 else "") for b in k["b"]]))
@@ -3929,6 +3937,7 @@ def genis_kupon_html(simdi, kayit=()):
                 f"<div class='fis-oran'><span>Toplam oran</span><b>{k['oran']:.2f}</b></div></div>"
                 f"<div class='fis-risk'><p>Kupon riski <b>{risk(p)}</b></p><div class='cubuk'><i class='{risk_sinifi(p)}' "
                 f"style='width:{100 * (1 - p):.0f}%'></i></div></div>"
+                + ("<p class='fis-not'><b>İlk maçı başladı.</b></p>" if basladi_ else "") +
                 f"<p class='fis-not'><small>Tutma ihtimali %{100 * p:.0f}; 100 TL'den ortalama {100 * p * k['oran']:.0f} TL döner. Aynı oranda "
                 f"sıradan {len(k['b'])} maçlık kupon %{100 * 0.82 ** len(k['b']) / k['oran']:.0f} tutar.</small></p><div class='delik'></div>"
                 f"<table class='bacaklar'><tr class='baslik'><th>Tarih</th><th>Maç</th><th>Tahmin</th><th>Oran</th><th>Risk</th></tr>"
@@ -8796,7 +8805,7 @@ def tablo(baslik, kupon, detay):
         siklik = (f"<p class='fis-not'><small>Yalnız bilinen bahisler: taraf, alt/üst, karşılıklı gol, takım golü, en çok bir korner. Her bacak ayrı maçtan "
                   f"ve hepsi aynı tür değil. {len(sec)} maçın hepsi tutmalı: yaklaşık <b>{1 / p:.0f} denemede 1</b>."
                   + (" Öbür kuponlarla ortak maçı var; ikisi birlikte yatabilir, <b>birini seç</b>." if KOMB_NOT.get("ortak") else "")
-                  + " Gün içinde bu kupon korunur; bacak ancak oranı bozulursa ya da kontrolden geçemezse değişir."
+                  + " Saat 10.00'dan sonra bacakları değişmez."
                   + (f" <b>Değişen:</b> {e('; '.join(KOMB_NOT['cikan']))} çıkarıldı." if KOMB_NOT.get("cikan") else "")
                   + (f" <b>Yayımlandıktan sonra çıkan uyarı:</b> {e(' | '.join(KOMB_NOT['uyari']))} Kupon değiştirilmedi, karar senin." if KOMB_NOT.get("uyari") else "")
                   + "</small></p>") + siklik
@@ -10679,8 +10688,135 @@ def alt_ust_tani(havuz, liste, bolum_adi, klasor):
         for t_, (n, w, e, r) in sonuc.items() if n))
 
 
+KUPON_KILIT = {}      # "bölüm · başlık" -> {"oran", "sec": [bacak], "sis": [bacak no]}: bugün 10.00'dan sonra yayımlanan kuponlar
+KUPON_KILIT_AN = [""]  # sabitlendiği saat
+KILIT_MAC = {}        # maç no -> (maç, seçenekler): süzgeçten önceki güncel havuz
+KUPON_HEPSI = []      # bu çalışmada kurulan bütün kuponlar (100+ dahil), kilitlenmek üzere
+SISTEM_HEPSI = {}
+
+
+def kupon_kilit_oku(simdi):
+    """27.12 kullanıcı isteği: "sabitle". Kombine gibi öbür kuponlar da 10.00'dan sonra değişmez; oynadığı kupon sayfada ve karnede aynı kalır."""
+    KUPON_KILIT.clear()
+    KUPON_KILIT_AN[0] = ""
+    if simdi.hour < 10:
+        return
+    try:
+        x = json.loads((veri_klasoru() / "kupon_kilit.json").read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if x.get("gun") == f"{simdi:%Y-%m-%d}" and x.get("k"):
+        KUPON_KILIT.update(x["k"])
+        KUPON_KILIT_AN[0] = x.get("an") or ""
+
+
+def kupon_kilit_yaz(simdi):
+    """10.00'dan sonraki ilk tam çalışmada kuponlar kilitlenir. İddaa oranları gelmediyse beklenir."""
+    if simdi.hour < 10 or KUPON_KILIT or not IDDAA or not any("100+" not in b for b, _ in KUPON_HEPSI):
+        return
+    v = {}
+    for b, k in KUPON_HEPSI:
+        v[b] = {"oran": round(k[1], 4), "sec": [
+            {"no": mac_no(m), "mac": f"{m['HomeTeam']} - {m['AwayTeam']}", "tarih": m["Date"], "saat": m.get("Time"), "bas": baslama_ms(m), "ad": s[0],
+             "oran": s[1], "p": round(s[2], 4), "f": int((mac_no(m), s[0]) in FIYATLI), "i": (IDDAA_OLAY.get(mac_no(m)) or (None,))[0],
+             "s": _json_uygun(list(s))} for m, s in k[2]]}
+        if b in SISTEM_HEPSI:
+            v[b]["sis"] = SISTEM_HEPSI[b]
+    (veri_klasoru() / "kupon_kilit.json").write_text(json.dumps({"gun": f"{simdi:%Y-%m-%d}", "an": f"{simdi:%H.%M}", "k": v}, ensure_ascii=False), encoding="utf-8")
+    print(f"Kuponlar sabitlendi ({simdi:%H.%M}): {len(v)} kupon, {sum(len(x['sec']) for x in v.values())} bacak")
+
+
+def kilit_secenek(detay, m, sec, b):
+    """Kilitli bacağın güncel hali (oran ve ihtimal bugünkü, bahis aynı)."""
+    n = b["no"]
+    s = next((x for x in sec if x[0] == b["ad"]), None) or next((x for x in detay.secenekler.get((m["Div"], m["HomeTeam"], m["AwayTeam"])) or [] if x[0] == b["ad"]), None)
+    s = tuple(s or b["s"])
+    oran = IDDAA.get((n, b["ad"]), (b["oran"],))[0]
+    if b.get("f"):
+        s = (s[0], oran, gercekci_p(s)) + tuple(s[3:])
+        FIYATLI.add((n, s[0]))
+    else:
+        s = (s[0], oran) + tuple(s[2:])
+        try:
+            s = tuple(ihtimal_duzelt([(m, [s])], detay, sessiz=True)[0][1][0])
+        except Exception:
+            pass
+    FIYATLI_ONAY.add((s[0], s[1], round(s[2], 6)))
+    return s
+
+
+def kilitli_metin(baslik, x, simdi):
+    """Maçlarından biri başlamış (ya da verisi gelmeyen) kilitli kupon: bacaklar, yayımlandığı oranlar ve belli olan sonuçlar."""
+    e = html.escape
+    try:
+        g = json.loads((veri_klasoru() / "gecmis.json").read_text(encoding="utf-8")).get(f"{simdi:%Y-%m-%d} | {baslik}") or {}
+    except Exception:
+        g = {}
+    son = {(b["ev"] + " - " + b["dep"], b["ad"]): b for b in g.get("maclar") or []}
+    satir, durum = [], []
+    for b in x["sec"]:
+        y = son.get((b["mac"], b["ad"])) or {}
+        r = y.get("sonuc")
+        durum.append(r)
+        satir.append(f"<li>{'✅' if r else '❌' if r is False else '▶' if b['bas'] <= simdi.timestamp() * 1000 else '⏳'} {e(b['saat'] or '')} {e(b['mac'])}: <b>{e(b['ad'])}</b> · "
+                     f"{b['oran']:.2f}" + (f" <small>({e(y['skor'])})</small>" if y.get("skor") else "") + "</li>")
+    hal = "tutmadı" if False in durum else "tuttu" if all(durum) else "başladı" if any(b["bas"] <= simdi.timestamp() * 1000 for b in x["sec"]) else "maç verisi şu an gelmedi"
+    return (f"<section class='fis'><div class='fis-ust'><div><h2>{e(baslik.split(' · ', 1)[-1])}</h2><p class='fis-alt'>{len(x['sec'])} maçlık kupon · {hal}</p></div>"
+            f"<div class='fis-oran'><span>Toplam oran</span><b>{x['oran']:.2f}</b></div></div><ul class='ms-liste'>{''.join(satir)}</ul>"
+            f"<p class='fis-not'><small>Saat {e(KUPON_KILIT_AN[0])} itibarıyla yayımlanan hali. ▶ başladı, ⏳ bekleniyor. Yeni kuponlar yarın kurulur.</small></p></section>")
+
+
+def kilitli_kuponlar(bolum_adi, detay, kayit, simdi):
+    """Bölümün kilitli kuponları: bacaklar aynı, oran ve ihtimal güncel. Kupon değişmez; zayıflayan bacak açıkça yazılır."""
+    parca, e = [], html.escape
+    for baslik, x in KUPON_KILIT.items():
+        if not baslik.startswith(bolum_adi + " · "):
+            continue
+        b_, sec, uyari = baslik.split(" · ", 1)[1], [], []
+        for b in x["sec"]:
+            SECILEN.setdefault((b["no"], b["tarih"]), []).append(b["ad"])
+            y = KILIT_MAC.get(b["no"])
+            if not y or b["bas"] <= simdi.timestamp() * 1000:
+                sec = None
+                break
+            s = kilit_secenek(detay, y[0], y[1], b)
+            sec.append((y[0], s))
+            if s[2] <= b["p"] - 0.04:
+                uyari.append(f"{b['mac']} {b['ad']}: tutma ihtimali %{100 * b['p']:.0f} → %{100 * s[2]:.0f}")
+            elif (b["no"], b["ad"]) not in IDDAA:
+                uyari.append(f"{b['mac']} {b['ad']}: şu an İddaa bülteninde görünmüyor")
+            else:
+                try:
+                    c_, u_ = mantik_kontrolu(detay, y[0], s)
+                    if c_ and u_ and re.search(r"Haber \(|ertelen|resmi ilk 11|Maça yakın keskin", u_[0]):
+                        uyari.append(f"{b['mac']} {b['ad']}: {u_[0][:220]}")
+                except Exception:
+                    pass
+        if sec is None:
+            for b in x["sec"]:
+                if b["ad"] not in SECILEN.setdefault((b["no"], b["tarih"]), []):
+                    SECILEN[(b["no"], b["tarih"])].append(b["ad"])
+            parca.append(kilitli_metin(baslik, x, simdi))
+            continue
+        k = (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
+        if "100+" not in b_:
+            kayit.append((baslik, k))
+        not_ = (f"<p class='fis-not'><small>🔒 Saat {e(KUPON_KILIT_AN[0])} itibarıyla sabit: bacakları gün içinde değişmez, oran ve ihtimal güncellenir (o andaki toplam {x['oran']:.2f})."
+                + (f" <b>Sonradan zayıflayan:</b> {e(' | '.join(uyari))} Karar senin." if uyari else "") + "</small></p>")
+        parca.append(tablo(b_, k, detay).replace("<div class='delik'></div>", not_ + "<div class='delik'></div>", 1))
+        if x.get("sis"):
+            try:
+                sis_ = sistem_kuponu([(KILIT_MAC[b["no"]][0], [kilit_secenek(detay, *KILIT_MAC[b["no"]], b)]) for b in x["sis"]])
+                if sis_:
+                    parca.append(sistem_html(sis_, detay, bool({mac_no(m) for m, _ in sis_[1]} & {b["no"] for b in x["sec"]})))
+            except Exception as h:
+                print(f"Kilitli sistem kuponu yazılamadı: {type(h).__name__}: {h}")
+    return "".join(parca)
+
+
 def kuponlar(havuz, detay, bolum_adi, kayit):
     liste = kupon_listesi(havuz, detay)
+    KUPON_HEPSI.extend((f"{bolum_adi} · {b}", k) for b, k in liste if k)
     try:
         alt_ust_tani(havuz, liste, bolum_adi, None if not ARG_KLASOR else ARG_KLASOR[0])
     except Exception as h:
@@ -10697,6 +10833,9 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
               f"%{100 * sis[3]:.0f}, beklenen dönüş {sis[4]:.0f}; düz {sis[7]}'lü %{100 * sis[8]:.0f}; bacaklar: "
               + ", ".join(f"{m['HomeTeam']}-{m['AwayTeam']} {s[0]} {s[1]:.2f} %{100 * s[2]:.0f}" for m, s in sis[1]))
         i_ = next((i for i, (b, _) in enumerate(liste) if b.startswith("Ana kupon")), len(parcalar) - 1)
+        if parcalar and liste[i_][1]:
+            SISTEM_HEPSI[f"{bolum_adi} · {liste[i_][0]}"] = [
+                {"no": mac_no(m), "ad": s[0], "oran": s[1], "p": round(s[2], 4), "f": int((mac_no(m), s[0]) in FIYATLI), "s": _json_uygun(list(s))} for m, s in sis[1]]
         parcalar.insert(i_ + 1, sistem_html(sis, detay, any(mac_no(m) in ana_mac for m, _ in sis[1])))
     return "".join(parcalar)
 
@@ -19756,12 +19895,23 @@ def calistir(a):
     govde, kayit, ozet = "", [], Counter()
     KARMA_HAVUZ.clear()
     TUR_SAYI.clear()
+    KUPON_HEPSI.clear()
+    SISTEM_HEPSI.clear()
+    KILIT_MAC.clear()
+    KILIT_MAC.update({mac_no(m_): (m_, sec_) for m_, sec_ in havuz})
+    if not a.klasor:
+        kupon_kilit_oku(simdi)
+    if KUPON_KILIT:
+        govde += "<h3>Bütün ligler</h3>" + kilitli_kuponlar("Bütün ligler", detay, kayit, simdi)
+        print(f"Kuponlar kilitli ({KUPON_KILIT_AN[0]}): {len(KUPON_KILIT)} kupon")
     for baslik, ligler in (("Süper Lig + 5 Büyük Lig", BUYUK), ("Avrupa Kupaları", AVRUPA), ("Diğer Ligler", None)):
         bolum = [x for x in havuz if (x[0]["Div"] in ligler if ligler else x[0]["Div"] not in BUYUK + AVRUPA)]
         ozet[baslik] = len(bolum)
         govde += f"<h3>{baslik}</h3>"
+        if KUPON_KILIT:
+            govde += kilitli_kuponlar(baslik, detay, kayit, simdi)
         if not bolum:
-            govde += "<p>Şu an bu bölümde kupon kurulacak maç yok.</p>"
+            govde += "" if any(b_.startswith(baslik + " · ") for b_ in KUPON_KILIT) else "<p>Şu an bu bölümde kupon kurulacak maç yok.</p>"
             continue
         KOMB_HAM.update({(mac_no(m_), s_[0]): (m_, s_) for m_, sec_ in bolum if mac_no(m_) in KOMB_KILIT for s_ in sec_ if s_[0] == KOMB_KILIT[mac_no(m_)]})
         bolum_k, sayac = mantik_suzgeci(bolum, detay)
@@ -19824,7 +19974,8 @@ def calistir(a):
                   "sürpriz kuponlarda kayıp çok daha yüksektir. <b>Ana kupon</b> 5-10 oran arasında en sık tutacak maç "
                   "sayısını kendisi seçer (genelde 3): İddaa her bahiste pay keser, maç sayısı arttıkça aynı oranda kupon "
                   "daha zor tutar.</small></p>")
-        govde += kuponlar(bolum_k, detay, baslik, kayit)
+        if not KUPON_KILIT:
+            govde += kuponlar(bolum_k, detay, baslik, kayit)
         if ligler == BUYUK:
             govde += tablo("Özel sürpriz (2-3 maç)", ozel_surpriz(bolum_k, stats, detay, ham), detay)
         if ligler == AVRUPA:
@@ -19833,23 +19984,28 @@ def calistir(a):
     try:
         komb_once = KOMB_ONCE[0]
         komb_basladi = bool(komb_once) and any(b["bas"] and b["bas"] <= simdi.timestamp() * 1000 for b in komb_once)
-        komb_, kn_, km_ = gunun_kombinesi(KARMA_HAVUZ, detay, komb_once if simdi.hour >= 10 else None) if IDDAA and not komb_basladi else (None, 0, 0)
+        komb_, kn_, km_ = gunun_kombinesi(KARMA_HAVUZ, detay, komb_once if simdi.hour >= 10 else None) if IDDAA and not komb_basladi and not KUPON_KILIT else (None, 0, 0)
         if komb_ and not a.klasor:
             komb_yaz(komb_, simdi)
             print("Kombine " + ("aynen korundu" if komb_once and {(b["no"], b["ad"]) for b in komb_once} == {(mac_no(m), x[0]) for m, x in komb_[2]} else
                                 "değişti; çıkan: " + "; ".join(KOMB_NOT.get("cikan") or ["(sabah taslağı yenilendi)"]) if komb_once else "yeni kuruldu")
                   + ". " + zayif_halka(detay, komb_[2]))
         komb_metin = ""
-        if komb_basladi:
+        if KUPON_KILIT:
+            pass  # kombine de kilitli kuponların içinde
+        elif komb_basladi:
             komb_metin = ("Günün kombinesi başladı", "Bugünkü kupon: " + "; ".join(f"{b['mac']} ({b['saat']}) {b['ad']} {b['oran']:.2f}" for b in komb_once)
                           + f". Toplam {math.prod(b['oran'] for b in komb_once):.2f}. Sonucu “Geçmiş kuponlar”da görünür; yenisi yarın kurulur.")
         elif not komb_ and IDDAA:
             komb_metin = ("Bugün 4-5 maçlık kombine yok", f"Kontrollerden geçen {kn_} bahis ({km_} maç) var ama bunlarla tek başına en az %53 tutan, farklı "
                           "türlerden 4-5 bacakla 6-7 orana çıkılamadı. Oranı tutturmak için zayıf bahis eklenmedi.")
-        if not a.klasor:
+        if not a.klasor and not KUPON_KILIT:
             print(f"Günün kombinesi: {kn_} aday bahis, {km_} maç; " + (f"{len(komb_[2])} maç, oran {komb_[1]:.2f}, tutma %{100 * math.exp(komb_[0]):.1f}" if komb_ else "kurulamadı"))
-        karma_ = ([(KOMB_BASLIK, komb_)] if komb_ else []) + (karma_kuponlar(KARMA_HAVUZ, detay) if IDDAA else [])
+        karma_ = ([(KOMB_BASLIK, komb_)] if komb_ else []) + (karma_kuponlar(KARMA_HAVUZ, detay) if IDDAA and not KUPON_KILIT else [])
         kayit.extend((f"Bütün ligler · {b_}", k_) for b_, k_ in karma_)
+        KUPON_HEPSI.extend((f"Bütün ligler · {b_}", k_) for b_, k_ in karma_)
+        if not a.klasor:
+            kupon_kilit_yaz(simdi)
         if karma_:
             govde = "<h3>Bütün ligler</h3>" + "".join(tablo(b_, k_, detay) for b_, k_ in karma_) + govde
         if komb_metin:
@@ -19873,6 +20029,9 @@ def calistir(a):
     # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
                 if gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)]
+    if denetim_ and KUPON_KILIT:  # yayımlanan kupon değişmez; sonradan zayıflayan bacak kuponun altında yazar
+        print("Kilitli kuponda sonradan zayıflayan: " + "; ".join(f"{m['HomeTeam']} - {m['AwayTeam']} {s_[0]}" for _, m, s_ in denetim_[:6]))
+        denetim_ = []
     if denetim_:
         UYARILAR.append("Mantık denetimi: " + "; ".join(f"{m['HomeTeam']} - {m['AwayTeam']}, {s_[0]} ({b_})" for b_, m, s_
                                                        in denetim_[:3]) + " kendi hesabımızla çelişiyor. Bu kuponu oynama; hatayı bildir.")
@@ -20031,7 +20190,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270913"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270938"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
