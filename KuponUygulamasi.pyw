@@ -12194,6 +12194,18 @@ def mac_sayfalari(havuz, detay):
     return "".join(sablon), harita
 
 
+def ham_html(canli, gun):
+    """Kayıt defteri (arsiv.py): bugün kaç maçın kaç oranı yazıldı."""
+    try:
+        once = json.loads((Path.home() / "KuponNobet" / "ham_ozet.json").read_text(encoding="utf-8"))
+    except Exception:
+        once = {}
+    b = lambda n: f"{n:,}".replace(",", ".")
+    v = [f"{ad} <b>{x['mac']}</b> maç, {b(x['oran'])} oran" for ad, x in (("canlı", canli), ("maç önü", once)) if x.get("gun") == gun and x.get("mac")]
+    return ("<div class='karne'><p><b>Kayıt defteri</b></p><p><small>Bugün yazılan: " + "; ".join(v) + ". Her maç elenmeden kaydedilir: oranlar dakika dakika, "
+            "skor, korner, kart, baskı, kadro ve sonuç.</small></p></div>") if v else ""
+
+
 def dusuk_html(v, giden=""):
     """27.12, kullanıcı isteği: 1.40-1.65 oranlı canlılar için ayrı bölüm; önce telefona gidenler, sonra ölçümde izlenenler."""
     if not v.get("aile"):
@@ -12331,7 +12343,7 @@ def canli_html(simdi):
             + bes_ + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
-            + dusuk_html(d.get("dusuk") or {}, satir_(giden_d)) + ogrenilen_html(d.get("esik_ogren") or {})
+            + ham_html(d.get("ham") or {}, gun) + dusuk_html(d.get("dusuk") or {}, satir_(giden_d)) + ogrenilen_html(d.get("esik_ogren") or {})
             + canli_olcum_html(d.get("olcum_karne") or {})
             + mac_defteri_html()
             + "</section>")
@@ -19967,7 +19979,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270759"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270823"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -50,6 +50,13 @@ jobs:
             acik=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow canli.yml --limit 5 --json status --jq '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting")] | length')
             if [ "$acik" = "0" ]; then gh workflow run canli.yml --repo "$GITHUB_REPOSITORY" && echo "Canlı nöbetin sıradaki turu eklendi"; fi
           fi
+          # kalıcı kayıt (arsiv.yml): günde bir, Türkiye saatiyle 05-08 arası; son 20 saatte çalıştıysa atlanır
+          if [ "$saat" -ge 2 ] && [ "$saat" -le 4 ]; then
+            sona=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow arsiv.yml --limit 1 --json createdAt --jq '.[0].createdAt')
+            if [ -z "$sona" ] || [ $(( $(date -u +%s) - $(date -u -d "$sona" +%s) )) -gt 72000 ]; then
+              gh workflow run arsiv.yml --repo "$GITHUB_REPOSITORY" && echo "Kalıcı kayıt başlatıldı (son: $sona)"
+            fi
+          fi
           # 15 dakikalık aralık (gece de zincir sürer; gece kontrol yapılmaz): başladıktan 14 dakika sonra sıradakini başlat
           basla=$(gh run view ${{ github.run_id }} --repo "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt)
           bekle=$(( 840 - ( $(date -u +%s) - $(date -u -d "$basla" +%s) ) ))

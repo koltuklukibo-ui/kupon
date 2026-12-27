@@ -26,6 +26,9 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 KOK = Path(__file__).resolve().parent
+sys.path.insert(0, str(KOK))
+import arsiv  # noqa: E402  kayıt defteri
+
 _y = SourceFileLoader("kupon_uygulamasi", str(KOK / "KuponUygulamasi.pyw"))
 u = module_from_spec(spec_from_loader("kupon_uygulamasi", _y))
 _y.exec_module(u)
@@ -1308,6 +1311,7 @@ def dongu(durum, simdi, konu):
     canli = al(f"{SITE}/live-events-for-widget?sportId=1").get("data") or []
     # 23.12: bu uç sportId=1 istense de basketbolu da veriyor (gece 12 "canlı maçın" 11'i basketboldu); sayıya ve maç defterine karışıyordu
     canli = [e for e in canli if (e.get("sid") or (e.get("sc") or {}).get("sid") or 1) == 1]
+    durum["_canli"] = canli  # kayıt defteri (arsiv.py) elemeden hepsini yazar
     on = durum.get("on", {})
     gonderilen = durum.setdefault("gonderilen", {})
     gun = f"{simdi:%Y-%m-%d}"
@@ -1944,8 +1948,10 @@ def main():
     bas = time.time()
     son_on = son_sonuc = 0.0
     turlar = 0
+    kd_ = arsiv.guvenli("açılış", arsiv.Defter, KLASOR, "canli")
     while time.time() - bas < sure:
         simdi = datetime.now(TR)
+        durum["_canli"] = None
         try:
             if time.time() - son_on > 600:
                 on_mac_topla(durum, simdi)
@@ -1984,8 +1990,17 @@ def main():
         if os.environ.get("GITHUB_REPOSITORY") and turlar % 10 == 0 and yeni_surum_var():
             print(f"{simdi:%H:%M} yeni sürüm yayınlanmış: nöbet yenisine devrediliyor")
             break
+        if kd_ and durum["_canli"] is not None:  # liste okunamadıysa bu tur atlanır (maçlar "bitti" sanılmasın)
+            t_ = time.time()
+            arsiv.guvenli("canlı", arsiv.canli_tur, kd_, durum["_canli"], al, SITE, ISTAT, t_, lambda: time.time() - t_ > 30)
+            if turlar % 3 == 1:
+                arsiv.guvenli("canlı", kd_.bosalt, time.time())
         yakin = any(simdi.timestamp() - 300 <= v.get("d", 0) <= simdi.timestamp() + 5400 for v in durum.get("on", {}).values())
         time.sleep(60 if (n_canli or yakin) else 300)
+    if kd_:
+        arsiv.guvenli("canlı", kd_.bosalt, time.time())
+        durum["ham"] = {"gun": f"{datetime.now(TR):%Y-%m-%d}", **(arsiv.guvenli("sayım", kd_.sayim, time.time()) or {})}
+        print(f"Kayıt defteri (canlı): bugün {durum['ham'].get('mac')} maç, {durum['ham'].get('satir')} satır, {durum['ham'].get('oran')} oran")
     sonuclari_isle(durum, datetime.now(TR))
     k = karne(durum)
     olcum_karne(durum)

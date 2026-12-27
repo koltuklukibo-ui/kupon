@@ -1,0 +1,50 @@
+name: Kalıcı kayıt
+on:
+  schedule:
+    - cron: "40 2 * * *"   # Türkiye saatiyle 05:40; zamanlayıcı atlarsa oran nöbeti başlatır
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: arsiv
+jobs:
+  topla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kalıcı kaydı geri yükle
+        id: eski
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponArsiv
+          key: arsiv-${{ github.run_id }}
+          restore-keys: arsiv-
+      - name: Eski kayıt gelmediyse dur   # boş kayıt eskisinin üstüne geçmesin
+        if: steps.eski.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow arsiv.yml --status success --limit 5 --json databaseId --jq length)
+          if [ "$n" != "0" ]; then echo "Eski kalıcı kayıt yüklenemedi, yeniden denenecek"; exit 1; fi
+          echo "İlk çalışma: kalıcı kayıt şimdi başlıyor"
+      - name: Canlı kaydını al
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponCanli
+          key: canli-veri-yok
+          restore-keys: canli-veri-
+      - name: Nöbet kaydını al
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponNobet
+          key: nobet-veri-yok
+          restore-keys: nobet-veri-
+      - name: Biten günleri topla
+        run: python3 arsiv.py
+      - name: Kalıcı kaydı sakla
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponArsiv
+          key: arsiv-${{ github.run_id }}-${{ github.run_attempt }}

@@ -20,6 +20,8 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
+import arsiv
+
 KOK = Path(__file__).resolve().parent
 _y = SourceFileLoader("kupon_uygulamasi", str(KOK / "KuponUygulamasi.pyw"))
 u = module_from_spec(spec_from_loader("kupon_uygulamasi", _y))
@@ -732,9 +734,23 @@ def tazelik(durum, gelecek, ts):
               + ", ".join(f"{k} {b}/{a}" for k, (a, b) in sorted(say.items(), key=lambda z: -z[1][1] / max(1, z[1][0])) if a >= 3)[:1800])
 
 
+def mac_onu_kaydet():
+    """Kayıt defteri (27.12): bültendeki bütün futbol maçlarının oranları, ilk ve kapanış ayrıntıları, resmî sonuçlar. Gece de çalışır."""
+    KLASOR.mkdir(parents=True, exist_ok=True)
+    t = time.time()
+    df = arsiv.Defter(KLASOR, "once")
+    arsiv.once_tur(df, u.iddaa_bulteni(None), arsiv.al, arsiv.SITE, arsiv.SKOR, t, lambda: time.time() - t > 90)
+    n = len(df.satir)
+    df.bosalt(t)
+    x = df.sayim(t)
+    (KLASOR / "ham_ozet.json").write_text(json.dumps({"gun": f"{datetime.now(arsiv.TR):%Y-%m-%d}", **x}), encoding="utf-8")
+    print(f"Kayıt defteri (maç önü): bu tur {n} satır, {time.time() - t:.0f} sn; bugün {x['mac']} maç, {x['satir']} satır, {x['oran']} oran")
+
+
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
+    arsiv.guvenli("maç önü", mac_onu_kaydet)
     if not 6 <= simdi.hour <= 20 and not os.environ.get("NOBET_HER_SAAT"):
         print("Oran nöbeti: gece (Türkiye saatiyle 00:00-09:00) kontrol yapılmaz; zincir sürüyor")
         try:
