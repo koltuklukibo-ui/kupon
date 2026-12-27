@@ -10822,7 +10822,7 @@ def kilitli_kuponlar(bolum_adi, detay, kayit, simdi):
             else:
                 try:
                     c_, u_ = mantik_kontrolu(detay, y[0], s)
-                    if c_ and u_ and re.search(r"Haber \(|ertelen|resmi ilk 11|Maça yakın keskin", u_[0]):
+                    if c_ and u_:  # yayımlandığında bütün kontrollerden geçmişti: şimdi takılıyorsa bir şey değişmiştir
                         uyari.append(f"{b['mac']} {b['ad']}: {u_[0][:220]}")
                 except Exception:
                     pass
@@ -20224,7 +20224,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271008"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271014"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
