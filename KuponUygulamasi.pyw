@@ -230,6 +230,11 @@ def fikstur(lig, sezon, klasor, esik, deneme):
             maclar[mid]["oran"][k] = round(statistics.median(v), 2)
             if len(acilis.get((mid, k), [])) >= 3:
                 maclar[mid]["acilis"][k] = round(statistics.median(acilis[(mid, k)]), 2)
+    for m in maclar.values():
+        o1, o2 = (m["oran"].get(("home_draw_away", "full_time", None, x)) for x in ("home", "away"))
+        u_, a_ = (m["oran"].get(("over_under", "full_time", 2.5, x)) for x in ("over", "under"))
+        if o1 and o2:
+            KORNER_ORAN[(m["HomeTeam"], m["AwayTeam"])] = (math.log(o2 / o1), math.log(a_ / u_) if u_ and a_ else 0.0)
     return list(maclar.values())
 
 
@@ -1897,6 +1902,28 @@ def ek_degiskenler(maclar, ev, dep):
     return sonuc
 
 
+KORNER_ORAN = {}  # (ev, dep) -> (log(deplasman oranı / ev oranı), log(2.5 alt oranı / 2.5 üst oranı)): fikstur() doldurur
+# 27.12 (kullanıcı: "hesabının yanılıp yanılmadığını sına"): korner hesabımız 8 sezon, 21.138 maçta sınandı. Fazla emindi: %67 dediği %62, %79
+# dediği %71 tuttu; Serie B'de %61 dediği %55. İddaa'yı geçtiği 23 maç büyük ölçüde şansmış. Takımların korner geçmişinin etkisi üçte bire
+# indirildi, maç oranı (favori daha çok korner kullanır) eklendi. 2019-24'te öğrenilip görmediği 2024-26'da sınandı: log-kayıp 0.6330 → 0.6205,
+# artık %67 dediği %65, %77 dediği %76. Sıra: sabit, kendi üretimi, karşı takımınki, oran, oran², gol oranı
+KORNER_KAT = {"ev": (-0.061, 0.312, 0.059, 0.146, -0.012, 0.019), "dep": (0.056, 0.367, 0.082, -0.136, -0.015, 0.047),
+              "ev0": (-0.034, 0.588, -0.198), "dep0": (0.015, 0.672, -0.163), "tek": 1.38, "top": 1.14}
+
+
+def korner_duzelt(md, mh, ma, ev, dep):
+    """stat_modeli'nin korner beklentisini KORNER_KAT ile düzeltir (oranı bilinmeyen maçta yalnız korner geçmişiyle)."""
+    lh, la = math.log(max(0.2, md["ev"] / mh)), math.log(max(0.2, md["dep"] / ma))
+    x = KORNER_ORAN.get((ev, dep))
+    if x:
+        ek = (x[0], x[0] ** 2, x[1])
+        c1, c2 = KORNER_KAT["ev"], KORNER_KAT["dep"]
+    else:
+        ek, c1, c2 = (), KORNER_KAT["ev0"], KORNER_KAT["dep0"]
+    top = lambda c, v: math.exp(sum(a_ * b_ for a_, b_ in zip(c, v)))
+    return dict(md, ev=mh * top(c1, (1, lh, la) + ek), dep=ma * top(c2, (1, la, lh) + ek), phi_tek=KORNER_KAT["tek"], phi_top=KORNER_KAT["top"])
+
+
 def stat_modeli(maclar, ev, dep, tur):
     """tur: "C" korner (HC/AC), "Y" sarı kart (HY/AY), "T" isabetli şut (HST/AST)."""
     hs, as_ = {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST"), "S": ("HS", "AS"), "F": ("HF", "AF"),
@@ -1926,9 +1953,10 @@ def stat_modeli(maclar, ev, dep, tur):
     ek = ek_degiskenler(maclar, ev, dep)
     carpan = [math.exp(sabit + sum(c * x[k] for k, c in katsayi.items())) for x in ek]
     etki = [{k: math.exp(c * x[k]) - 1 for k, c in katsayi.items()} for x in ek]
-    return {"ev": mh * e[0] * d[1] * carpan[0], "dep": ma * d[0] * e[1] * carpan[1], "e": e, "d": d, "etki": etki, "orta": orta,
-            "phi_tek": yayilim([x[2] for x in v] + [x[3] for x in v]),
-            "phi_top": yayilim([x[2] + x[3] for x in v])}
+    md = {"ev": mh * e[0] * d[1] * carpan[0], "dep": ma * d[0] * e[1] * carpan[1], "e": e, "d": d, "etki": etki, "orta": orta,
+          "phi_tek": yayilim([x[2] for x in v] + [x[3] for x in v]),
+          "phi_top": yayilim([x[2] + x[3] for x in v])}
+    return korner_duzelt(md, mh, ma, ev, dep) if tur == "C" else md
 
 
 def sayim_ustu(c, mu, phi):
@@ -8437,8 +8465,8 @@ def sade_gerekce(detay, m, s):
     o = IDDAA.get((mac_no(m), ad), (s[1],))[0]
     k = round(10 * s[2])
     if korner_firsati(s):
-        madde = madde[:1] + [f"Bizim korner hesabımız %{100 * s[8]:.0f}, İddaa'nın oranı %{100 * s[9]:.0f} diyor. Hesabımız korner bahislerinde "
-                             "şimdiye dek İddaa'dan isabetli çıktı ama henüz az maç var."]
+        madde = madde[:1] + [f"Bizim korner hesabımız %{100 * s[8]:.0f}, İddaa'nın oranı %{100 * s[9]:.0f} diyor. Hesabımız 21 bin maçta "
+                             "sınandı ama İddaa'yı düzenli geçtiği kanıtlı değil."]
     madde.append(f"Tutma ihtimali %{100 * s[2]:.0f}: 10 maçın yaklaşık {k}'{_bulunma(k)} tutar (oran {o:.2f}).")
     return madde[:3]
 
@@ -10142,9 +10170,9 @@ BILINEN_BAHIS = re.compile(r"Maç sonucu [1X2]( ve (Karşılıklı gol (Var|Yok)
                            r"İlk yarı [0-2]\.5 (Alt|Üst)|İlk yarı (Ev sahibi|Deplasman) 0\.5 Üst|İlk yarı Karşılıklı gol (Var|Yok)|İlk yarı/Maç sonucu [1X2]/[1X2]|"
                            r"Handikap \(0:1\) 1|Handikap \(1:0\) 2|(Korner|Toplam kart|Sarı kart) \d+\.5 (Alt|Üst)|İlk yarı korner \d\.5 (Alt|Üst)|"
                            r"(K|İlk yarı k)im daha çok korner kullanır [12]")
-# 27.12 (kullanıcı: "hakeme göre kart, korner bahislerine baktın mı, belki daha avantajlıdır"): sonuçlanan 23 maçta korner hesabımızın İddaa'dan
-# 4+ puan yüksek bulduğu 117 bahis İddaa'nın dediğinden 16.6 puan sık tuttu (maç bazında z +2.7), 100 TL'den 113; az maç ama tek olumlu iz bu.
-# Aynı fiyata, daha iyi bilgiyle: kombineye en çok bir korner bahsi girebilir. Kart giremez: kart bacaklarının 20'sinden 10'u tuttu (13.2 beklenirken)
+# 27.12 (kullanıcı: "hakeme göre kart, korner bahislerine baktın mı"): kombineye en çok bir korner bahsi girebilir. Sabah 23 maçlık kayıtta hesabımız
+# İddaa'yı belirgin geçiyor görünüyordu; aynı gün 21.138 maçta sınanınca hesabın fazla emin olduğu çıktı ve düzeltildi (KORNER_KAT). Korner bahsi
+# artık ancak düzeltilmiş hesap İddaa'dan 4+ puan yüksekse girer. Kart giremez: kart bacaklarının 20'sinden 10'u tuttu (13.2 beklenirken)
 KOMB_KORNER = re.compile(r"(K|İlk yarı k)im daha çok korner kullanır [12]|(İlk yarı k|K)orner \d+\.5 (Alt|Üst)")
 
 
@@ -19874,7 +19902,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270552"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612270612"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
