@@ -1463,10 +1463,10 @@ def dusuk_mesaj(durum, simdi, konu, gun=None):
         if durum.get("dusuk_selam") == 2:
             return
         baslik = "Düşük oran sekmesi hazır"
-        metin = ("1.40-1.65 oranlı canlı öneriler yalnız buraya gelir, gece de karnesi. Ölçümde başa baş çıktılar, kâr garantisi yok: "
+        metin = ("3.00'ün altındaki canlı öneriler yalnız buraya gelir, gece de karnesi. Ölçümde başa baş çıktılar, kâr garantisi yok: "
                  "10 önerinin 3-4'ü yatar. Yüksek girme.\n" + kay)
     else:
-        v = [x for x in durum.get("oneriler", []) if x.get("dusuk") and x.get("bildirildi") and x.get("gun") == gun and x.get("sonuc") is not None]
+        v = [x for x in durum.get("oneriler", []) if (x.get("dusuk") or x.get("orta")) and x.get("bildirildi") and x.get("gun") == gun and x.get("sonuc") is not None]
         if v:
             baslik = f"Düşük oran: dün {len(v)} öneri gitti, {sum(x['sonuc'] for x in v)} tuttu, 100 TL'den {100 * sum(x['oran'] * x['sonuc'] for x in v) / len(v):.0f} TL"
         else:
@@ -1474,7 +1474,9 @@ def dusuk_mesaj(durum, simdi, konu, gun=None):
             if not v:
                 return
             baslik = f"Düşük oran karnesi: dün {len(v)} izlendi, {sum(x['sonuc'] for x in v)} tuttu"
-        metin = "\n".join(f"{'✅' if x['sonuc'] else '❌'} {x['mac']} ({x['dk']}') {x['ad']} · {x['oran']:.2f}" for x in v[:8]) + "\nBaşından beri:\n" + kay
+        metin = "\n".join(f"{'✅' if x['sonuc'] else '❌'} {x['mac']} ({x['dk']}') {x['ad']} · {x['oran']:.2f}" for x in v[:8]) + "\nBaşından beri:\n" + kay + "".join(
+            f"\n• {bas_harf(a_)}: {x['mac']} maçta {x['tuttu']} tuttu, 100 TL'den {x['don']} TL. {'AÇIK' if x['acik'] else 'Henüz kapalı.'}"
+            for a_, x in (durum.get("turler") or {}).items() if a_.startswith("orta oran") and x["mac"])
     try:
         u.bildirim_gonder(dusuk_konu(konu), baslik, metin, 2 if gun else 3, "seedling")
         durum["dusuk_selam"] = 2
@@ -2270,10 +2272,11 @@ def dongu(durum, simdi, konu):
         kim_ = lambda st_, sov_, n_: (pazar_kimligi(st_, sov_, n_, h, a), str(n_).replace("Olmaz", "Alt"))
         ayni = any(o_.get("bildirildi") and str(o_.get("canli")) == kid and list(o_.get("skor") or []) == [h, a]
                    and kim_(o_.get("st"), o_.get("sov"), o_.get("n")) == kim_(m.get("st"), m.get("sov"), n) for o_ in durum.get("oneriler", []))
+        # 27.12 21.14 kullanıcı isteği: 3.00'ün altındaki her öneri düşük oran sekmesine
         gonder = (od >= 3.0 or dusuk_ or orta_) and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(dusuk_konu(konu) if dusuk_ else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'Orta oran {od:.2f}' if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
+                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'Orta oran {od:.2f}' if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
@@ -2446,7 +2449,7 @@ def orta_deger(aile, st, n, od, p, q, h, a):
 
 
 def orta_aile(st, n, od, p, q, h, a, sinir=None):
-    """1.60-2.99 oranlı bahis hangi kuralla yüksek oran bildirimine girer (27.12, kullanıcı: "Chelsea örneği gibi bariz olanları da yüksek oranlıya at",
+    """1.60-2.99 oranlı bahis hangi kuralla telefona gider (27.12, kullanıcı: "Chelsea örneği gibi bariz olanları da yüksek oranlıya at",
     "sistem geleceğini düşünüyorsa ve oran 1.60 barajını karşılıyorsa ver"). Sınırları sinir_ogren kayıttan seçer; hiçbirine girmeyen None."""
     for aile in ("gelir", "hesap", "önde"):
         x = orta_deger(aile, st, n, od, p, q, h, a)
@@ -2834,7 +2837,7 @@ def gunluk_ozet(durum, simdi, konu):
         return False
     if durum["ozet_gun"] >= gun:
         return False
-    yk = [o for o in durum.get("oneriler", []) if o.get("gun") == gun and (o["oran"] >= 3.0 or o.get("orta") and o.get("bildirildi"))]
+    yk = [o for o in durum.get("oneriler", []) if o.get("gun") == gun and o["oran"] >= 3.0]
     kup = {a_: [k for k in durum.get(b_, []) if k.get("gun") == gun] for a_, b_ in (("Canlı 5'lik", "beslik"), ("Canlı sürpriz", "surpriz"))}
     if any(x.get("sonuc") is None for x in yk + kup["Canlı 5'lik"] + kup["Canlı sürpriz"]) and (simdi.hour, simdi.minute) < (2, 45):
         return False
@@ -2844,7 +2847,7 @@ def gunluk_ozet(durum, simdi, konu):
     isaret, tut = {True: "✅", False: "❌"}, lambda v: sum(x.get("sonuc") is True for x in v)
     satir = []
     if yk:
-        satir.append(f"Yüksek ve orta oran: {len(yk)} öneri ({len({o.get('canli') for o in yk})} ayrı maç), {tut(yk)} tuttu; hesap {sum(o['p'] for o in yk):.1f} bekliyordu.")
+        satir.append(f"3.00 ve üstü: {len(yk)} öneri ({len({o.get('canli') for o in yk})} ayrı maç), {tut(yk)} tuttu; hesap {sum(o['p'] for o in yk):.1f} bekliyordu.")
         satir += [f"{isaret.get(o.get('sonuc'), '⏳')} {o['mac']}: {o['ad']} · {o['oran']:.2f}" for o in sorted(yk, key=lambda o: (o.get("sonuc") is not True, -o["oran"]))[:8]]
         if len(yk) > 8:
             satir.append(f"… ve {len(yk) - 8} öneri daha (sayfada)")

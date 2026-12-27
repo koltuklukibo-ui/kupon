@@ -12702,7 +12702,7 @@ def dusuk_html(v, giden=""):
     sat_uy = "".join(f"<li><b>{e(k_.capitalize())}</b> {'(kararda sayılır)' if k_ in guclu_ else '(yalnız izlenir)'}: " + "; ".join(
         f"{ad_} {x_[y_][0]} maçta {x_[y_][1]} tuttu, İddaa {x_[y_][3]:.1f} bekliyordu" for y_, ad_ in (("destek", "bahisten yanayken"), ("karşı", "karşıyken")) if x_.get(y_)) + "</li>"
                      for k_, x_ in sorted((v.get("isaret") or {}).items(), key=lambda z_: z_[0] not in guclu_))
-    return ("<div class='karne'><p><b>Düşük oran sekmesi (1.40-1.65)</b></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
+    return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>1.40-1.65 için ayrı kural, 1.60-2.99 için sistemin seçtiği sınırlar geçerli (yukarıda “Yeni izlenen bahislerin karnesi”).</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
             "kart, korner ve oranın yönü okunur. Veri varsa düşük oranda öneri ancak biri bahisten yanaysa ve hiçbiri karşı değilse gider; yüksek oranda karşıysa gitmez. Şut verisi bulunamayan maç bu yüzden elenmez. Korner "
             "ve oran yönü şimdilik yalnız izlenir: tutan 8 yüksek oranlı önerinin 4'ünde tersini söylüyorlardı. Kayıtları kendini kanıtlarsa kendiliğinden sayılmaya başlar.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
@@ -12788,8 +12788,8 @@ def canli_html(simdi):
     # kullanıcı isteği (23.12): düşük oranlılar öneri olarak öne çıkmasın, yalnız ölçülsün
     # kullanıcı isteği (24.12): gün değişince liste boşalmasın, en son 5 öneri hep görünsün; yalnız telefona gidenler,
     # bildirim uygulamasıyla aynı liste (gönderilmeyenler kapalı listede durur)
-    giden_ = [o for o in tekil_ if o.get("bildirildi") and not o.get("dusuk")]
-    giden_d = [o for o in tekil_ if o.get("bildirildi") and o.get("dusuk")][:8]
+    giden_ = [o for o in tekil_ if o.get("bildirildi") and not o.get("dusuk") and not o.get("orta")]
+    giden_d = [o for o in tekil_ if o.get("bildirildi") and (o.get("dusuk") or o.get("orta"))][:12]
     son5_ = giden_[:5]
     kalan_ = [o for o in giden_[5:] if o.get("gun") == gun]
     sessiz_ = [o for o in bugun if o["oran"] >= 3.0 and not o.get("bildirildi")]
@@ -12843,7 +12843,7 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler ile 1.60-2.99 arasında bariz görünenler (sistemin gelir dediği, tutma ihtimaline göre iyi para veren ya da öndeki takımı destekleyen) gider (aynı maçtan birden çok olabilir), günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler (sistemin gelir dediği, tutma ihtimaline göre iyi para veren ya da öndeki takımı destekleyen) düşük oran sekmesine düşer; günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -20553,7 +20553,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271817"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271826"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
