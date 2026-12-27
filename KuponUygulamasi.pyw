@@ -12836,14 +12836,15 @@ def canli_html(simdi):
         + "26 Aralık'ta kopmuş maç (fark 3 ve üstü) için hesap 15.628 maçla düzeltildi; o maçlarda geride olan takıma öneri verilmez. Aynı gün "
           "eşik önce fazla gevşetildi; şimdi 3.00 ve üstü oranlarda ne kadar fark aranacağını sistem kendi kayıtlarından öğreniyor (aşağıda “Öğrenilen kurallar”). Yüksek ve düşük "
           "oranda ilk 20, orta oranda ilk 8 dakikada öneri yok; aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlarda 3.00 ve üstü kapalı: 18 maçta 2 tuttu. "
-          "O maçların orta oranları izleniyor, kaydı yeterli olunca açılır.</small></p></details>")
+          "O maçların orta oranları izleniyor, kaydı yeterli olunca açılır. 28 Aralık'tan beri 3.00 ve üstü oran yalnız maçın içinden veri (şut, baskı, atak ya da kırmızı kart) varsa verilir; "
+          "önceki yüksek oranların neredeyse hepsi verisizdi. Verisi olmayan maçlar sessizce ölçülmeye devam eder.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet günün her saati dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler (sistemin gelir dediği, tutma ihtimaline göre iyi para veren ya da öndeki takımı destekleyen) düşük oran sekmesine düşer; günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "burada sebebiyle yazar. Telefona avantajlı görünen ve maçın içinden verisi (şut, baskı, atak, kırmızı kart) olan yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler (sistemin gelir dediği, tutma ihtimaline göre iyi para veren ya da öndeki takımı destekleyen) düşük oran sekmesine düşer; günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece de özet; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -20553,7 +20554,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612272107"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612272135"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

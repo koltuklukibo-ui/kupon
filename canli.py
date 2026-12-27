@@ -1731,6 +1731,98 @@ def bsd_istatistik(x):
     return {**v, "ad": x["ad"], "skor": x["skor"]} if v and (v["sut"] or v["kart"] or v["atak"]) else None
 
 
+# 28.12 (kullanıcı: "şut ve isabetli şut verilerini çekebileceğin nereler var bak"): üçüncü kaynak, PitchAPI'nin canlı özeti (14.11.2026'da eklenmiş; 77 lig,
+# ücretsiz hak günde 15.000, geçmiş toplayan pitch.yml 13.800'ünü kullanabiliyor). Listesi varsayılan olarak yalnız biten maçları verir: status=all gerekir.
+PITCH = "https://api.pitchapi.dev/v1"
+PITCH_GUNLUK = 1100
+_PITCH = {"t": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": ""}
+PITCH_AD = {"totalshots": "sut", "shotsontarget": "isabet", "corners": "korner", "cornerkicks": "korner", "ballpossession": "top", "ballpossesion": "top",
+            "yellowcards": "sari", "redcards": "kirmizi", "expectedgoals": "xg", "expectedgoalsxg": "xg"}
+
+
+def pitch_al(yol):
+    gun = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    if _PITCH["gun"] != gun:
+        _PITCH.update(gun=gun, n=0)
+    if _PITCH["n"] >= PITCH_GUNLUK:
+        raise RuntimeError("günlük PitchAPI hakkı doldu")
+    _PITCH["n"] += 1
+    istek = urllib.request.Request(PITCH + yol, headers={"X-API-KEY": os.environ["PITCH_ANAHTAR"].strip(), "Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
+    with urllib.request.urlopen(istek, timeout=15) as r:
+        return (json.loads(r.read()) or {}).get("data")
+
+
+def pitch_liste(simdi):
+    """PitchAPI'nin bugünkü bitmemiş maçları: [{"id", "ad": (ev, dep), "bas"}]; yarım saatte bir. Anahtar yoksa ya da hata varsa eldeki liste."""
+    if not os.environ.get("PITCH_ANAHTAR", "").strip() or time.time() - _PITCH["t"] < 1800:
+        return _PITCH["v"]
+    _PITCH["t"], v = time.time() - 1500, []  # okunamazsa 5 dakika sonra yeniden
+    try:
+        su_an = datetime.fromtimestamp(simdi.timestamp(), timezone.utc)
+        for g in sorted({f"{su_an - timedelta(hours=3):%Y-%m-%d}", f"{su_an + timedelta(minutes=40):%Y-%m-%d}"}):
+            for m in (pitch_al(f"/date/{g}?status=all") or {}).get("matches") or []:
+                ev, dep = ((m.get(k) or {}).get("name") or "" for k in ("home_team", "away_team"))
+                if ev and dep and m.get("id") and m.get("time_utc") and m.get("status") != "finished":
+                    v.append({"id": m["id"], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "bas": datetime.fromisoformat(str(m["time_utc"]).replace("Z", "+00:00")).timestamp()})
+        _PITCH.update(t=time.time(), v=v)
+    except Exception as h_:
+        if _PITCH["hata"] != type(h_).__name__:
+            _PITCH["hata"] = type(h_).__name__
+            print(f"PitchAPI listesi okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
+    return _PITCH["v"]
+
+
+def pitch_sayilar(o):
+    """Canlı özetin takım sayıları, bsd_istatistik ile aynı biçimde; şut yazmıyorsa None. Kart sayısı yoksa olaylardan; o da yoksa None (sıfır sayılmaz)."""
+    if not o or not o.get("live") or o.get("score_home") is None or o.get("score_away") is None:
+        return None
+    ham = {}
+    for z in o.get("stats") or []:
+        for ad in (z.get("key"), z.get("title")):
+            k = PITCH_AD.get(re.sub(r"[^a-z]", "", str(ad or "").lower()))
+            sy = [re.match(r"\d+(?:\.\d+)?", str(z.get(y_) or "").strip()) for y_ in ("home", "away")]
+            if k and k not in ham and all(sy):
+                ham[k] = [float(q.group()) for q in sy]
+    tam = {k: [int(q) for q in v] for k, v in ham.items() if k != "xg"}
+    if not tam.get("sut") or not sum(tam["sut"]):
+        return None
+    kart, ev_id = None, (o.get("home_team") or {}).get("id")
+    if "sari" in tam and "kirmizi" in tam:
+        kart = tam["sari"] + tam["kirmizi"]
+    elif o.get("events") and ev_id:
+        say_ = lambda ev, tur: sum(1 for z in o["events"] if z.get("type") in tur and (z.get("team_id") == ev_id) == ev)
+        kart = [say_(True, ("yellow_card",)), say_(False, ("yellow_card",)), say_(True, ("red_card", "second_yellow")), say_(False, ("red_card", "second_yellow"))]
+    return {"sut": tam["sut"], "isabet": tam.get("isabet"), "korner": tam.get("korner"), "top": tam.get("top"), "kart": kart, "atak": None, "xg": ham.get("xg"),
+            "skor": [int(o["score_home"]), int(o["score_away"])], "kaynak": "PitchAPI"}
+
+
+def pitch_istatistik(e, h, a, dk, simdi):
+    """İddaa'nın canlı maçının PitchAPI'deki şut, isabet, korner ve kart sayıları (3 dakikada bir okunur). Ad ve başlama saati tutmalı, özetin skoru da."""
+    bas = simdi.timestamp() - 60 * (dk + (15 if dk > 45 else 0))
+    x = mac_sutu(e, h, a, [{"id": z["id"], "ad": z["ad"], "skor": [h, a]} for z in pitch_liste(simdi) if abs(z["bas"] - bas) <= 30 * 60])
+    if not x:
+        return None
+    t_, v = _PITCH["ist"].get(x["id"], (0, None))
+    if time.time() - t_ >= 170:
+        try:
+            v = pitch_sayilar(pitch_al(f"/matches/{x['id']}/live"))
+        except Exception as h_:
+            if _PITCH["hata"] != type(h_).__name__:
+                _PITCH["hata"] = type(h_).__name__
+                print(f"PitchAPI canlı özeti okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
+        _PITCH["ist"][x["id"]] = (time.time(), v)
+    return v if v and v["skor"] == [h, a] else None
+
+
+def veri_yazisi(ist, bt, atak, korner):
+    """Bildirimdeki tek satır: maçın eldeki ham sayıları (ev-dep)."""
+    p = [f"şut {ist['sut'][0]}-{ist['sut'][1]}"] + ([f"isabetli {ist['isabet'][0]}-{ist['isabet'][1]}"] if sum(ist["isabet"]) else []) if ist else []
+    p += [f"tehlikeli atak {atak[0]}-{atak[1]}"] if atak else []
+    p += [f"korner {korner[0]}-{korner[1]}"] if korner else []
+    p += [f"baskı %{100 * bt:.0f}-%{100 - 100 * bt:.0f}"] if bt is not None else []
+    return "Maçın sayıları (ev-dep): " + ", ".join(p) + "." if p else ""
+
+
 def tamamla_sc(sc, ist):
     """İddaa'nın boş (ya da sahte sıfır) bıraktığı korner ve kart sayıları ESPN'den doldurulmuş skor kutusu; maç defterine bu yazılır."""
     if not ist or not sc:
@@ -1835,7 +1927,7 @@ def sayilan_isaretler(durum):
 def uyum_yazisi(v):
     """Bildirimde verilerin tek satırlık özeti; önce kararda sayılanlar."""
     if not v:
-        return "Veriler: bu maçta şut, korner ya da baskı verisi yok ya da bir taraf göstermiyor; öneri yalnız hesaba dayanıyor."
+        return "Veriler: maçın verisi yok ya da bir tarafı göstermiyor; öneri hesaba dayanıyor."
     sira = sorted(v.items(), key=lambda x: (x[0] not in GUCLU_ISARET, -x[1]))
     return "Veriler: " + ", ".join(f"{k} {'✔' if x > 0 else '✖'}" for k, x in sira) + f" ({len(v)} işaretin {sum(x > 0 for x in v.values())} tanesi bu bahisten yana)."
 
@@ -1915,6 +2007,10 @@ def dongu(durum, simdi, konu):
         v_ = huni.setdefault(ad, [])
         if kid_ not in v_:
             v_.append(kid_)
+    for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH)):  # günlük istek sayısı turlar (50 dakikalık çalışmalar) arasında da sürsün
+        x_ = (durum.get("hak") or {}).get(ad_) or {}
+        if not k_["gun"] and x_:
+            k_.update(gun=x_["gun"], n=x_["n"])
     espn_ = espn_canli(simdi) if canli else []
     durum["_sutlar"] = {}
     for e in canli:
@@ -1927,6 +2023,12 @@ def dongu(durum, simdi, konu):
         say("futbol", kid)
         ist_ = mac_sutu(e, h, a, espn_)
         ek_ = atak_ = None  # ek_: şutu olmayan ama kartı ya da atağı bilinen maç
+        if not ist_ and 5 <= dk <= 88:
+            pt_ = pitch_istatistik(e, h, a, dk, simdi)
+            if pt_:
+                ist_ = {**pt_, **{k_: pt_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": pt_["kart"] or [0, 0, 0, 0]}
+                ek_ = None if pt_["kart"] else pt_  # kartı bilinmiyorsa sıfır sayılmasın
+                sayac["şutu PitchAPI'den"] += 1
         if not ist_ and 5 <= dk <= 88:
             x_ = mac_sutu(e, h, a, bsd_canli())
             ek_ = bsd_istatistik(x_) if x_ and "id" in x_ else None
@@ -2039,7 +2141,8 @@ def dongu(durum, simdi, konu):
                     "ta": 1, **({"cg": 1} if cg else {}), "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
                     "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
                     "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None,
-                    **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {}), **({"at": atak_} if atak_ else {})})
+                    **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {}), **({"at": atak_} if atak_ else {}),
+                    **({"xg": ist_["xg"]} if ist_ and ist_.get("xg") else {}), **({"kay": ist_["kaynak"]} if ist_ and ist_.get("kaynak") else {})})
                 if e.get("_ek"):
                     ek_olc(durum, kid, e, dk, h, a, D, dagilim(lh, la, dk, h, a, kh, ka, kadro_carpani(kd, dk), 45) if durum_kodu == 2 and dk < 43 else None)
         except Exception as h_:
@@ -2082,6 +2185,10 @@ def dongu(durum, simdi, konu):
         if kupa and turlar_yaz(durum, f"kupa+|{kid}"):
             print(f"Kupa maçı değerlendiriliyor: {e.get('hn')} - {e.get('an')} ({lig_}); {kadro_yazisi(kd, e.get('hn'), e.get('an'))[:260]}")
         baglam = {"kd": kd, "sh": sh, "bt": bt, "lb": lb, "gidis": gidis, "kirmizi": (kh, ka), "atak": atak_, "skor": (h, a), "dk": dk, "ist": ist_, "korner": ko_}
+        # 28.12 00.24 (kullanıcı: "yüksek oranlarda da verisiz oran verme"): 3.00 ve üstünde maçın içinden en az bir veri şart. Önceki yüksek oranların
+        # neredeyse hepsi verisizdi (21 öneride 4 tuttu); verisiz olanlar ölçülmeye devam eder, telefona ve canlı kuponlara girmez
+        veri_var = bool(ist_ or sh is not None or bt is not None or atak_ or kh != ka)
+        sayac["maçın içinden verisi olan"] += veri_var
         # son 10 dakikanın baskısı (etkisi arşivde ölçülemedi; en çok ±%10) ve maç defterindeki dakika profili
         c1, n1 = zaman_carpani(profil, ev_, dk, "at")
         c2, n2 = zaman_carpani(profil, dep_, dk, "ye")
@@ -2157,9 +2264,14 @@ def dongu(durum, simdi, konu):
                 zayif_ = True  # orta oranın kendi karnesi var (tur_ogren); canlı kuponlara girmez
             yrm = yorum_kur(st, sov, n, ev_, dep_, baglam)
             yorumlar[(kid, st, sov, str(n))] = yrm
+            yorumlar[("veri", kid)] = veri_yazisi(ist_, bt, atak_, ko_)
             yorumlar[("kadro", kid)] = kd
             if yrm["ters"]:  # skor değişmeden oran bu bahsin tersine gidiyor: hesabın görmediği bir şey var
                 sayac["oran ters yönde"] += 1
+            if yuksek and not veri_var:
+                sayac["yüksek oran, maçta veri yok"] += p_ham * od >= 1.0
+                red("bu maçta şut, baskı ya da atak verisi yok; 3.00 ve üstünde verisiz öneri verilmiyor")
+                continue
             if dk >= 8 and kart_var and not zayif_ and not yrm["ters"] and g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if dk >= 8 and kart_var and not zayif_ and not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
@@ -2169,7 +2281,8 @@ def dongu(durum, simdi, konu):
             des_, kar_ = uyum(yrm.get("isaret") or {}, sayilan_isaretler(durum))
             # "bariz" orta oran: maçın verisi karşı değil, maçın yorumu (kadro, değişiklik, şut) da yalnız aleyhte konuşmuyor
             orta_ok = orta_acik_mi(durum, orta_aile(st, n, od, p_ham, ipi, h, a, durum.get("sinir"))) and not yrm["ters"] and not kar_ and bool(yrm["arti"] or not yrm["eksi"])
-            if yuksek and kar_ > des_:  # verisi olmayan maçta hesap yeter: yüksek oranın kaydı öyle oluştu (düzeltilmiş kayıt: 43 öneride 9, 100 TL'den 151)
+            # elde yalnız tehlikeli atak varsa ve bahsin tersini gösteriyorsa o da yeter (atak kendini kanıtlayana dek başka yerde sayılmaz)
+            if yuksek and (kar_ > des_ or not des_ and (yrm.get("isaret") or {}).get("tehlikeli atak") == -1):
                 sayac["yüksek oran, veriler ters yönde"] += 1
                 red("maçın verileri bahsin tersini gösteriyor")
                 continue
@@ -2253,7 +2366,7 @@ def dongu(durum, simdi, konu):
         kirmizi = (f", kırmızı kart: {ev} {kh}" if kh else "") + (f", {dep} {ka}" if ka else "")
         yrm = yorumlar.get((kid, m.get("st"), m.get("sov"), str(n))) or {"arti": [], "eksi": [], "puan": 0, "ters": False}
         dayanak = dayanakli(yrm)
-        metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{uyum_yazisi(yrm.get('isaret') or {})}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
+        metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorumlar.get(('veri', kid)) + chr(10) if yorumlar.get(('veri', kid)) else ''}{uyum_yazisi(yrm.get('isaret') or {})}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
                  f"Hesap: tutma %{100 * p:.0f} (adil oran {1 / p:.2f}), İddaa'nın oranı %{100 * ipi:.0f} diyor. "
                  f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}. Hesap doğruysa 100 TL'den ortalama {100 * p * od:.0f} TL.")
         if es:
@@ -2293,7 +2406,7 @@ def dongu(durum, simdi, konu):
                  "mac": f"{ev} - {dep}", "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": ad, "oran": od,
                  "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None, "bildirildi": False,
                  "baski": round(sh, 3) if sh is not None else None, "dayanak": dayanak, "isaret": yrm.get("isaret") or {}, "ters": yrm["ters"],
-                 "dusuk": dusuk_, **({"orta": orta_} if orta_ else {}), "arti": yrm["arti"][:3], "eksi": yrm["eksi"][:2], "not": (notlar[0] if notlar else ""), "kadro": kadro_notu}
+                 "dusuk": dusuk_, **({"orta": orta_} if orta_ else {}), "arti": yrm["arti"][:3], "eksi": yrm["eksi"][:2], "not": (notlar[0] if notlar else ""), "kadro": kadro_notu, "veri": yorumlar.get(("veri", kid)) or ""}
         # kullanıcı isteği (23.12): yalnız oran farkına dayanan öneri telefona gitmez; sayfada ve karnede ayrı izlenir
         # 23.12 akşamı: "düşük oran atmasın, yüksek oran atabilir". Yalnız 3.00 ve üstü; oranı ters yöne gidenler gitmez
         # 24.12 kullanıcı isteği: aynı maçtan farklı bahisler de gider; yalnız birebir aynı bahis aynı skorda tekrar gitmez
@@ -2318,6 +2431,7 @@ def dongu(durum, simdi, konu):
               + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if yrm["ters"] else "sessiz (düşük oran)" if od < 3.0 else "sessiz (aynı bahis zaten gönderildi)" if ayni else "sessiz (bildirim kapalı saat)")
               + f"; lehte: {' | '.join(yrm['arti']) or '-'}; aleyhte: {' | '.join(yrm['eksi']) or '-'}; {kadro_notu[:160]}")
     durum["_sayac"] = sayac
+    durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH)) if k_["gun"]}
     try:
         canli_surpriz(durum, aday100, simdi, konu)
     except Exception as h_:
