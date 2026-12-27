@@ -24,11 +24,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Geçmiş kuponları geri yükle
+        id: eski
         uses: actions/cache/restore@v4
         with:
           path: ~/KuponUygulamasi
           key: kupon-veri-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: kupon-veri-
+      - name: Kayıt gelmediyse bekle
+        if: steps.eski.outputs.cache-matched-key == ''
+        run: sleep 40
+      - name: Kaydı ikinci kez dene
+        id: eski2
+        if: steps.eski.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponUygulamasi
+          key: kupon-veri-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: kupon-veri-
+      - name: Kayıt yine gelmediyse dur   # 27.12: boş kayıtla başlayıp bütün geçmişin üstüne yazmasın
+        if: steps.eski.outputs.cache-matched-key == '' && steps.eski2.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          son=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow kupon.yml --status success --limit 1 --json createdAt --jq '.[0].createdAt')
+          if [ -n "$son" ] && [ $(( $(date -u +%s) - $(date -u -d "$son" +%s) )) -lt 518400 ]; then
+            echo "Birikmiş kayıt var ama yüklenemedi (son çalışma: $son). Geçmiş silinmesin diye bu tur atlanıyor."; exit 1
+          fi
+          echo "Kayıt yok: ilk kurulum"
       - name: Oran nöbeti kaydını al   # yalnız okunur: sayfada açık uyarılar ve nöbet karnesi
         continue-on-error: true
         uses: actions/cache/restore@v4

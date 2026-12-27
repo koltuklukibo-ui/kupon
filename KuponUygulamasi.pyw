@@ -41,6 +41,26 @@ def bas_harf(s):
     """İlk harfi Türkçe kuralla büyütür (iki -> İki, ilk -> İlk)."""
     return ("İ" if s[:1] == "i" else s[:1].upper()) + s[1:]
 
+_YAZ = Path.write_text
+
+
+def _atomik_yaz(self, veri, *a, **k):
+    """27.12 denetimi: kayıt dosyaları doğrudan üstüne yazılıyordu; çalışma tam o anda kesilirse yarım kalan dosya sonraki açılışta okunamaz,
+    sistem boş kayıtla başlar ve bütün geçmişin üstüne yazardı. Artık .json önce yan dosyaya yazılır, bitince tek hamlede yerine geçer."""
+    if self.suffix != ".json":
+        return _YAZ(self, veri, *a, **k)
+    yan = self.with_name(self.name + ".yeni")
+    try:
+        n = _YAZ(yan, veri, *a, **k)
+        os.replace(yan, self)
+        return n
+    except PermissionError:  # Windows: dosya o an başka programda açık
+        return _YAZ(self, veri, *a, **k)
+
+
+Path.write_text = _atomik_yaz
+
+
 
 DENETIM = Counter()  # veri tutarlılık denetiminde atılan/temizlenen kayıtlar
 TEKRARLAR = set()
@@ -3964,7 +3984,7 @@ def genis_kupon_html(simdi, kayit=()):
     return ("<section><h2>Geniş havuzdan kombineler</h2><p><small>Aşağıdaki kuponlar İddaa'nın Pinnacle ile karşılaştırılabilen "
             f"{g.get('mac', 0)} maçından kuruldu ({datetime.fromtimestamp(g['an'], TR):%H:%M} oranlarıyla). Tek ölçü fiyat: gerçek "
             "ihtimaline göre en az pahalı bahisler birleştirildi. Sakatlık, haber ve yorum süzgeci bu maçlarda yok; oynamadan önce "
-            "İddaa'daki oranın aynı olduğuna bak." + (f" Telefona gönderilenlerin karnesi: {karne}." if karne else "")
+            "İddaa'daki oranın aynı olduğuna bak." + (f" Bu kuponların karnesi: {karne}." if karne else "")
             + "</small></p></section>" + (dis_ or paket_html(paket)) + guven_ + "".join(kart))
 
 
@@ -17657,7 +17677,7 @@ def kart_cizgileri_ekle(havuz):
 
 
 def kart_kaydi(kart, ham, simdi, klasor, secim=None):
-    """İddaa kart 4.5 (2_49) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
+    """İddaa kart 4.5 (2_658) oranlarını kaydeder, maç bitince gerçek kart sayısıyla iki sayım kuralına göre (sarı+kırmızı;
     sarı + 2×kırmızı) 'Alt' ve 'Üst' bahislerinin gerçek dönüşünü ölçer. İddaa'nın oranı Pinnacle'dan ve bizim
     hakem etkili modelimizden sürekli 12-15 puan 'Üst' yönünde; ya İddaa kartı farklı sayıyor ya da Alt değerli."""
     # v2: 20.12.2026'dan önceki kayıtta oranlar yanlış pazardandı (2_49 = ilk yarı korner); yeni kayıt gerçek kart
@@ -17972,7 +17992,7 @@ KOR_NOKTA = {
 
 
 def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
-    """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_49 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
+    """İddaa'nın bizim kullanmadığımız iki pazarı: (1) 2_658 kart 4.5 alt/üst — bizim sarı kart modelimiz (hakem etkisiyle)
     ne diyor, İddaa ne diyor; sistematik fark (kırmızı kartı 2 sayıyor mu) ve maça özgü fark var mı; (2) 2_69 / 2_72 —
     ev sahibi / deplasman gol yemeden kazanır mı: Pinnacle'a uydurulmuş skor modeliyle eşleşiyor mu."""
     kart, temiz, t699, kor, korner = [], [], [], {}, []
@@ -18173,7 +18193,7 @@ def yeni_bakis_tani(havuz, ham, simdi=None, klasor=None):
         fark = [b - a for a, b, *_ in kart]
         ev_ = [max(a * ou, (1 - a) * oa) for a, b, ou, oa, m in kart]
         en = sorted(kart, key=lambda z: -max(z[0] * z[2], (1 - z[0]) * z[3]))[:4]
-        print(f"Yeni bakış - İddaa kart 4.5 (2_49): {len(kart)} maç; İddaa'nın 'Üst' ihtimali bizim sarı kart modelimizden "
+        print(f"Yeni bakış - İddaa kart 4.5 (2_658): {len(kart)} maç; İddaa'nın 'Üst' ihtimali bizim sarı kart modelimizden "
               f"ortalama {100 * statistics.mean(fark):+.1f} puan farklı (sapma {100 * statistics.pstdev(fark):.1f}); bizim "
               f"modele göre en iyi tarafın beklenen dönüşü ort. {statistics.mean(ev_):.2f}, 1 üstü {sum(e >= 1 for e in ev_)}; "
               "en iyiler: " + "; ".join(f"{m['HomeTeam']}-{m['AwayTeam']} biz %{100 * a:.0f} İddaa %{100 * b:.0f} "
@@ -20204,7 +20224,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612270945"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271008"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -289,6 +289,8 @@ def fikir(st, n, h, a):
     if y is not None:
         return y
     n = str(n)
+    if st == 4 and n == "0" and h != a:  # beraberlik gerideki takımın golünü ister, "az gol" değildir
+        return 0 if h < a else 1
     if st == 131:
         if n in ("Yok", "Hayır"):
             return 1 if h == 0 and a > 0 else 0 if a == 0 and h > 0 else "az gol"
@@ -1049,6 +1051,8 @@ def makul_sonuc(sk, mac):
     if not sk or not mac or len(mac.get("son") or []) != 2 or (mac.get("dk") or 0) < 88:
         return sk
     g = [int(x.get("g") or 0) for x in mac["son"]]
+    if not sum(g) and sum(int(x.get("g") or 0) for x in mac.get("en") or []):  # son okumada sayaç sıfırlanmış
+        return sk
     if mac["dk"] >= 104:  # uzatma oynandı: 90 dakikanın skoru gerekir
         if not any(o[1] == "g" and o[0] > 90 for o in mac.get("o") or []):
             return (g[0], g[1], *sk[2:])  # uzatmada gol yok: 90 dakika da böyle bitti (servis penaltıları gol saymış olabilir)
@@ -1089,13 +1093,40 @@ def olcum_sonuclandir(durum, biten, son, simdi):
 OLCUM_AD = {4: "maç sonucu", 14: "alt/üst", 18: "alt/üst", 23: "maçın kalanı", 34: "sıradaki gol", 131: "karşılıklı gol"}
 
 
+def oran_sicradi(durum, kid, e, skor, simdi):
+    """Skor değişmeden maç sonucu ihtimali bir turda 12+ puan oynadıysa gol atılmış ama skor kutusu geç kalmıştır (27.12 denetimi: Adelaide -
+    Central Coast 69. dakikada 0-0 görünürken ev sahibi 9.28'di, gol bir dakika sonra yazıldı). 3 dakika o maça öneri de ölçüm de yazılmaz."""
+    p = ms_oranlari(e)
+    g = durum.setdefault("_ms", {})
+    x = g.get(kid) or {}
+    ayni = x.get("skor") == list(skor)
+    bekle = x.get("bekle", 0) if ayni else 0
+    if p and ayni and x.get("p") and simdi.timestamp() - x["t"] <= 200 and max(abs(a_ - b_) for a_, b_ in zip(p, x["p"])) >= 0.12:
+        bekle = simdi.timestamp() + 180
+    g[kid] = {"skor": list(skor), "p": p or (x.get("p") if ayni else None), "t": simdi.timestamp() if p or not ayni else x.get("t", 0), "bekle": bekle}
+    return bekle > simdi.timestamp()
+
+
+def temiz_an(x, mac):
+    """Ölçüm anı güvenilir mi: eski kayıtlarda golün ya da kırmızı kartın yazıldığı dakikada da ölçülmüştü (1.452 anın 50'si; oran eski skora ait
+    olabilir). Yeni kayıtlar ("ta") zaten yalnız skoru ve oranı oturmuş anlarda yazılır."""
+    return bool(x.get("ta")) or not mac or not any(o[1] in ("g", "r") and o[0] == x["dk"] for o in mac.get("o") or [])
+
+
+def ters_an(x, st, n):
+    """Skor değişmeden oran bu bahsin tersine 4+ puan gitmişse canlıda öneri verilmiyor (yorum_kur "ters"); öğrenme de aynı kuralla ölçer."""
+    y, g = lehine(st, n), x.get("gd")
+    return y is not None and bool(g) and g[y] <= -0.04
+
+
 def olcum_karne(durum):
     """Hesabım İddaa'nın canlı oranından daha mı isabetli? ağırlık: İddaa'nın ihtimaline benim farkımın ne kadarı eklenince
     log-kayıp en düşük (0: İddaa her şeyi biliyor, 1: fark bütünüyle doğru); z maç bazında kümelenir."""
     kume, fark, tur, bask = {}, {}, {}, {}
     n_mac = 0
     for kid, m_ in durum.get("_olcum", {}).items():
-        v = [(o, x) for x in m_["s"] if x.get("sr") == OLCUM_SURUM for o in x["o"] if len(o) > 6 and o[6] is not None] if m_.get("son") else []
+        dv_ = (durum.get("_defter") or {}).get(kid)
+        v = [(o, x) for x in m_["s"] if x.get("sr") == OLCUM_SURUM and temiz_an(x, dv_) for o in x["o"] if len(o) > 6 and o[6] is not None] if m_.get("son") else []
         n_mac += bool(v)
         for o, x in v:
             st, _, n, od, q, p, r = o
@@ -1123,7 +1154,7 @@ def olcum_karne(durum):
             for sozluk, k in grup_:
                 y = sozluk.setdefault(k, [0, 0, 0.0, 0.0, 0.0, set()])
                 y[0] += 1; y[1] += r; y[2] += q; y[3] += p; y[4] += od * r; y[5].add(kid)
-            if p * od >= 1.0:
+            if p * od >= 1.0 and not ters_an(x, st, n):
                 y = fark.setdefault("hesaba göre kârlı", [0, 0, 0.0, 0.0, 0.0, set()])
                 y[0] += 1; y[1] += r; y[2] += q; y[3] += p; y[4] += od * r; y[5].add(kid)
     if not kume:
@@ -1158,10 +1189,10 @@ def esik_ogren(durum):
         if not m_.get("son"):
             continue
         for x in m_["s"]:
-            if x.get("rc") == 0 or x["dk"] < ILK_DAKIKA:
+            if x.get("rc") == 0 or x["dk"] < ILK_DAKIKA or not temiz_an(x, (durum.get("_defter") or {}).get(kid)):
                 continue
             for o in x["o"]:
-                if len(o) > 6 and o[6] in (0, 1) and 3.0 <= o[3] < 18.0 and o[5] * o[3] >= 1.0 and 0.02 <= o[5] - o[4] <= FARK_UST and o[5] >= 0.08:
+                if len(o) > 6 and o[6] in (0, 1) and 3.0 <= o[3] < 18.0 and o[5] * o[3] >= 1.0 and 0.02 <= o[5] - o[4] <= FARK_UST and o[5] >= 0.08 and not ters_an(x, o[0], o[2]):
                     fark = (x["h"] - x["a"]) * {"1": 1, "2": -1}.get(str(o[2]), 0)
                     if fark > -3:  # kopmuş maçta geride olan takıma öneri verilmiyor
                         satir.append((kid, x["dk"], o[3], o[5] * o[3], o[4], o[6]))
@@ -1215,15 +1246,15 @@ def dusuk_aile(st, sov, n, od, p, ipi, lb, kart_var):
 def dusuk_ogren(durum):
     """Düşük oran ailelerinin karnesi (her maçtan ilk uygun an) ve sayfada gösterilecek son izlenenler."""
     aile, liste = {a_: [] for a_ in DUSUK_AD}, []
-    for m_ in durum.get("_olcum", {}).values():
+    for kid, m_ in durum.get("_olcum", {}).items():
         gorulen = set()
         for x in sorted(m_["s"], key=lambda x: x["dk"]):
-            if x["dk"] < ILK_DAKIKA:
+            if x["dk"] < ILK_DAKIKA or not temiz_an(x, (durum.get("_defter") or {}).get(kid)):
                 continue
             aday = {}
             for o in x["o"]:
                 for a_ in dusuk_aile(o[0], o[1], o[2], o[3], o[5], o[4], x.get("lb"), x.get("rc") != 0):
-                    if a_ not in gorulen and (a_ not in aday or o[5] * o[3] > aday[a_][5] * aday[a_][3]):
+                    if a_ not in gorulen and not ters_an(x, o[0], o[2]) and (a_ not in aday or o[5] * o[3] > aday[a_][5] * aday[a_][3]):
                         aday[a_] = o
             for a_, o in aday.items():
                 gorulen.add(a_)
@@ -1370,7 +1401,7 @@ def dongu(durum, simdi, konu):
         except Exception as h_:
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         onceki = son.get(kid)
-        son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or "")]
+        son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or ""), kh, ka]
         if onceki and (h < onceki[0] or a < onceki[1]):  # gol geri alındı (VAR ya da veri hatası): o gol ilk gol sayılmaz
             for o in acik_bahisler(durum):
                 if o["canli"] == kid and [h, a] == list(o["skor"]):
@@ -1384,7 +1415,7 @@ def dongu(durum, simdi, konu):
             olcum_gol(durum, kid, "?" if h > onceki[0] and a > onceki[1] else kim)
             for o in acik_bahisler(durum):
                 if o["canli"] == kid and o.get("ilk_gol") is None and o["t"] < simdi.timestamp():
-                    o["ilk_gol"] = kim
+                    o["ilk_gol"] = "?" if h > onceki[0] and a > onceki[1] else kim  # iki takım aynı turda attıysa hangisinin ilk olduğu bilinmez
         mp = str(e.get("mpi") or "")
         bilgi = on.get(mp) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
         if not bilgi:
@@ -1418,24 +1449,29 @@ def dongu(durum, simdi, konu):
         bt = baski_toplam(kid, dk)
         sayac["baskı verisi olan"] += bt is not None
         gidis = None
+        oturmus = bool(onceki) and (h, a) == (onceki[0], onceki[1]) and (len(onceki) < 7 or (kh, ka) == (onceki[5], onceki[6]))
+        sicradi = oran_sicradi(durum, kid, e, (h, a, kh, ka), simdi)
+        if sicradi:
+            sayac["oran sıçradı, skor bekleniyor"] += 1
         if onceki and (h, a) == (onceki[0], onceki[1]):  # skorun değiştiği turda oran eski skora ait olabilir
             try:
                 gidis = oran_gidisi(durum, kid, e, bilgi, dk, (h, a, kh, ka), lb, simdi)
             except Exception as h_:
                 print(f"Oran gidişi hesaplanamadı: {type(h_).__name__}: {str(h_)[:80]}")
         try:
-            olcum_yaz(durum, kid, e, dk, h, a, kh + ka, D, simdi, {
-                "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
-                "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
-                "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None})
+            if oturmus and not sicradi:  # 27.12 denetimi: golün yazıldığı turda da ölçülüyordu; bayat oran sahte "ucuz oran" gösteriyordu
+                olcum_yaz(durum, kid, e, dk, h, a, kh + ka, D, simdi, {
+                    "ta": 1, "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
+                    "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
+                    "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None})
         except Exception as h_:
             print(f"Canlı ölçüm yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         try:
             korner_olc(durum, kid, e, dk, e.get("sc"))
         except Exception as h_:
             print(f"Canlı korner yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
-        if not onceki or (h, a) != (onceki[0], onceki[1]):
-            continue  # skor bu turda değişti: oranlar ve skor aynı ana ait olmayabilir
+        if not oturmus or sicradi:
+            continue  # skor (ya da kırmızı kart) bu turda değişti: oranlar ve skor aynı ana ait olmayabilir
         if not kart_var:
             sayac["kart bilgisi yok"] += 1
             say("kartsiz", kid)
@@ -1982,7 +2018,10 @@ def main():
         durum["_canli"] = None
         try:
             if time.time() - son_on > 600:
-                on_mac_topla(durum, simdi)
+                try:
+                    on_mac_topla(durum, simdi)
+                except Exception as h:  # bülten bir an gelmezse canlı takip durmasın; eldeki maç önü oranlarıyla sürer
+                    print(f"{simdi:%H:%M} maç önü bülteni alınamadı: {type(h).__name__}")
                 son_on = time.time()
             n_canli = dongu(durum, simdi, konu)  # 27.12 (kullanıcı: "mantıklıysa günün her anı canlı oran verebilir"): saat sınırı yok; gece sessiz (oncelik)
             if time.time() - son_sonuc > 300:
