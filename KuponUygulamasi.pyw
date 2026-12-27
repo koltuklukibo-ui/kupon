@@ -12696,12 +12696,13 @@ def dusuk_html(v, giden=""):
     isaret = {True: "✅", False: "❌", None: "⏳"}
     sat = "".join(f"<li>{isaret[x['sonuc']]} <b>{e(x['mac'])}</b> <small>{datetime.fromtimestamp(x['t'], TR):%d.%m} · dk {x['dk']}, {x['skor'][0]}-{x['skor'][1]}</small><br>"
                   f"{e(x['ad'])} · {x['oran']:.2f}</li>" for x in (v.get("liste") or [])[:15])
-    su_ = v.get("sut") or {}
-    kay += "".join(f"<li>{ad_}: {x_[0]} maçta {x_[1]} tuttu, 100 TL'den {x_[2]} TL</li>" for k_, ad_ in (("destek", "Şutların desteklediği"), ("karşı", "Şutların yalanladığı (gitmez)"))
-                   for x_ in [su_.get(k_) or [0]] if x_[0])
-    return ("<div class='karne'><p><b>Düşük oran sekmesi (1.40-1.65)</b></p><ul>" + kay + "</ul><p><small>27.12'den beri yalnız oran farkına bakan öneri gitmez: maçın içindeki şutlar, baskı, "
-            "kırmızı kart ya da değişiklikler bahsi desteklemeli. Şutların desteklediği bahisler bir arşivde (2.916 maç) %70, yalanladıkları %63 tuttu; bağımsız ikinci arşivde "
-            "(707 maç) %67 ve %66: işaret doğru yönde ama küçük. Şut verisi İngiltere, İtalya, İspanya, Almanya, Fransa, Hollanda, Portekiz, Belçika, İskoçya gibi liglerde var.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
+    guclu_ = ("şut", "baskı", "kırmızı kart") + tuple(v.get("sayilan") or ())
+    sat_uy = "".join(f"<li><b>{e(k_.capitalize())}</b> {'(kararda sayılır)' if k_ in guclu_ else '(yalnız izlenir)'}: " + "; ".join(
+        f"{ad_} {x_[y_][0]} maçta {x_[y_][1]} tuttu, İddaa {x_[y_][3]:.1f} bekliyordu" for y_, ad_ in (("destek", "bahisten yanayken"), ("karşı", "karşıyken")) if x_.get(y_)) + "</li>"
+                     for k_, x_ in sorted((v.get("isaret") or {}).items(), key=lambda z_: z_[0] not in guclu_))
+    return ("<div class='karne'><p><b>Düşük oran sekmesi (1.40-1.65)</b></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
+            "kart, korner ve oranın yönü okunur. Düşük oranda öneri ancak sayılan verilerden biri bahisten yanaysa ve hiçbiri karşı değilse gider; yüksek oranda karşıysa gitmez. Korner "
+            "ve oran yönü şimdilik yalnız izlenir: tutan 8 yüksek oranlı önerinin 4'ünde tersini söylüyorlardı. Kayıtları kendini kanıtlarsa kendiliğinden sayılmaya başlar.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
             + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
             + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
@@ -20516,7 +20517,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612271456"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612271529"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
