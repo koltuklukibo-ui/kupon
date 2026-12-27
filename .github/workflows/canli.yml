@@ -51,6 +51,7 @@ jobs:
       - name: Canlı maçları izle
         env:
           NTFY_KONU: ${{ secrets.NTFY_KONU }}
+          BSD_ANAHTAR: ${{ secrets.BSD_ANAHTAR }}
           CANLI_SURE: ${{ inputs.sure || '50' }}
         run: python3 canli.py
       - name: Canlı kaydını sakla

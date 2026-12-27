@@ -1657,6 +1657,63 @@ def espn_canli(simdi):
     return v
 
 
+# 27.12 (kullanıcı: "şut verisini bulup bulamayacağına bak"): ikinci kaynak, BSD (sports.bzzoiro.com, futbolu ücretsiz, günde 7.500 istek). ESPN'de
+# olmayan ligleri de veriyor: Fas, Tunus, Nijerya, Portekiz 3. Lig, İtalya Serie C, İngiltere Ulusal Lig... Anahtar BSD_ANAHTAR gizli değerinde; yoksa atlanır.
+BSD = "https://sports.bzzoiro.com/api/v2"
+BSD_GUNLUK = 6500
+_BSD = {"t": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": ""}
+
+
+def bsd_al(yol):
+    gun = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    if _BSD["gun"] != gun:
+        _BSD.update(gun=gun, n=0)
+    if _BSD["n"] >= BSD_GUNLUK:
+        raise RuntimeError("günlük BSD hakkı doldu")
+    _BSD["n"] += 1
+    istek = urllib.request.Request(BSD + yol, headers={"Authorization": "Token " + os.environ["BSD_ANAHTAR"].strip(), "Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
+    with urllib.request.urlopen(istek, timeout=15) as r:
+        return json.loads(r.read())
+
+
+def bsd_canli():
+    """BSD'de o an oynanan maçlar: [{"id", "ad": (ev, dep), "skor"}]; dakikada bir. Anahtar yoksa ya da hata varsa boş."""
+    if not os.environ.get("BSD_ANAHTAR", "").strip() or time.time() - _BSD["t"] < 50:
+        return _BSD["v"]
+    _BSD["t"], v = time.time(), []
+    ad = lambda x: str((x.get("name") or x.get("short_name")) if isinstance(x, dict) else x or "")
+    try:
+        d = bsd_al("/events/live/")
+        for e in d if isinstance(d, list) else d.get("results") or d.get("events") or d.get("data") or []:
+            ev, dep = (ad(e.get(f"{y_}_team") or e.get(f"{y_}_team_name") or e.get(y_)) for y_ in ("home", "away"))
+            if ev and dep and e.get("id") is not None and e.get("home_score") is not None and e.get("away_score") is not None:
+                v.append({"id": e["id"], "ad": [u.ad_anahtari(ev), u.ad_anahtari(dep)], "skor": [int(e["home_score"]), int(e["away_score"])]})
+        if not v and _BSD["hata"] != "bos":
+            _BSD["hata"] = "bos"
+            print(f"BSD canlı listesi boş ya da tanınmadı: {str(d)[:300]}")
+    except Exception as h_:
+        if _BSD["hata"] != type(h_).__name__:
+            _BSD["hata"] = type(h_).__name__
+            print(f"BSD canlı listesi okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
+    _BSD["v"] = v
+    return v
+
+
+def bsd_istatistik(x):
+    """Eşleşen BSD maçının sayıları, espn_canli ile aynı biçimde (3 dakikada bir okunur); şut sayısı vermiyorsa None."""
+    t_, v = _BSD["ist"].get(x["id"], (0, None))
+    if time.time() - t_ >= 170:
+        try:
+            s_ = (bsd_al(f"/events/{x['id']}/stats/") or {}).get("stats") or {}
+            sayi_ = lambda k: [int(float((s_.get(y_) or {}).get(k) or 0)) for y_ in ("home", "away")]
+            v = {"sut": sayi_("total_shots"), "isabet": sayi_("shots_on_target"), "korner": sayi_("corner_kicks"), "top": sayi_("ball_possession"),
+                 "kart": sayi_("yellow_cards") + sayi_("red_cards"), "kaynak": "BSD"} if s_ else None
+        except Exception:
+            pass
+        _BSD["ist"][x["id"]] = (time.time(), v)
+    return {**v, "ad": x["ad"], "skor": x["skor"]} if v and sum(v["sut"]) else None
+
+
 def tamamla_sc(sc, ist):
     """İddaa'nın boş (ya da sahte sıfır) bıraktığı korner ve kart sayıları ESPN'den doldurulmuş skor kutusu; maç defterine bu yazılır."""
     if not ist or not sc:
@@ -1681,7 +1738,7 @@ def mac_sutu(e, h, a, liste):
     if not v or v[0][0] < 0.6 or len(v) > 1 and v[1][0] > v[0][0] - 0.1:
         return None
     x = liste[v[0][1]]
-    return x if sum(x["sut"]) else None
+    return x if "sut" not in x or sum(x["sut"]) else None  # BSD listesinde sayılar ayrı istekle gelir
 
 
 SUT_ORT = 5.9  # takım başına ilk yarı ortalama şutu (2.916 maç)
@@ -1757,7 +1814,7 @@ def sayilan_isaretler(durum):
 def uyum_yazisi(v):
     """Bildirimde verilerin tek satırlık özeti; önce kararda sayılanlar."""
     if not v:
-        return "Veriler: bu maçta şut, korner ya da baskı bir taraf göstermiyor; öneri yalnız hesaba dayanıyor."
+        return "Veriler: bu maçta şut, korner ya da baskı verisi yok ya da bir taraf göstermiyor; öneri yalnız hesaba dayanıyor."
     sira = sorted(v.items(), key=lambda x: (x[0] not in GUCLU_ISARET, -x[1]))
     return "Veriler: " + ", ".join(f"{k} {'✔' if x > 0 else '✖'}" for k, x in sira) + f" ({len(v)} işaretin {sum(x > 0 for x in v.values())} tanesi bu bahisten yana)."
 
@@ -1848,6 +1905,10 @@ def dongu(durum, simdi, konu):
         dk = saat_duzelt(dk, son.get(kid), simdi)
         say("futbol", kid)
         ist_ = mac_sutu(e, h, a, espn_)
+        if not ist_ and 5 <= dk <= 88:
+            x_ = mac_sutu(e, h, a, bsd_canli())
+            ist_ = bsd_istatistik(x_) if x_ and "id" in x_ else None
+            sayac["şutu BSD'den"] += bool(ist_)
         if ist_:
             durum["_sutlar"][kid] = ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"] + ist_["kart"]
         try:
@@ -2093,9 +2154,10 @@ def dongu(durum, simdi, konu):
                     continue
                 g = p_ham * od
             elif dus_ and not (orta_ok and des_ < 1):
-                if des_ < 1 or kar_:
-                    # 27.12 (kullanıcı): düşük oranda yalnız oran farkına dayanan öneri yok; sayılan verilerden en az biri bahisten yana olacak, hiçbiri
-                    # tersini söylemeyecek
+                # 27.12 (kullanıcı): önce "yalnız oran farkına dayanmasın", 21.07'de "bulamadın diye maçları eleme": veri varsa en az biri bahisten yana
+                # olacak; maçta hiç veri yoksa öğrenilen eşiğin tamamı aranır (veriyle desteklenende eşik 0.04 gevşek)
+                veri_yok = not ist_ and not (yrm.get("isaret") or {}).keys() & set(GUCLU_ISARET)
+                if kar_ or des_ < 1 and not (veri_yok and p_ham * od >= ((durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER)):
                     sayac["düşük oran, veriler uyuşmuyor"] += 1
                     red("maçın verileri (şut, baskı, kırmızı kart) bahsi desteklemiyor")
                     continue
