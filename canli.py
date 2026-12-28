@@ -2639,6 +2639,7 @@ def dongu(durum, simdi, konu):
         # neredeyse hepsi verisizdi (21 öneride 4 tuttu); verisiz olanlar ölçülmeye devam eder, telefona ve canlı kuponlara girmez
         veri_var = bool(ist_ or sh is not None or bt is not None or atak_ or kh != ka)
         b_["veri"] = veri_yazisi(ist_, bt, atak_, ko_, tam_)
+        sinir_m = orta_sinir_ if ist_ else {**orta_sinir_, "yakın": 9.9}  # başa başa yakın bahis yalnız şut verisi olan maçta
         yorumlar[("D", kid)] = D
         acik_giden = [(o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]) for o_ in durum.get("oneriler", [])
                       if str(o_.get("canli")) == kid and o_.get("sonuc") is None and o_.get("bildirildi")]
@@ -2671,7 +2672,7 @@ def dongu(durum, simdi, konu):
                 continue
             yuksek, p_ham, zayif_ = od >= 3.0, p, False
             red = lambda neden, a_=(b_, st, sov, n, od, p, ipi, dk, (h, a), ev_, dep_): dk < ORTA_DAKIKA or bakis_aday(a_[0], neden, *a_[1:])
-            if not kart_var and orta_aile(st, n, od, p_ham, ipi, h, a, orta_sinir_) != "hesap":
+            if not kart_var and orta_aile(st, n, od, p_ham, ipi, h, a, sinir_m) != "hesap":
                 continue
             if cg:
                 red("maç öncesi oranı yok, gücü canlı orandan kuruldu; önce ölçülüyor")
@@ -2697,9 +2698,12 @@ def dongu(durum, simdi, konu):
                 sayac["maç kopmuş, geride olan takım"] += 1
                 red("maç kopmuş, geride olan takım")
                 continue
+            if not ist_ and not veri_var and orta_aile(st, n, od, p_ham, ipi, h, a, orta_sinir_) == "yakın" and dk >= ORTA_DAKIKA and af_sor(kid, True):
+                red("başa başa yakın; şut verisi soruluyor, bir dakika sonra yeniden bakılacak")
+                continue
             if not dus_ and ((p_ham * od if yuksek else g) < 0.98 or (p_ham if yuksek else p) - ipi < 0.02):
                 red("oran, tutma ihtimaline göre düşük kalıyor")
-                if not orta_aile(st, n, od, p_ham, ipi, h, a, orta_sinir_):
+                if not orta_aile(st, n, od, p_ham, ipi, h, a, sinir_m):
                     continue
                 zayif_ = True  # orta oranın kendi karnesi var (tur_ogren); canlı kuponlara girmez
             yrm = yorum_kur(st, sov, n, ev_, dep_, baglam)
@@ -2729,7 +2733,7 @@ def dongu(durum, simdi, konu):
                 continue
             des_, kar_ = uyum(yrm.get("isaret") or {}, sayilan_isaretler(durum))
             # "bariz" orta oran: maçın verisi karşı değil, maçın yorumu (kadro, değişiklik, şut) da yalnız aleyhte konuşmuyor
-            orta_ok = bool(orta_aile(st, n, od, p_ham, ipi, h, a, orta_sinir_)) and not yrm["ters"] and not kar_ and bool(yrm["arti"] or not yrm["eksi"])
+            orta_ok = bool(orta_aile(st, n, od, p_ham, ipi, h, a, sinir_m)) and not yrm["ters"] and not kar_ and bool(yrm["arti"] or not yrm["eksi"])
             # elde yalnız tehlikeli atak varsa ve bahsin tersini gösteriyorsa o da yeter (atak kendini kanıtlayana dek başka yerde sayılmaz)
             if yuksek and (kar_ > des_ or not des_ and (yrm.get("isaret") or {}).get("tehlikeli atak") == -1):
                 sayac["yüksek oran, veriler ters yönde"] += 1
@@ -2760,7 +2764,7 @@ def dongu(durum, simdi, konu):
                 dusuk_acik.add((kid, str(st), str(sov), str(n)))
             elif orta_ok:
                 g, p = p_ham * od, p_ham  # bu grupta hesabın kendisi tutarlı: 48 maçta hesap %56, tutan %58
-                orta_acik[(kid, str(st), str(sov), str(n))] = ORTA[orta_aile(st, n, od, p_ham, ipi, h, a, orta_sinir_)] if kart_var else ORTA_KARTSIZ
+                orta_acik[(kid, str(st), str(sov), str(n))] = ORTA[orta_aile(st, n, od, p_ham, ipi, h, a, sinir_m)] if kart_var else ORTA_KARTSIZ
             elif g < ESIK or not (0.03 <= p - ipi <= FARK_UST):
                 red("maçın verileri bahsin tersini gösteriyor" if kar_ or yrm["eksi"] and not yrm["arti"] else "fark yeterli değil")
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
@@ -2854,6 +2858,7 @@ def dongu(durum, simdi, konu):
                 "Yaklaşık başa baş: 10'da 3-4'ü yatar, yüksek girme."
         if orta_:
             x_ = (durum.get("turler") or {}).get(orta_) or {}
+            metin += "\nBaşa baş bahis: kâr beklenmez, maçın verisine bakıp gelir diyorsan." if orta_ == ORTA["yakın"] else "\nHesaba göre kârlı görünüyor."
             metin += ("\nBu maçta kırmızı kart bilgisi yok: girmeden önce takımların kaç kişi olduğuna bak." if orta_ == ORTA_KARTSIZ else "") + f"\nOrta oran: tutarsa 100 TL'den {100 * od:.0f} TL döner." + (
                 f" Bu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu (İddaa {x_['iddaa']:.0f} bekliyordu), 100 TL'den {x_['don']} TL döndü; garanti değil." if x_.get("mac") else "")
         if od >= 3.0:
@@ -2884,7 +2889,7 @@ def dongu(durum, simdi, konu):
         gonder = (od >= 3.0 or dusuk_ or orta_) and not yrm["ters"] and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'Orta oran {od:.2f}' if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
+                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
@@ -3038,7 +3043,7 @@ def ek_sonuclandir(m_):
             o[6:] = [r]
 
 
-ORTA = {"hesap": "orta oran: ihtimaline göre iyi para veren"}
+ORTA = {"hesap": "orta oran: ihtimaline göre iyi para veren", "yakın": "orta oran: başa başa yakın, maçın şut verisi var"}
 ORTA_KARTSIZ = "orta oran: kırmızı kart bilgisi olmayan maç"  # 27.12: 11 maçta 5 tuttu, 107; 3.00 üstü aynı maçlarda 18'de 2 (41): yüksek oran kapalı kalır
 
 
@@ -3046,17 +3051,20 @@ ORTA_KARTSIZ = "orta oran: kırmızı kart bilgisi olmayan maç"  # 27.12: 11 ma
 # Üç kural vardı; ikisi kalktı. "gelir" (tutma ihtimali %54+): görmediği 69 maçta 36, 100 TL'den 86. "önde" (öndeki takım, hesap x oran 0.88+): kayıtta 24 maçta 16
 # tuttu ama hepsi kendi hesabımıza göre zararınaydı; hesap öndeki takımı eksik göstermiyor (18.580 devre arası: zayıf takım öndeyken hesap %52.0, gerçek %51.9;
 # canlı kayıtta %50.8 / %49.2), yani 16/24 şanstı (Macarthur FC 1.84: hesap %50, 100 TL'den 92). Kalan tek kural: hesap x oran en az 1.00, sıkısını kayıt seçer
-SINIRLAR = {"hesap": (1.0, 1.02, 1.04, 1.06)}
-SINIR = {"hesap": 1.0}
+# 28.12 12.48 (kullanıcı): "az gelmesin, ama veriler sayesinde bir şeyler bilebilmeliyiz". "yakın": hesap x oran 0.96-1.00, YALNIZ şut verisi olan maçta.
+# Deneme: bu bandın tamamı kayıtta 38 maçta 15, 100 TL'den 88 (kötü); şutu olanlar yalnız 2 maç, yani bilinmiyor. Kendi karnesi sıfırdan tutulur, 15 maçtan
+# sonra zarar ediyorsa kendiliğinden kapanır. Hesap İddaa'dan ayrılınca gerçek, farkın 0.75 ± 0.41'i kadar hesaba yakın çıktı (205 maç; is/erken/karisim.py)
+SINIRLAR = {"hesap": (1.0, 1.02, 1.04, 1.06), "yakın": (0.96, 0.98)}
+SINIR = {"hesap": 1.0, "yakın": 0.96}
 
 
 def orta_deger(aile, st, n, od, p, q, h, a):
-    """Bahsin ölçüsü, hesap x oran (sınırla karşılaştırılır); 1.60-2.99 dışında ya da İddaa'yla fark 2-15 puan değilse None."""
-    return p * od if 1.60 <= od <= 2.99 and 0.02 <= p - q <= FARK_UST else None
+    """Bahsin ölçüsü, hesap x oran (sınırla karşılaştırılır); 1.40-2.99 dışında ya da İddaa'yla fark 2-15 puan değilse None. "yakın" yalnız 1.00'ın altı."""
+    return p * od if 1.40 <= od <= 2.99 and 0.02 <= p - q <= FARK_UST and (aile != "yakın" or p * od < 1.0) else None
 
 
 def orta_aile(st, n, od, p, q, h, a, sinir=None):
-    """1.60-2.99 oranlı bahis telefona gidecek kadar iyi mi: kuralın adı ("hesap") ya da None. Sınırı sinir_ogren kayıttan seçer."""
+    """1.40-2.99 oranlı bahis telefona gidecek kadar iyi mi: kuralın adı ("hesap", "yakın") ya da None. Sınırı sinir_ogren kayıttan seçer."""
     for aile in SINIRLAR:
         x = orta_deger(aile, st, n, od, p, q, h, a)
         if x is not None and x >= (sinir or {}).get(aile, SINIR[aile]):
@@ -3078,6 +3086,8 @@ def sinir_ogren(durum):
             if x["dk"] < ORTA_DAKIKA or x.get("rc") == 0 or x.get("iptal") or not temiz_an(x, dv_):
                 continue
             for a_ in SINIRLAR:
+                if a_ == "yakın" and not x.get("su"):
+                    continue
                 v = [(d_, o) for o in x["o"] if len(o) > 6 and o[6] in (0, 1) and not ters_an(x, o[0], o[2])
                      for d_ in [orta_deger(a_, o[0], o[2], o[3], o[5], o[4], x["h"], x["a"])] if d_ is not None]
                 for L in SINIRLAR[a_]:

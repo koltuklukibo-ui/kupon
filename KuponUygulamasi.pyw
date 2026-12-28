@@ -12704,7 +12704,7 @@ def dusuk_html(v, giden=""):
     sat_uy = "".join(f"<li><b>{e(k_.capitalize())}</b> {'(kararda sayılır)' if k_ in guclu_ else '(yalnız izlenir)'}: " + "; ".join(
         f"{ad_} {x_[y_][0]} maçta {x_[y_][1]} tuttu, İddaa {x_[y_][3]:.1f} bekliyordu" for y_, ad_ in (("destek", "bahisten yanayken"), ("karşı", "karşıyken")) if x_.get(y_)) + "</li>"
                      for k_, x_ in sorted((v.get("isaret") or {}).items(), key=lambda z_: z_[0] not in guclu_))
-    return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>Tek kural: tutma ihtimali × oran en az 1.00. 28 Aralık'ta “sistem gelir diyorsa ver” ve “öndeki takım” kuralları kalktı: ilki görmediği 69 maçta 100 TL'den 86 döndürdü, ikincisi 18.580 maçlık arşivde doğrulanmadı.</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
+    return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>İki kural: tutma ihtimali × oran en az 1.00 (kârlı görünen); 0.96-1.00 arası yalnız şut verisi olan maçta “başa baş” diye gider, deneme: 15 maçtan sonra zarar ediyorsa kendiliğinden kapanır. 28 Aralık'ta “sistem gelir diyorsa ver” ve “öndeki takım” kuralları kalktı: ilki görmediği 69 maçta 100 TL'den 86 döndürdü, ikincisi 18.580 maçlık arşivde doğrulanmadı.</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
             "kart, korner ve oranın yönü okunur. Veriler bahsin tersini gösteriyorsa öneri gitmez; şut ayrıca tutma ihtimalinin içindedir. Verisi hiç bulunamayan maçta 3.00 altı elenmez, 3.00 üstü gitmez. Baskı, korner "
             "ve oran yönü ile tehlikeli atak sayısı (28.12'den beri, şut verilmeyen liglerde) şimdilik yalnız izlenir: korner ve oran yönü tutan 8 yüksek oranlı önerinin 4'ünde tersini söylüyordu. Kayıtları kendini kanıtlarsa kendiliğinden sayılmaya başlar.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
@@ -12750,7 +12750,7 @@ def bakis_html(d, gun):
     yz = lambda a, L: f"{L:.2f}"
     sinir_ = ("<p><b>Sınırları sistem seçiyor</b></p><ul>" + "".join(
         f"<li>{ad}: <b>{yz(a, sn[a])}</b> <small>(denenenler: " + ", ".join(f"{yz(a, L)} → {n} maçta {t}, {dn} TL" for L, n, t, dn in kyt.get(a) or []) + ")</small></li>"
-        for a, ad in (("hesap", "Orta oran, ihtimal × oran en az"),) if a in sn)
+        for a, ad in (("hesap", "Kârlı görünen, ihtimal × oran en az"), ("yakın", "Başa baş (yalnız şut verisi olan maç), ihtimal × oran en az")) if a in sn)
         + "</ul><p><small>En az 20 maçı olan sınırlardan 100 TL'den en çok döndüreni; her maç bitince yeniden hesaplanır.</small></p>") if sn else ""
     return ((f"<details><summary><b>Bugün incelenen canlı maçlar ({len(v)})</b></summary><p><small>İnceleme maç İddaa'da canlıya düştüğü an başlar. Düşük oranlı diye bahis elenmez; tutma ihtimaline göre az para veren bahis elenir. Kayıtta (189 maç, 1.40-2.99 oran) elenenler 100 TL'den 78, geçenler 97 TL döndürdü. 27.12'den beri her maçın İddaa sayfasındaki alt/üst çizgilerinin hepsine, "
              "handikaba, takım gollerine, çifte şansa, skora ve ilk yarı bahislerine bakılıyor (birkaç dakikada bir). Takımların genel gol istatistiği maç öncesi oranın içinde: "
@@ -12846,7 +12846,7 @@ def canli_html(simdi):
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen ve maçın içinden verisi (şut, baskı, atak, kırmızı kart) olan yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler düşük oran sekmesine düşer; 28 Aralık'tan beri orada tek kural var: tutma ihtimali × oran en az 1.00, yani kendi hesabımıza göre zararına olan bahis gitmez. Bir maçta gönderilen öneri sonuçlanana kadar onunla çelişen başka öneri gitmez; ikisi aynı anda çıkarsa düşük oranlı olan gider. Günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece iki sekmeye de kendi özeti; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "burada sebebiyle yazar. Telefona avantajlı görünen ve maçın içinden verisi (şut, baskı, atak, kırmızı kart) olan yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler düşük oran sekmesine düşer; 28 Aralık'tan beri orada iki kural var: tutma ihtimali × oran en az 1.00 (kârlı görünen) ya da 0.96-1.00 ve maçın şut verisi varsa (başa baş, deneme). Bir maçta gönderilen öneri sonuçlanana kadar onunla çelişen başka öneri gitmez; ikisi aynı anda çıkarsa düşük oranlı olan gider. Günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece iki sekmeye de kendi özeti; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -20556,7 +20556,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612280933"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612280955"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
