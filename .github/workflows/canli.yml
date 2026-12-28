@@ -55,6 +55,7 @@ jobs:
           PITCH_ANAHTAR: ${{ secrets.PITCH_ANAHTAR }}
           APIF_ANAHTAR: ${{ secrets.APIF_ANAHTAR }}
           SSTATS_ANAHTAR: ${{ secrets.SSTATS_ANAHTAR }}
+          RAPIDAPI_ANAHTAR: ${{ secrets.RAPIDAPI_ANAHTAR }}
           CANLI_SURE: ${{ inputs.sure || '50' }}
         run: python3 canli.py
       - name: Canlı kaydını sakla

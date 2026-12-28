@@ -2373,9 +2373,125 @@ def af_sayilar(r, ev_id):
             "atak": None, "xg": sayi_("xg"), "kaynak": "API-Football"}
 
 
+# 28.12 20.23 (kullanıcı RapidAPI anahtarını ekledi): Highlightly, ücretsiz plan günde 100 istek. Öbür kaynakların şut vermediği yerlerden Katar QSL Kupası ve İsrail
+# 3. liginde şutu maç oynanırken veriyor (denendi). Mali, Fildişi'nde yalnız toplam atak veriyor: o şut farkını zayıf söylüyor (231 maç, r 0.54; tehlikeli atak 0.75),
+# hesaba girmez. İngiltere 6. ligi listesinde yok. Hak az olduğundan yalnız öneri adayı çıkan verisiz maç sorulur
+HL = "https://football-highlights-api.p.rapidapi.com"
+HL_GUNLUK, HL_DUSUK, HL_LISTE = 90, 60, 24  # 60'tan sonrası yalnız yüksek orana; listeye günde en çok 24 istek
+_HL = {"t": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "liste": 0, "hata": "", "dur": 0.0}
+HL_AD = {"shots on target": "isabet", "shots off target": "disari", "blocked shots": "blok", "corners": "korner", "possession": "top", "yellow cards": "sari", "red cards": "kirmizi", "attacks": "atak"}
+
+
+def hl_hak():
+    gun = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    if _HL["gun"] != gun:
+        _HL.update(gun=gun, n=0, liste=0)
+    return HL_GUNLUK - _HL["n"] if os.environ.get("RAPIDAPI_ANAHTAR", "").strip() and time.time() >= _HL["dur"] else 0
+
+
+def hl_al(yol):
+    """RapidAPI'nin söylediği kalan hak bitince sıfırlanana dek sorulmaz (hakkı aşmak ücretli olabilir)."""
+    if hl_hak() <= 0:
+        raise RuntimeError("Highlightly hakkı doldu")
+    _HL["n"] += 1
+    istek = urllib.request.Request(HL + yol, headers={"x-rapidapi-key": os.environ["RAPIDAPI_ANAHTAR"].strip(), "x-rapidapi-host": HL.split("//")[1], "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(istek, timeout=25) as r:
+            kalan, sure = r.headers.get("x-ratelimit-requests-remaining"), r.headers.get("x-ratelimit-requests-reset")
+            if str(kalan).isdigit() and int(kalan) <= 5:
+                _HL["dur"] = time.time() + (int(sure) if str(sure).isdigit() else 6 * 3600)
+            return json.loads(r.read())
+    except urllib.error.HTTPError as h_:
+        if h_.code in (401, 403, 429):
+            _HL["dur"] = time.time() + 6 * 3600
+        raise
+
+
+def hl_hata(h_, ne):
+    if _HL["hata"] != type(h_).__name__:
+        _HL["hata"] = type(h_).__name__
+        print(f"Highlightly {ne} okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
+
+
+def hl_liste():
+    """Günün maçları, 45 dakikada bir (sayfa başına 100 maç, tek istek)."""
+    if time.time() - _HL["t"] < 2700 or hl_hak() <= 0 or _HL["liste"] >= HL_LISTE:
+        return _HL["v"]
+    _HL["t"], v, of = time.time(), [], 0
+    try:
+        while of < 500 and _HL["liste"] < HL_LISTE:
+            _HL["liste"] += 1
+            d = hl_al(f"/matches?date={datetime.now(timezone.utc):%Y-%m-%d}&limit=100&offset={of}")
+            for x in d.get("data") or []:
+                ham = [str((x.get(f"{y_}Team") or {}).get("name") or "") for y_ in ("home", "away")]
+                try:
+                    bas = datetime.fromisoformat(str(x.get("date")).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+                if all(ham) and x.get("id"):
+                    v.append({"id": x["id"], "ham": ham, "ad": [u.ad_anahtari(z) for z in ham], "bas": bas, "ev": (x.get("homeTeam") or {}).get("id"),
+                              "ligad": f"{(x.get('country') or {}).get('name')} {(x.get('league') or {}).get('name')}"})
+            of += 100
+            if of >= ((d.get("pagination") or {}).get("totalCount") or 0):
+                break
+        _HL["v"] = v
+    except Exception as h_:
+        hl_hata(h_, "listesi")
+        _HL["v"] = v or _HL["v"]
+    return _HL["v"]
+
+
+def hl_sayilar(r, ev_id):
+    """/statistics yanıtı -> bsd_istatistik biçimi; isabetli ve isabetsiz şut yazılı değilse None."""
+    y = {}
+    for i, t_ in enumerate(r if isinstance(r, list) else (r or {}).get("data") or []):
+        no = (t_.get("team") or {}).get("id")
+        y[(0 if no == ev_id else 1) if no is not None and ev_id is not None else i] = {HL_AD.get(str(z.get("displayName") or z.get("name")).lower()): z.get("value") for z in t_.get("statistics") or []}
+    if set(y) != {0, 1}:
+        return None
+
+    def sayi_(k):
+        z = [y[i].get(k) for i in (0, 1)]
+        return [float(q) for q in z] if all(isinstance(q, (int, float)) and not isinstance(q, bool) for q in z) else None
+    tam = lambda k: (lambda z: z and [int(q) for q in z])(sayi_(k))
+    if not tam("isabet") or not tam("disari"):
+        return None
+    sut = [sum(z) for z in zip(tam("isabet"), tam("disari"), tam("blok") or [0, 0])]
+    if not sum(sut):
+        return None
+    top = sayi_("top")
+    return {"sut": sut, "isabet": tam("isabet"), "korner": tam("korner"), "top": [round(100 * q) if q <= 1 else round(q) for q in top] if top else None,
+            "kart": tam("sari") + tam("kirmizi") if tam("sari") and tam("kirmizi") else None, "atak": None, "xg": None, "kaynak": "Highlightly"}
+
+
+def hl_istatistik(durum, e, h, a, dk, simdi):
+    """Sorulması istenen maçın şutları (5 dakikada bir). Dört maçında hiç şut vermeyen lig bir daha sorulmaz (durum["hl_lig"]: lig, [sorulan, şutu gelen])."""
+    bas = simdi.timestamp() - 60 * (dk + (15 if dk > 45 else 0))
+    x = mac_sutu(e, h, a, [{**z, "skor": [h, a]} for z in hl_liste() if abs(z["bas"] - bas) <= 30 * 60])
+    if not x:
+        return None
+    lig_ = durum.setdefault("hl_lig", {}).setdefault(x["ligad"], [0, 0])
+    if lig_[0] >= 4 and not lig_[1]:
+        return None
+    ilk = x["id"] not in _HL["ist"]
+    t_, v = _HL["ist"].get(x["id"], (0, None))
+    if time.time() - t_ >= 300 and hl_hak() > 0:
+        try:
+            v = hl_sayilar(hl_al(f"/statistics/{int(x['id'])}"), x["ev"])
+            if ilk:
+                lig_[0] += 1
+                lig_[1] += bool(v)
+                print(f"Highlightly: {e.get('hn')} - {e.get('an')} ({x['ligad']}, dk {dk}): " + (f"şut {v['sut'][0]}-{v['sut'][1]}" if v else "şut verisi yok"))
+        except Exception as h_:
+            hl_hata(h_, "istatistiği")
+            v = None
+        _HL["ist"][x["id"]] = (time.time(), v)
+    return v if time.time() - _HL["ist"][x["id"]][0] < 420 else None
+
+
 def af_sor(kid, dusuk=False):
-    """Öneri adayı çıkan verisiz maçı API-Football'a sordurur. True: bu tur ilk kez istendi, yanıt sonraki turda; öneri bir tur beklesin."""
-    if af_hak() <= (AF_GUNLUK - AF_DUSUK if dusuk else 0):
+    """Öneri adayı çıkan verisiz maçı Highlightly'ye ve API-Football'a sordurur. True: bu tur ilk kez istendi, yanıt sonraki turda; öneri bir tur beklesin."""
+    if af_hak() <= (AF_GUNLUK - AF_DUSUK if dusuk else 0) and hl_hak() <= (HL_GUNLUK - HL_DUSUK if dusuk else 0):
         return False
     t_, simdi_ = _AF["iste"].get(kid), time.time()
     if t_ and simdi_ - t_[0] < 1800:
@@ -2670,7 +2786,7 @@ def dongu(durum, simdi, konu):
         v_ = huni.setdefault(ad, [])
         if kid_ not in v_:
             v_.append(kid_)
-    for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF)):  # günlük istek sayısı turlar (50 dakikalık çalışmalar) arasında da sürsün
+    for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF), ("hl", _HL)):  # günlük istek sayısı turlar (50 dakikalık çalışmalar) arasında da sürsün
         x_ = (durum.get("hak") or {}).get(ad_) or {}
         if not k_["gun"] and x_:
             k_.update(gun=x_["gun"], n=x_["n"])
@@ -2709,6 +2825,12 @@ def dongu(durum, simdi, konu):
                     ist_ = {**ek_, **{k_: ek_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": ek_["kart"] or [0, 0, 0, 0]}
                 sayac["şutu BSD'den"] += bool(ist_)
                 sayac["atağı BSD'den"] += bool(atak_)
+        if not ist_ and kid in _AF["iste"] and time.time() - _AF["iste"][kid][1] < 900:
+            hl_ = hl_istatistik(durum, e, h, a, dk, simdi)
+            if hl_:
+                ist_ = {**hl_, **{k_: hl_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": hl_["kart"] or (ek_ or {}).get("kart") or [0, 0, 0, 0]}
+                ek_ = ek_ or (None if hl_["kart"] else hl_)
+                sayac["şutu Highlightly'den"] += 1
         if not ist_ and kid in _AF["iste"] and time.time() - _AF["iste"][kid][1] < 900:
             af_ = af_istatistik(durum, e, h, a)
             if af_:
@@ -3173,7 +3295,7 @@ def dongu(durum, simdi, konu):
               + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if engel(yrm) else "sessiz (düşük oran)" if od < 3.0 else "sessiz (aynı bahis zaten gönderildi)" if ayni else "sessiz (bildirim kapalı saat)")
               + f"; lehte: {' | '.join(yrm['arti']) or '-'}; aleyhte: {' | '.join(yrm['eksi']) or '-'}; {kadro_notu[:160]}")
     durum["_sayac"] = sayac
-    durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF)) if k_["gun"]}
+    durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF), ("hl", _HL)) if k_["gun"]}
     try:
         canli_surpriz(durum, aday100, simdi, konu)
     except Exception as h_:
@@ -3837,7 +3959,7 @@ def main():
     except Exception as h_:
         print(f"Eski kayıt onarımı yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     print("Veri kaynağı anahtarları: " + ", ".join(f"{a_} {'var' if os.environ.get(k_, '').strip() else 'YOK'}" for a_, k_ in (
-        ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"))) + ("; SStats kişisel anahtarla" if os.environ.get("SSTATS_ANAHTAR", "").strip() else "; SStats anahtarsız") + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}")
+        ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"), ("Highlightly", "RAPIDAPI_ANAHTAR"))) + ("; SStats kişisel anahtarla" if os.environ.get("SSTATS_ANAHTAR", "").strip() else "; SStats anahtarsız") + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}; Highlightly ligleri [sorulan, şutu gelen]: {durum.get('hl_lig') or {}}, bugünkü istek {((durum.get('hak') or {}).get('hl') or {}).get('n', 0)}")
     try:
         olcum_cevir(durum)
     except Exception as h_:
