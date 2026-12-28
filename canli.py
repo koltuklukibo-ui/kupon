@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import socket
 import sys
 import time
 import unicodedata
@@ -1984,8 +1985,15 @@ def sst_al(yol):
 
 
 def sst_hata(h_, ne):
+    if "dinlendiriliyor" in str(h_):  # asıl hata zaten yazıldı
+        return
     if _SST["hata"] != type(h_).__name__:
         _SST["hata"] = type(h_).__name__
+        if "unreachable" in str(h_):  # son denenen IPv6 adresinin hatası; asıl sebep IPv4'ünkü
+            try:
+                socket.create_connection((socket.gethostbyname(SST.split("//")[1]), 443), timeout=8).close()
+            except OSError as g_:
+                h_ = f"IPv4 bağlantısı: {type(g_).__name__} {g_}"
         print(f"SStats {ne} okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
 
 
@@ -2392,10 +2400,14 @@ def sayilan_isaretler(durum):
     return tuple(dict.fromkeys(GUCLU_ISARET + tuple((durum.get("dusuk") or {}).get("sayilan") or ())))
 
 
-def uyum_yazisi(v):
-    """Bildirimde verilerin tek satırlık özeti; önce kararda sayılanlar."""
+def uyum_yazisi(v, sut=False, gol=False):
+    """Bildirimde verilerin tek satırlık özeti; önce kararda sayılanlar. sut: bu maçın şut verisi var mı, gol: alt/üst, KG gibi gol sayısı bahsi mi."""
     if not v:
-        return "Veriler: maçın verisi yok ya da bir tarafı göstermiyor; öneri hesaba dayanıyor."
+        # 28.12 (kullanıcı): "maçın verisi yok diyor". Şut verisi olan maçta da öyle yazıyordu (AL Tai, AL Jandal)
+        if not sut:
+            return "Veriler: bu maçın şut verisi hiçbir kaynağımızda yok; öneri skora, dakikaya ve takımların gücüne dayanıyor."
+        return "Veriler: " + ("şut verisi var ama gol sayısını şut söylemiyor; öneri skora, dakikaya ve takımların gücüne dayanıyor." if gol else
+                              "şut verisi hesaba katıldı; bir taraf belirgin baskın değil.")
     sira = sorted(v.items(), key=lambda x: (x[0] not in GUCLU_ISARET, -x[1]))
     return "Veriler: " + ", ".join(f"{k} {'✔' if x > 0 else '✖'}" for k, x in sira) + f" ({len(v)} işaretin {sum(x > 0 for x in v.values())} tanesi bu bahisten yana)."
 
@@ -2697,6 +2709,7 @@ def dongu(durum, simdi, konu):
         # neredeyse hepsi verisizdi (21 öneride 4 tuttu); verisiz olanlar ölçülmeye devam eder, telefona ve canlı kuponlara girmez
         veri_var = bool(ist_ or sh is not None or bt is not None or atak_ or kh != ka)
         b_["veri"] = veri_yazisi(ist_, bt, atak_, ko_, tam_)
+        yorumlar[("sut", kid)] = bool(ist_)
         sinir_m = orta_sinir_ if ist_ else {**orta_sinir_, "yakın": 9.9}  # başa başa yakın bahis yalnız şut verisi olan maçta
         yorumlar[("D", kid)] = D
         acik_giden = [(o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]) for o_ in durum.get("oneriler", [])
@@ -2897,7 +2910,7 @@ def dongu(durum, simdi, konu):
         kirmizi = (f", kırmızı kart: {ev} {kh}" if kh else "") + (f", {dep} {ka}" if ka else "")
         yrm = yorumlar.get((kid, m.get("st"), m.get("sov"), str(n))) or {"arti": [], "eksi": [], "puan": 0, "ters": False}
         dayanak = dayanakli(yrm)
-        metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorumlar.get(('veri', kid)) + chr(10) if yorumlar.get(('veri', kid)) else ''}{uyum_yazisi(yrm.get('isaret') or {})}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
+        metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorumlar.get(('veri', kid)) + chr(10) if yorumlar.get(('veri', kid)) else ''}{uyum_yazisi(yrm.get('isaret') or {}, bool(yorumlar.get(('sut', kid))), str(n) in ('Üst', 'Alt', 'Var', 'Yok', 'Olmaz'))}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
                  f"Hesap: tutma %{100 * p:.0f} (adil oran {1 / p:.2f}), İddaa'nın oranı %{100 * ipi:.0f} diyor. "
                  f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}. Hesap doğruysa 100 TL'den ortalama {100 * p * od:.0f} TL.")
         if es:
