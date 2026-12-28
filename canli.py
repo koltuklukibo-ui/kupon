@@ -59,7 +59,9 @@ ESIK = 1.05           # normal öneri (telefona gitmez, yalnız ölçüm)
 # (alt, üst, denenecek eşikler, en az maç)
 YUKSEK_DILIM = ((3.0, 5.0, (1.06, 1.10, 1.15, 1.20), 8), (5.0, 18.0, (1.06, 1.10, 1.15, 1.20), 8))
 ILK_DAKIKA = 20
-ORTA_DAKIKA = 8          # 1.66-2.99 oranlı öneri bu dakikadan sonra (ilk 20 dakikada hesap İddaa kadar isabetli: kayıp 0.6077 / 0.6087; zarar yüksek orandaydı)
+ORTA_DAKIKA = 20         # 1.60-2.99 oranlı öneri de bu dakikadan sonra. 28.12 (kullanıcı: "bildirimi çok erken vermedi mi, maçta çok bir şey yaşanmadan attı"):
+# 2.687 maçta şutun maçın kalanına kattığı bilgi 8. dakikada sıfır (katsayı 0.010 ± 0.022), 12'de 0.047 ± 0.027, 16'da 0.075 ± 0.031, 20'de 0.115 ± 0.036.
+# 20'den önceki öneri yalnız maç öncesi oranla fark demek. Beklemenin bedeli yok: kayıttaki 300 maçta öneri 88 -> 85, 100 TL'den 110 -> 108
 FARK_UST = 0.15       # hesabım İddaa'nın kendi ihtimalinden 15 puandan fazla yüksekse bilmediğim bir şey vardır
 GUNLUK_EN_COK = 120   # yalnız arıza freni; kullanıcı isteği (23.12): "3'le kısıtlama, avantajlı olunca göndermeye devam etsin"
 TURDA_EN_COK = 99  # 24.12 kullanıcı isteği: aynı maçtan avantajlı farklı bahisler kısıtlanmasın (önceden 3)
@@ -1674,6 +1676,26 @@ ESPN_CANLI = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboar
 _ESPN = {"t": 0.0, "v": []}
 
 
+_ESPN_LIG = {}  # ESPN lig kısa adı ("aus.w.1") -> kadın ligi mi; durum["espn_lig"] ile çalışmalar arasında taşınır
+
+
+def espn_kadin(e):
+    """ESPN kadın takımlarını erkeklerle aynı adla yazıyor ("Canberra United"); ayıran tek şey lig. 28.12: Western Sydney - Canberra kadınlar maçının
+    şutu (21-10) ESPN'de vardı, ad ayrımı yüzünden eşleşmedi; kullanıcı fark etti. Lig adı olayda ("A-League Women"), kısa adı bağlantılarda yazılı."""
+    ad = str((e.get("competitions") or [{}])[0].get("altGameNote") or "")
+    if re.search(r"\b(women|woman|ladies|femen\w*|f[eé]min\w*|femmin\w*|frauen|vrouwen|damen|nwsl|wsl)\b|women", ad, re.I):
+        return True
+    lig = next((m.group(1) for x in e.get("links") or [] for m in [re.search(r"/league/([\w.]+)", str(x.get("href") or ""))] if m), "")
+    if not lig:
+        return False
+    if lig not in _ESPN_LIG:
+        try:  # her lig bir kez sorulur
+            _ESPN_LIG[lig] = str(al(f"https://sports.core.api.espn.com/v2/sports/soccer/leagues/{lig}").get("gender") or "").upper().startswith("F")
+        except Exception:
+            return ".w." in lig or lig.endswith(".w") or "nwsl" in lig
+    return _ESPN_LIG[lig]
+
+
 def espn_canli(simdi):
     """O an oynanan maçların şut, isabetli şut, korner ve topa sahip olma sayıları (ESPN'in açık skor listesi, dakikada bir tek istek).
     27.12 (kullanıcı: "düşük oranlı canlılar sadece oran farkından seçiliyor, onu ben de yaparım; farklı bir şey görmen lazım")."""
@@ -1695,7 +1717,8 @@ def espn_canli(simdi):
                 bas = datetime.fromisoformat(str(e.get("date")).replace("Z", "+00:00")).timestamp()
             except ValueError:
                 bas = None
-            v.append({"bas": bas, "ham": [str(t_[k]["team"].get("displayName") or "") for k in ("home", "away")], "ad": [u.ad_anahtari(t_[k]["team"].get("displayName") or "") for k in ("home", "away")], "skor": [int(t_[k].get("score") or 0) for k in ("home", "away")],
+            ek_ad = " (K)" if espn_kadin(e) else ""
+            v.append({"bas": bas, "ham": [str(t_[k]["team"].get("displayName") or "").strip() + ek_ad for k in ("home", "away")], "ad": [u.ad_anahtari(t_[k]["team"].get("displayName") or "") for k in ("home", "away")], "skor": [int(t_[k].get("score") or 0) for k in ("home", "away")],
                       # [ev sarı, dep sarı, ev kırmızı, dep kırmızı]: İddaa kart vermeyen maçta hesap ve kayıt bunu kullanır
                       "kart": [sum(1 for z in e["competitions"][0].get("details") or [] if z.get(tur) and str((z.get("team") or {}).get("id")) == str(t_[k]["team"].get("id")))
                                for tur in ("yellowCard", "redCard") for k in ("home", "away")],
@@ -2392,7 +2415,9 @@ def dongu(durum, simdi, konu):
         x_ = (durum.get("hak") or {}).get(ad_) or {}
         if not k_["gun"] and x_:
             k_.update(gun=x_["gun"], n=x_["n"])
+    _ESPN_LIG.update(durum.get("espn_lig") or {})
     espn_ = espn_canli(simdi) if canli else []
+    durum["espn_lig"] = dict(_ESPN_LIG)
     durum["_sutlar"], durum["_tam"] = {}, {}
     for e in canli:
         sk = skor_oku(e.get("sc"))
@@ -2689,9 +2714,9 @@ def dongu(durum, simdi, konu):
                     af_sor(kid)  # verisi gelirse sonraki turda yeniden hesaplanır
                 red("bu maçta şut, baskı ya da atak verisi yok; 3.00 ve üstünde verisiz öneri verilmiyor")
                 continue
-            if not celiski and dk >= 8 and kart_var and not zayif_ and not yrm["ters"] and g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
+            if not celiski and dk >= ILK_DAKIKA and kart_var and not zayif_ and not yrm["ters"] and g >= (1.10 if yuksek else 1.05) and 0.02 <= p - ipi <= FARK_UST and p >= 0.12 and 1.5 <= od <= 12:
                 aday100.append((g, p, od, ipi, e, m, n, (h, a, dk)))
-            if not celiski and dk >= 8 and kart_var and not zayif_ and not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
+            if not celiski and dk >= ILK_DAKIKA and kart_var and not zayif_ and not yrm["ters"] and 0.03 <= p - ipi <= FARK_UST and p >= 0.12 and 1.3 <= od <= 8:
                 aday5.append((g, p, od, ipi, e, m, n, (h, a, dk)))
             if dk < (ORTA_DAKIKA if 1.60 <= od < 3 else ILK_DAKIKA):
                 continue

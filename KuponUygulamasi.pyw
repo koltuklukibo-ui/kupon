@@ -12742,7 +12742,7 @@ def bakis_html(d, gun):
             alt = (f"En iyi aday: {e(bas_harf(en['ad']))} {en['o']:.2f} <small>(dk {en['dk']}, {en['sk'][0]}-{en['sk'][1]}; hesap %{100 * en['p']:.0f}, İddaa %{100 * en['q']:.0f}, "
                    f"100 TL'den ortalama {100 * en['d']:.0f} TL)</small><br><small>Öneri çıkmadı: {e(en['neden'].replace("hesabımız İddaa'nın oranını yeterince ucuz bulmadı", "oran, tutma ihtimaline göre düşük kalıyor"))}.</small>")
         else:
-            alt = f"<small>Öneri aranmadı: {e(x['neden'])}.</small>" if x.get("neden") else "<small>Maç yeni başladı: kayıt başladı, öneri 8. dakikadan sonra aranır.</small>"
+            alt = f"<small>Öneri aranmadı: {e(x['neden'])}.</small>" if x.get("neden") else "<small>Maç yeni başladı: kayıt başladı, öneri 20. dakikadan sonra aranır, ondan önce maçın sayıları bir şey söylemiyor.</small>"
         satir.append(f"<li><b>{e(str(x.get('ad')))}</b> <small>dk {x.get('dk')}, {x['sk'][0]}-{x['sk'][1]} · {x.get('n', 0)} seçeneğe bakıldı</small><br>{alt}{f"<br><small>📊 {e(x['veri'].removeprefix('Maçın sayıları (ev-dep): '))}</small>" if x.get('veri') else ''}</li>")
     tur = "".join(f"<li><b>{e(bas_harf(a))}:</b> {x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']:.1f} bekliyordu, 100 TL'den {x['don']} TL · "
                   + ("<b>telefona açık</b>" if x.get("acik") and a.startswith("orta oran") else "<b>öneriye açık</b>" if x.get("acik") else "izleniyor") + "</li>" for a, x in sorted((d.get("turler") or {}).items(), key=lambda z: -z[1]["mac"]))
@@ -20556,7 +20556,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612280752"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612280818"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
