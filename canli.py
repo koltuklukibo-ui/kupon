@@ -20,6 +20,7 @@ import socket
 import sys
 import time
 import unicodedata
+import urllib.error
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -1958,8 +1959,11 @@ def pitch_istatistik(e, h, a, dk, simdi):
 # ile 65 maçın 58'inde birebir, hepsinde en çok 1 fark; kornerler İddaa ile 108 maçın 106'sında, kırmızı kart 87 maçın 87'sinde en çok 1 fark. Yalnız /Games kullanılır; aynı sunucudaki
 # /Ls (Flashscore kopyası) ve /Pari (bahis sitesi) kullanılmaz.
 SST = "https://api.sstats.net"
+# 28.12 16.51 (kullanıcı: "tek yer bizi yarı yolda bırakır"): SStats'ın kendi API belgesindeki ikinci adres, "Avrupa aynası; ana adrese ulaşılamıyorsa ya da
+# istekler zaman aşımına uğruyorsa". O gün 11 nöbetin 2'sinde ana adrese baştan sona ulaşılamamıştı. Yalnız bağlantı hatasında geçilir, "çok istek" yanıtında değil
+SST_AYNA = "https://eu.api.sstats.net"
 SST_DAKIKA = 26
-_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}, "ariza": 0, "dur": 0.0}
+_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}, "ariza": 0, "dur": 0.0, "kok": SST, "kok_t": 0.0}
 SST_AD = {"sut": "totalShots", "isabet": "shotsOnGoal", "korner": "cornerKicks", "top": "ballPossession", "sari": "yellowCards", "kirmizi": "redCards",
           "atak": "dangerousAttacks", "xg": "expectedGoals"}
 
@@ -1970,11 +1974,24 @@ def sst_al(yol):
         raise RuntimeError("SStats dakikalık sınırı")
     if time.time() < _SST["dur"]:
         raise RuntimeError("SStats dinlendiriliyor")
-    _SST["son"].append(time.time())
-    istek = urllib.request.Request(SST + yol, headers={"Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
-    try:
+    if _SST["kok"] != SST and time.time() - _SST["kok_t"] > 1800:  # yarım saatte bir ana adres yeniden denenir
+        _SST["kok"] = SST
+
+    def oku():
+        _SST["son"].append(time.time())
+        istek = urllib.request.Request(_SST["kok"] + yol, headers={"Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
         with urllib.request.urlopen(istek, timeout=12) as r:
-            v = (json.loads(r.read()) or {}).get("data")
+            return (json.loads(r.read()) or {}).get("data")
+    try:
+        try:
+            v = oku()
+        except urllib.error.HTTPError:
+            raise
+        except OSError as h_:  # bağlantı kurulamadı ya da zaman aşımı
+            _SST.update(kok=SST_AYNA if _SST["kok"] == SST else SST, kok_t=time.time())
+            print(f"SStats {'ana adresine' if _SST['kok'] == SST_AYNA else 'aynasına'} ulaşılamadı ({type(h_).__name__}: {str(h_)[:60]}); öbür adrese geçildi")
+            _SST["ariza"] = 1  # iki adres de çöktüyse tek denemede dinlenmeye geçilir
+            v = oku()
     except Exception:
         _SST["ariza"] += 1
         if _SST["ariza"] >= 2:  # kaynak yavaşken her maç için ayrı ayrı beklenmesin, tur dakikasını kaçırmasın
@@ -1991,7 +2008,7 @@ def sst_hata(h_, ne):
         _SST["hata"] = type(h_).__name__
         if "unreachable" in str(h_):  # son denenen IPv6 adresinin hatası; asıl sebep IPv4'ünkü
             try:
-                socket.create_connection((socket.gethostbyname(SST.split("//")[1]), 443), timeout=8).close()
+                socket.create_connection((socket.gethostbyname(_SST["kok"].split("//")[1]), 443), timeout=8).close()
             except OSError as g_:
                 h_ = f"IPv4 bağlantısı: {type(g_).__name__} {g_}"
         print(f"SStats {ne} okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
