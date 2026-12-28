@@ -12840,14 +12840,16 @@ def canli_html(simdi):
           "eşik önce fazla gevşetildi; şimdi 3.00 ve üstü oranlarda ne kadar fark aranacağını sistem kendi kayıtlarından öğreniyor (aşağıda “Öğrenilen kurallar”). İlk 20 "
           "dakikada öneri yok (2.687 maçta şut sayısı ancak 20. dakikada maçın kalanını söylemeye başladı); aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlarda 3.00 ve üstü kapalı: 18 maçta 2 tuttu. "
           "O maçların orta oranları izleniyor, kaydı yeterli olunca açılır. 28 Aralık'tan beri 3.00 ve üstü oran yalnız maçın içinden veri (şut, baskı, atak ya da kırmızı kart) varsa verilir; "
-          "önceki yüksek oranların neredeyse hepsi verisizdi. Verisi olmayan maçlar sessizce ölçülmeye devam eder.</small></p></details>")
+          "önceki yüksek oranların neredeyse hepsi verisizdi. Aynı akşam üç kural daha geldi: şutu ya da tehlikeli atağı bilinmeyen maçta taraf bahsi (kazanır, beraberlik, handikap, sıradaki golü kim atar) verilmez; "
+          "geride olan takımın toparlanmasını bekleyen bahisler kaydı düzelene kadar kapalı; bir bahsin oranı bir dakikada 1.25 kat sıçradıysa (gol olmuş, skor henüz yazılmamış olabilir) o maç 3 dakika beklenir. "
+          "Verisi olmayan maçlar sessizce ölçülmeye devam eder.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
     return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet günün her saati dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
-            "burada sebebiyle yazar. Telefona avantajlı görünen ve maçın içinden verisi (şut, baskı, atak, kırmızı kart) olan yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler düşük oran sekmesine düşer; 28 Aralık'tan beri orada iki kural var: tutma ihtimali × oran en az 1.00 (kârlı görünen) ya da 0.96-1.00 ve maçın şut verisi varsa (başa baş, deneme). Bir maçta gönderilen öneri sonuçlanana kadar onunla çelişen başka öneri gitmez; ikisi aynı anda çıkarsa düşük oranlı olan gider. Günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece iki sekmeye de kendi özeti; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
+            "burada sebebiyle yazar. Telefona avantajlı görünen ve maçın içinden verisi (şut, baskı, atak, kırmızı kart) olan yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler düşük oran sekmesine düşer; 28 Aralık'tan beri orada iki kural var: tutma ihtimali × oran en az 1.00 (kârlı görünen) ya da 0.96-1.00 ve maçın şutu ya da tehlikeli atağı biliniyorsa (başa baş, deneme). Bir maçta gönderilen öneri sonuçlanana kadar onunla çelişen başka öneri gitmez; ikisi aynı anda çıkarsa düşük oranlı olan gider. Günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece iki sekmeye de kendi özeti; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
@@ -20557,7 +20559,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612281549"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612281606"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
