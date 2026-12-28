@@ -1868,7 +1868,7 @@ def pitch_istatistik(e, h, a, dk, simdi):
 # /Ls (Flashscore kopyası) ve /Pari (bahis sitesi) kullanılmaz.
 SST = "https://api.sstats.net"
 SST_DAKIKA = 26
-_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}}
+_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}, "ariza": 0, "dur": 0.0}
 SST_AD = {"sut": "totalShots", "isabet": "shotsOnGoal", "korner": "cornerKicks", "top": "ballPossession", "sari": "yellowCards", "kirmizi": "redCards",
           "atak": "dangerousAttacks", "xg": "expectedGoals"}
 
@@ -1877,10 +1877,20 @@ def sst_al(yol):
     _SST["son"] = [x for x in _SST["son"] if time.time() - x < 60]
     if len(_SST["son"]) >= SST_DAKIKA:
         raise RuntimeError("SStats dakikalık sınırı")
+    if time.time() < _SST["dur"]:
+        raise RuntimeError("SStats dinlendiriliyor")
     _SST["son"].append(time.time())
     istek = urllib.request.Request(SST + yol, headers={"Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
-    with urllib.request.urlopen(istek, timeout=15) as r:
-        return (json.loads(r.read()) or {}).get("data")
+    try:
+        with urllib.request.urlopen(istek, timeout=12) as r:
+            v = (json.loads(r.read()) or {}).get("data")
+    except Exception:
+        _SST["ariza"] += 1
+        if _SST["ariza"] >= 2:  # kaynak yavaşken her maç için ayrı ayrı beklenmesin, tur dakikasını kaçırmasın
+            _SST["dur"], _SST["ariza"] = time.time() + 150, 0
+        raise
+    _SST["ariza"] = 0
+    return v
 
 
 def sst_hata(h_, ne):
@@ -1977,6 +1987,9 @@ def sst_bitis(durum, simdi, en_cok=5):
     """Biten canlı maçların kesin istatistikleri defterine ("tam"; yoksa {}). Canlıda eşleşmeyen maç günün listesinden adı, saati ve bitiş skoruyla bulunur.
     Turda birkaç maç; canlı maçların isteklerine yer bırakır. Eski maçlar da (21.12'den beri) böyle tamamlanır."""
     an, n_, defter = simdi.timestamp(), 0, durum.get("_defter", {})
+    for m in defter.values():  # 28.12 sabahı bir zaman aşımı yüzünden 545 maç "kaynakta yok" yazılmıştı; kesinleşmemiş boşlar yeniden sorulur
+        if m.get("tam") == {} and not m.get("tamk"):
+            del m["tam"]
     adaylar = [k for k, m in defter.items() if m.get("bitti") and m.get("son") and "tam" not in m and an - (m.get("st") or m.get("t") or an) > 1200 and _SST["bek"].get(k, 0) < time.time()]
     for k in sorted(adaylar, key=lambda k: -defter[k].get("t", 0)):
         if n_ >= en_cok or len([x for x in _SST["son"] if time.time() - x < 60]) >= SST_DAKIKA // 2:
@@ -1986,12 +1999,13 @@ def sst_bitis(durum, simdi, en_cok=5):
             if not sid:
                 g_ = m.get("gun") or ""
                 if time.time() - _SST["gun"].get(g_, (0,))[0] > 3 * 3600:
-                    _SST["gun"][g_] = (time.time(), [])
                     v = []
                     for x in sst_al(f"/Games/list?Date={g_}&TimeZone=3&Limit=1000") or []:
                         ham = [str((x.get(f"{y_}Team") or {}).get("name") or "") for y_ in ("home", "away")]
                         if all(ham) and x.get("status") == 8 and None not in (x.get("homeResult"), x.get("awayResult")):
                             v.append({"id": x["id"], "ham": ham, "ad": [u.ad_anahtari(z) for z in ham], "skor": [int(x["homeResult"]), int(x["awayResult"])], "t": x.get("dateUtc") or 0})
+                    if len(v) < 10:
+                        raise RuntimeError(f"{g_} listesi boş geldi")
                     _SST["gun"][g_] = (time.time(), v)
                     n_ += 1
                 sk = [int(z.get("g") or 0) for z in m["son"]]  # uzatma dakikalarındaki son gol bizde eksik olabiliyor (189 maçın 16'sı): 2 gole dek fazlası da olur
@@ -2002,15 +2016,15 @@ def sst_bitis(durum, simdi, en_cok=5):
                 n_ += 1
                 y_ = sst_al(f"/Games/{int(sid)}")
                 if ((y_ or {}).get("game") or {}).get("status") == 8:
-                    m["tam"] = sst_tam(y_)
+                    m["tam"], m["tamk"] = sst_tam(y_), 1
                     durum.setdefault("_tam_son", {})[k] = m["tam"]
                     continue
         except Exception as h_:
             sst_hata(h_, "bitiş sayıları")
             _SST["bek"][k] = time.time() + 900
-            continue
+            break  # kaynak yanıt vermiyor: kalanlar sonraki tura
         if an - (m.get("st") or m.get("t") or an) > 12 * 3600:
-            m["tam"] = {}  # yarım gündür bulunamadı: kaynakta yok
+            m["tam"], m["tamk"] = {}, 1  # liste okundu, yarım gündür bulunamadı: kaynakta yok
         else:
             _SST["bek"][k] = time.time() + 1800
     return n_
@@ -3402,7 +3416,7 @@ def kaydet(durum, simdi):
     defter = {k: v for k, v in durum.get("_defter", {}).items() if v.get("t", 0) >= sinir}
     for v in defter.values():
         if v.get("tam") and v.get("t", 0) < simdi.timestamp() - 60 * 86400:
-            v["tam"] = {}  # ayrıntısı kalıcı arşivde
+            v["tam"], v["tamk"] = {}, 1  # ayrıntısı kalıcı arşivde
     durum["_defter"] = defter
     olc_ = {k: v for k, v in durum.get("_olcum", {}).items() if v.get("t", 0) >= simdi.timestamp() - (60 if v.get("son") else 3) * 86400}
     durum["_olcum"] = olc_
