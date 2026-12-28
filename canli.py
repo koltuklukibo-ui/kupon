@@ -3469,7 +3469,7 @@ def dongu(durum, simdi, konu):
         dayanak = dayanakli(yrm)
         metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorumlar.get(('veri', kid)) + chr(10) if yorumlar.get(('veri', kid)) else ''}{uyum_yazisi(yrm.get('isaret') or {}, bool(yorumlar.get(('sut', kid))), str(n) in ('Üst', 'Alt', 'Var', 'Yok', 'Olmaz'), yorumlar.get(('atak', kid)))}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
                  f"{neden_yazisi((lh, la), m.get('st'), m.get('sov'), n, od, p, ipi, dk, (h, a))}\nAdil oran {1 / p:.2f}. "
-                 f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}.\nGerçekçi ihtimal %{100 * gercekci(durum, p, ipi):.0f}: hesap İddaa'dan ayrıldığında kayıtta farkın bu kadarı doğru çıktı; "
+                 f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}.\nGerçekçi ihtimal %{100 * gercekci(durum, p, ipi):.0f}: kayıtta İddaa'yla aramızdaki farkın %{100 * (durum.get('guven') or {}).get('w', GUVEN_ILK):.0f} kadarı doğru çıktı; "
                  f"ona göre 100 TL'den ortalama {100 * gercekci(durum, p, ipi) * od:.0f} TL.")
         if es:
             metin += "\n" + es
