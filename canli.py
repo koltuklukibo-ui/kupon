@@ -2082,8 +2082,9 @@ def sst_tam(d):
     return v if sum(v.get("sut") or [0]) or len(v) >= 3 and any(sum(x) for x in v.values()) else {}
 
 
-def sst_istatistik(e, h, a, ara=170):
+def sst_istatistik(e, h, a, ara=None):
     """Şut özeti (sst_sayilar). Bütün sayılar yanında _SST["tam"]'a yazılır: maç no -> (sayılar, skor)."""
+    ara = ara or (100 if os.environ.get("SSTATS_ANAHTAR", "").strip() else 170)  # kişisel anahtarla sayılar daha taze
     x = mac_sutu(e, h, a, sst_liste())
     if not x:
         return None
