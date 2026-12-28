@@ -12700,13 +12700,14 @@ def dusuk_html(v, giden=""):
     isaret = {True: "✅", False: "❌", None: "⏳"}
     sat = "".join(f"<li>{isaret[x['sonuc']]} <b>{e(x['mac'])}</b> <small>{datetime.fromtimestamp(x['t'], TR):%d.%m} · dk {x['dk']}, {x['skor'][0]}-{x['skor'][1]}</small><br>"
                   f"{e(x['ad'])} · {x['oran']:.2f}</li>" for x in (v.get("liste") or [])[:15])
-    guclu_ = ("şut", "kırmızı kart") + tuple(v.get("sayilan") or ())
-    sat_uy = "".join(f"<li><b>{e(k_.capitalize())}</b> {'(kararda sayılır)' if k_ in guclu_ else '(yalnız izlenir)'}: " + "; ".join(
+    guclu_ = tuple(v.get("sayilan") or ())
+    sat_uy = "".join(f"<li><b>{e(k_.capitalize())}</b> {'(kararda sayılır)' if k_ in guclu_ else '(tutma ihtimalinin içinde)' if k_ in ('şut', 'kırmızı kart') else '(yalnız izlenir)'}: " + "; ".join(
         f"{ad_} {x_[y_][0]} maçta {x_[y_][1]} tuttu, İddaa {x_[y_][3]:.1f} bekliyordu" for y_, ad_ in (("destek", "bahisten yanayken"), ("karşı", "karşıyken")) if x_.get(y_)) + "</li>"
                      for k_, x_ in sorted((v.get("isaret") or {}).items(), key=lambda z_: z_[0] not in guclu_))
-    return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>İki kural: tutma ihtimali × oran en az 1.00 (kârlı görünen); 0.96-1.00 arası yalnız şut verisi olan maçta “başa baş” diye gider, deneme: 15 maçtan sonra zarar ediyorsa kendiliğinden kapanır. 28 Aralık'ta “sistem gelir diyorsa ver” ve “öndeki takım” kuralları kalktı: ilki görmediği 69 maçta 100 TL'den 86 döndürdü, ikincisi 18.580 maçlık arşivde doğrulanmadı.</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>27.12'den beri her canlı maçta şut, baskı, kırmızı "
-            "kart, korner ve oranın yönü okunur. Veriler bahsin tersini gösteriyorsa öneri gitmez; şut ayrıca tutma ihtimalinin içindedir. Verisi hiç bulunamayan maçta 3.00 altı elenmez, 3.00 üstü gitmez. Baskı, korner "
-            "ve oran yönü ile tehlikeli atak sayısı (28.12'den beri, şut verilmeyen liglerde) şimdilik yalnız izlenir: korner ve oran yönü tutan 8 yüksek oranlı önerinin 4'ünde tersini söylüyordu. Kayıtları kendini kanıtlarsa kendiliğinden sayılmaya başlar.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
+    return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>İki kural: tutma ihtimali × oran en az 1.00 (kârlı görünen); 0.96-1.00 arası yalnız şut verisi olan maçta “başa baş” diye gider, deneme: 15 maçtan sonra zarar ediyorsa kendiliğinden kapanır. 28 Aralık'ta “sistem gelir diyorsa ver” ve “öndeki takım” kuralları kalktı: ilki görmediği 69 maçta 100 TL'den 86 döndürdü, ikincisi 18.580 maçlık arşivde doğrulanmadı.</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>28 Aralık'ta 12.289 eski maçın dakika dakika verisi incelendi: kalan golleri en iyi şut sayısı söylüyor, o da iki takımın farkı olarak; isabetli şut, "
+            "gol beklentisi, korner, faul ve son 10 dakika onun üstüne bir şey katmıyor. Şutun etkisi dakika ilerledikçe büyüyor ve doğrudan tutma ihtimalinin içine giriyor. "
+            "Toplam şut kaç gol olacağını söylemiyor, o yüzden alt/üstte kullanılmıyor. Baskı, korner, oranın yönü ve tehlikeli atak yalnız izlenir; kaydı kendini kanıtlayan "
+            "kendiliğinden sayılmaya başlar. Şut verisi olmayan maçta yalnız kârlı görünen (1.00+) düşük oran gider, 3.00 üstü gitmez.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadarki sonuç yaklaşık başa baş, kâr değil; "
             + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
             + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
@@ -20556,7 +20557,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612280955"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612281130"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
