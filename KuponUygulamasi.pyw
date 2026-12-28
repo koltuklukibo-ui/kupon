@@ -12853,6 +12853,8 @@ def canli_html(simdi):
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
             f"karşılaştırıyor; 40 maçtan sonra hesap işe yaramıyorsa öneriler kendiliğinden kesilir. {son_}</small></p>"
+            "<p><small>Şut, atak, korner ve kart sayıları: ESPN, PitchAPI, SStats, BSD, Highlightly ve <a href='https://sportscore.com/' target='_blank' rel='noopener'>Powered by SportScore</a> "
+            "(küçük ligler, 28 Aralık'tan beri).</small></p>"
             + (f"<h3 class='ms-h'>Telefona gönderilen son {len(son5_)} öneri</h3><ul class='ms-liste'>{satir_(son5_)}</ul>" if son5_ else "<p>Telefona gönderilen canlı öneri henüz yok.</p>")
             + (f"<details><summary><b>Bugünün diğer önerileri ({len(kalan_)})</b></summary><ul class='ms-liste'>{satir_(kalan_)}</ul></details>" if kalan_ else "")
             + (f"<details><summary><b>Bugün telefona gönderilmeyenler ({len(sessiz_)})</b></summary><p><small>Oranı bahsin tersine giden ya da aynı "
@@ -20559,7 +20561,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612281842"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612281920"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
