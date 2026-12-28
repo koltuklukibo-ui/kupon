@@ -2293,6 +2293,8 @@ def af_al(yol):
     with urllib.request.urlopen(istek, timeout=20) as r:
         d = json.loads(r.read())
     if d.get("errors"):
+        if "suspend" in str(d["errors"]).lower():  # 28.12 18.58: hesap sağlayıcı tarafından askıya alındı; o gün bir daha sorulmaz
+            _AF["n"] = AF_GUNLUK
         raise RuntimeError(str(d["errors"])[:120])
     return d.get("response") or []
 
