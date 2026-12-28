@@ -1861,6 +1861,84 @@ def pitch_istatistik(e, h, a, dk, simdi):
     return v if v and v["skor"] == [h, a] else None
 
 
+# 28.12 03.05 (kullanıcı: "tek bir lig için üyelik açmayacağım, araştırmaya devam et"): SStats.net. Üyelik ve anahtar istemiyor; şartında "API'nin bütün
+# işlevleri ücretsiz" yazıyor, sınırı IP başına dakikada 30 istek. 26-27.12'nin biten maçlarında Tayland 2, Endonezya, Ruanda, Gana, Bahreyn, BAE 1, Ürdün,
+# Irak, Umman, Galler, K. İrlanda, İngiltere 5. lig ve altı, Tunus, Cezayir, Arnavutluk ve Etiyopya'da şut vardı (189 maçın 161'i). Doğruluk: şutlar PitchAPI
+# ile 65 maçın 58'inde birebir, hepsinde en çok 1 fark; kornerler İddaa ile 108 maçın 106'sında, kırmızı kart 87 maçın 87'sinde en çok 1 fark. Yalnız /Games kullanılır; aynı sunucudaki
+# /Ls (Flashscore kopyası) ve /Pari (bahis sitesi) kullanılmaz.
+SST = "https://api.sstats.net"
+SST_DAKIKA = 26
+_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "son": [], "hata": ""}
+SST_AD = {"sut": "totalShots", "isabet": "shotsOnGoal", "korner": "cornerKicks", "top": "ballPossession", "sari": "yellowCards", "kirmizi": "redCards",
+          "atak": "dangerousAttacks", "xg": "expectedGoals"}
+
+
+def sst_al(yol):
+    _SST["son"] = [x for x in _SST["son"] if time.time() - x < 60]
+    if len(_SST["son"]) >= SST_DAKIKA:
+        raise RuntimeError("SStats dakikalık sınırı")
+    _SST["son"].append(time.time())
+    istek = urllib.request.Request(SST + yol, headers={"Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
+    with urllib.request.urlopen(istek, timeout=15) as r:
+        return (json.loads(r.read()) or {}).get("data")
+
+
+def sst_hata(h_, ne):
+    if _SST["hata"] != type(h_).__name__:
+        _SST["hata"] = type(h_).__name__
+        print(f"SStats {ne} okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
+
+
+def sst_liste():
+    """SStats'ta o an oynanan maçlar; dakikada bir tek istek. Okunamazsa en çok 5 dakikalık eski liste."""
+    if time.time() - _SST["t"] < 55:
+        return _SST["v"]
+    _SST["t"] = time.time()
+    try:
+        v = []
+        for x in sst_al("/Games/list?Live=true&Limit=400") or []:
+            ham = [str((x.get(f"{y_}Team") or {}).get("name") or "") for y_ in ("home", "away")]
+            if all(ham) and x.get("id") and None not in (x.get("homeResult"), x.get("awayResult")):
+                v.append({"id": x["id"], "ham": ham, "ad": [u.ad_anahtari(z) for z in ham], "skor": [int(x["homeResult"]), int(x["awayResult"])], "bas": x.get("dateUtc")})
+        _SST.update(v=v, ok=time.time())
+    except Exception as h_:
+        sst_hata(h_, "listesi")
+        if time.time() - _SST["ok"] > 300:
+            _SST["v"] = []
+    return _SST["v"]
+
+
+def sst_sayilar(d):
+    """/Games/{id} yanıtının sayıları, bsd_istatistik biçiminde; şut yoksa None. Boş (null) sayı sıfır sayılmaz."""
+    i_, o_ = (d or {}).get("statistics") or {}, (d or {}).get("game") or {}
+    say = {k: [i_.get(a_ + y_) for y_ in ("Home", "Away")] for k, a_ in SST_AD.items()}
+    tam = {k: [int(float(q)) for q in v] for k, v in say.items() if None not in v and k != "xg"}
+    if not tam.get("sut") or not sum(tam["sut"]) or None in (o_.get("homeResult"), o_.get("awayResult")):
+        return None
+    if "sari" in tam and "kirmizi" not in tam:
+        # sarısı yazılı maçta kırmızının boş olması "yok" demek: 69 maçın hepsinde olaylarda da kırmızı yoktu, İddaa'nın kart verdiği 41'inde de sıfırdı
+        ev_ = (o_.get("homeTeam") or {}).get("id")
+        kr_ = [z.get("teamId") == ev_ for z in (d or {}).get("events") or [] if "red card" in str(z.get("name")).lower()]
+        tam["kirmizi"] = [sum(kr_), len(kr_) - sum(kr_)]
+    return {**{k: tam.get(k) for k in ("sut", "isabet", "korner", "top")}, "kart": tam["sari"] + tam["kirmizi"] if "sari" in tam else None,
+            "atak": tam["atak"] if sum(tam.get("atak") or [0]) else None, "xg": [round(float(q), 2) for q in say["xg"]] if None not in say["xg"] else None,
+            "skor": [int(o_["homeResult"]), int(o_["awayResult"])], "kaynak": "SStats"}
+
+
+def sst_istatistik(e, h, a):
+    x = mac_sutu(e, h, a, sst_liste())
+    if not x:
+        return None
+    t_, v = _SST["ist"].get(x["id"], (0, None))
+    if time.time() - t_ >= 170:
+        try:
+            v = sst_sayilar(sst_al(f"/Games/{int(x['id'])}"))
+        except Exception as h_:
+            sst_hata(h_, "istatistiği")
+        _SST["ist"][x["id"]] = (time.time(), v)
+    return v if v and v["skor"] == [h, a] else None
+
+
 # 28.12 01.23 (kullanıcı: "verisi olmayan maçları vermem dersen çok maç kaybederiz, her ligde sıra sıra bu verileri veren siteler varsa al"): dördüncü kaynak,
 # API-Football (1.200 lig; Tayland 2, Endonezya, Mısır 2, BAE, Fas, Ruanda, Gana, Umman, Bahreyn...). Ücretsiz hesap dün-bugün-yarın maçlarını veriyor ama günde
 # 100, dakikada 10 istek: bu yüzden her maça değil, yalnız öneri adayı çıkan ve başka kaynakta verisi olmayan maça sorulur. Anahtar APIF_ANAHTAR; yoksa atlanır.
@@ -2239,6 +2317,12 @@ def dongu(durum, simdi, konu):
                 ek_ = None if pt_["kart"] else pt_  # kartı bilinmiyorsa sıfır sayılmasın
                 sayac["şutu PitchAPI'den"] += 1
         if not ist_ and 5 <= dk <= 88:
+            ss_ = sst_istatistik(e, h, a)
+            if ss_:
+                ist_ = {**ss_, **{k_: ss_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": ss_["kart"] or [0, 0, 0, 0]}
+                ek_, atak_ = None if ss_["kart"] else ss_, ss_["atak"]
+                sayac["şutu SStats'tan"] += 1
+        if not ist_ and 5 <= dk <= 88:
             x_ = mac_sutu(e, h, a, bsd_canli())
             ek_ = bsd_istatistik(x_) if x_ and "id" in x_ else None
             if ek_:
@@ -2526,8 +2610,9 @@ def dongu(durum, simdi, konu):
             elif dus_ and not (orta_ok and des_ < 1):
                 # 27.12 (kullanıcı): önce "yalnız oran farkına dayanmasın", 21.07'de "bulamadın diye maçları eleme": veri varsa en az biri bahisten yana
                 # olacak; maçta hiç veri yoksa öğrenilen eşiğin tamamı aranır (veriyle desteklenende eşik 0.04 gevşek)
-                veri_yok = not ist_ and not (yrm.get("isaret") or {}).keys() & set(GUCLU_ISARET)
-                if kar_ or des_ < 1 and not (veri_yok and p_ham * od >= ((durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER)):
+                # 28.12 03.15: şut artık hemen her ligde var. "Veri varsa en az biri desteklesin" kuralı kalsaydı kararsız maçların hepsi elenirdi; kayıtta
+                # kararsızlar (23 maç 14, 93) destekleyenlerden (7 maç 4, 85) kötü değil, karşı olanlar kötü (25 maç 13, 78): yalnız karşı olan elenir
+                if kar_ or des_ < 1 and p_ham * od < ((durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER):
                     sayac["düşük oran, veriler uyuşmuyor"] += 1
                     red("maçın verileri (şut, baskı, kırmızı kart) bahsi desteklemiyor")
                     continue
@@ -3320,7 +3405,7 @@ def main():
     except Exception as h_:
         print(f"Eski kayıt onarımı yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     print("Veri kaynağı anahtarları: " + ", ".join(f"{a_} {'var' if os.environ.get(k_, '').strip() else 'YOK'}" for a_, k_ in (
-        ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"))) + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}")
+        ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"))) + "; SStats anahtarsız" + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}")
     try:
         olcum_cevir(durum)
     except Exception as h_:
