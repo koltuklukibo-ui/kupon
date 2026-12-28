@@ -1960,17 +1960,20 @@ def pitch_istatistik(e, h, a, dk, simdi):
 # /Ls (Flashscore kopyası) ve /Pari (bahis sitesi) kullanılmaz.
 SST = "https://api.sstats.net"
 # 28.12 16.51 (kullanıcı: "tek yer bizi yarı yolda bırakır"): SStats'ın kendi API belgesindeki ikinci adres, "Avrupa aynası; ana adrese ulaşılamıyorsa ya da
-# istekler zaman aşımına uğruyorsa". O gün 11 nöbetin 2'sinde ana adrese baştan sona ulaşılamamıştı. Yalnız bağlantı hatasında geçilir, "çok istek" yanıtında değil
+# istekler zaman aşımına uğruyorsa; ana adres Avrupa ve ABD'nin bazı barındırıcılarından açılmayabilir". O gün 11 nöbetin 2'sinde ana adrese baştan sona ulaşılamamıştı.
+# Yalnız bağlantı hatasında geçilir. Ayna anahtarsız herkesi TEK IP sayıyor (dakikada 30 isteği hepsi paylaşıyor): 429'da söylediği kadar beklenip yeniden sorulur.
+# Ücretsiz kişisel anahtar (SSTATS_ANAHTAR) bu ortak sınırı kaldırıyor (dakikada 150)
 SST_AYNA = "https://eu.api.sstats.net"
-SST_DAKIKA = 26
-_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}, "ariza": 0, "dur": 0.0, "kok": SST, "kok_t": 0.0}
+SST_DAKIKA, SST_DAKIKA_ANAHTARLI = 26, 100
+_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}, "ariza": 0, "dur": 0.0, "kok": SST, "kok_t": 0.0, "uyku": []}
 SST_AD = {"sut": "totalShots", "isabet": "shotsOnGoal", "korner": "cornerKicks", "top": "ballPossession", "sari": "yellowCards", "kirmizi": "redCards",
           "atak": "dangerousAttacks", "xg": "expectedGoals"}
 
 
 def sst_al(yol):
     _SST["son"] = [x for x in _SST["son"] if time.time() - x < 60]
-    if len(_SST["son"]) >= SST_DAKIKA:
+    anahtar = os.environ.get("SSTATS_ANAHTAR", "").strip()
+    if len(_SST["son"]) >= (SST_DAKIKA_ANAHTARLI if anahtar else SST_DAKIKA):
         raise RuntimeError("SStats dakikalık sınırı")
     if time.time() < _SST["dur"]:
         raise RuntimeError("SStats dinlendiriliyor")
@@ -1979,9 +1982,19 @@ def sst_al(yol):
 
     def oku():
         _SST["son"].append(time.time())
-        istek = urllib.request.Request(_SST["kok"] + yol, headers={"Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)"})
-        with urllib.request.urlopen(istek, timeout=12) as r:
-            return (json.loads(r.read()) or {}).get("data")
+        istek = urllib.request.Request(_SST["kok"] + yol, headers={"Accept": "application/json", "User-Agent": "kupon-uygulamasi (kisisel kullanim)",
+                                                                   **({"Authorization": "ApiKey " + anahtar} if anahtar else {})})
+        for deneme in range(4):
+            try:
+                with urllib.request.urlopen(istek, timeout=12) as r:
+                    return (json.loads(r.read()) or {}).get("data")
+            except urllib.error.HTTPError as h_:  # sınır dolu: "Retry-After" kadar bekle (en çok 6 sn; dakikada toplam 20 sn'yi geçmez, tur gecikmesin)
+                bek = float(h_.headers.get("Retry-After") or 99) if h_.code == 429 else 99
+                _SST["uyku"] = [x for x in _SST["uyku"] if time.time() - x[0] < 60]
+                if deneme == 3 or bek > 6 or sum(x[1] for x in _SST["uyku"]) + bek > 20:
+                    raise
+                _SST["uyku"].append((time.time(), bek + 0.3))
+                time.sleep(bek + 0.3)
     try:
         try:
             v = oku()
@@ -3652,7 +3665,7 @@ def main():
     except Exception as h_:
         print(f"Eski kayıt onarımı yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     print("Veri kaynağı anahtarları: " + ", ".join(f"{a_} {'var' if os.environ.get(k_, '').strip() else 'YOK'}" for a_, k_ in (
-        ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"))) + "; SStats anahtarsız" + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}")
+        ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"))) + ("; SStats kişisel anahtarla" if os.environ.get("SSTATS_ANAHTAR", "").strip() else "; SStats anahtarsız") + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}")
     try:
         olcum_cevir(durum)
     except Exception as h_:
