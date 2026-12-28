@@ -1396,12 +1396,14 @@ def esik_ogren(durum):
 # izlenir. "gollu" ancak en az 15 maçta, 15 maçlık İddaa ortalaması ön bilgisiyle bile yatırılanı geri getirince açılır. "hesap" 27.12'de
 # kullanıcının üçüncü isteğiyle açıldı: hesap x oran >= 0.90 olan ilk anlar 41 maçta 27 tuttu (%66), 100 TL'den 101: başa baş, kâr değil.
 DUSUK = (1.40, 1.65)
-DUSUK_DEGER = 0.90
+DUSUK_DEGER = 1.0
 # 27.12 (kullanıcı: "maçlar artınca kâr azalmasın"): "hesap" ailesinin eşiği artık kayıttan öğreniliyor. En düşük eşik seçilir; yeter ki 20+ maçta,
 # 15 maçlık İddaa ortalaması (85) ön bilgisiyle bile 100 TL'den en az 93 dönsün ve daha sıkı eşikler ortalamadan kötü olmasın. Gevşek dilim (0.86) ancak kendi
 # kaydı bunu tutturunca açılır; 0.90 bozulursa eşik kendiliğinden sıkılaşır. Kart bilgisi olmayan maçlar hiç alınmaz: orada hesabın yüksek dediği
 # oranlar da kaybettiriyor (hesap x oran 0.90+ iken 495 oranda 100 TL'den 72; kart bilgisi olanlarda 889 oranda 98)
-DUSUK_ESIK = (0.86, 0.90, 0.93, 0.96)
+# 28.12: denenen eşikler artık 1.00'dan başlar. Altı, kendi hesabımıza göre bile zararına; kayıt da öyle diyor (0.90: 53 maçta 100 TL'den 87, 0.93: 20 maçta 91;
+# telefona giden 18 öneride 11 tuttu, 94). "Veri destekliyorsa 0.04 gevşer" de kalktı: şut artık hesabın içinde, iki kez sayılıyordu
+DUSUK_ESIK = (1.0, 1.02, 1.04)
 DUSUK_HEDEF = 0.93
 DUSUK_AD = {"hesap": "hesabımızın tutmaya yakın gördüğü", "gollu": "bol gol beklenen maçta geciken gol (üst)"}
 
@@ -2678,8 +2680,7 @@ def dongu(durum, simdi, konu):
                 red("bu bahis türü yeni izleniyor, kaydı yeterli değil")
                 continue
             aile_ = (durum.get("dusuk") or {}).get("aile") or {}
-            # maçın içinden dayanağı olan bahiste eşik biraz gevşer (en az 0.88); dayanağı olmayan düşük oran aşağıda elenir
-            esik_ = max(0.88, ((durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER) - 0.04)
+            esik_ = (durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER
             dus_ = dk >= ILK_DAKIKA and any((aile_.get(a_) or {}).get("acik") for a_ in dusuk_aile(st, sov, n, od, p_ham, ipi, (lh, la), kart_var, esik_))
             w_ = max(0.5, agirlik) if yuksek or dus_ else agirlik  # yüksek oranda karar öğrenilen eşikle; gösterilen ihtimal yine İddaa'ya çekilir
             if w_ < 1.0:
@@ -2746,10 +2747,10 @@ def dongu(durum, simdi, konu):
                 g = p_ham * od
             elif dus_ and not (orta_ok and des_ < 1):
                 # 27.12 (kullanıcı): önce "yalnız oran farkına dayanmasın", 21.07'de "bulamadın diye maçları eleme": veri varsa en az biri bahisten yana
-                # olacak; maçta hiç veri yoksa öğrenilen eşiğin tamamı aranır (veriyle desteklenende eşik 0.04 gevşek)
+                # olacak; maçta hiç veri yoksa öğrenilen eşiğin tamamı aranır
                 # 28.12 03.15: şut artık hemen her ligde var. "Veri varsa en az biri desteklesin" kuralı kalsaydı kararsız maçların hepsi elenirdi; kayıtta
                 # kararsızlar (23 maç 14, 93) destekleyenlerden (7 maç 4, 85) kötü değil, karşı olanlar kötü (25 maç 13, 78): yalnız karşı olan elenir
-                if kar_ or des_ < 1 and p_ham * od < ((durum.get("dusuk") or {}).get("esik") or DUSUK_DEGER):
+                if kar_ or p_ham * od < esik_:
                     sayac["düşük oran, veriler uyuşmuyor"] += 1
                     red("maçın verileri (şut, baskı, kırmızı kart) bahsi desteklemiyor")
                     continue
@@ -2811,10 +2812,6 @@ def dongu(durum, simdi, konu):
                 and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
             sayac["aynı maçta aynı fikir"] += 1
             continue
-        if orta_acik.get((kid, str(m.get("st")), str(m.get("sov")), str(n))) == ORTA["gelir"]:
-            if (kid, "gelir") in fikirler or any(str(o.get("canli")) == kid and o.get("orta") == ORTA["gelir"] for o in durum.get("oneriler", [])):
-                continue  # maç başına bir kez: karnesi de öyle ölçüldü
-            fikirler.add((kid, "gelir"))
         # aynı turda biraz önce giden öneriyle de çelişmesin
         if any(str(o_.get("canli")) == kid and o_.get("bildirildi") and o_.get("sonuc") is None
                and celisir(yorumlar[("D", kid)], (o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]), (m.get("st"), m.get("sov"), str(n), [h, a]), h, a) for o_ in durum.get("oneriler", [])):
@@ -2857,8 +2854,6 @@ def dongu(durum, simdi, konu):
                 "Yaklaşık başa baş: 10'da 3-4'ü yatar, yüksek girme."
         if orta_:
             x_ = (durum.get("turler") or {}).get(orta_) or {}
-            if orta_ == ORTA["gelir"]:
-                metin += f"\nSistem bunu tutar görüyor (%{100 * p:.0f}). {od:.2f} oranda başa baş için %{100 / od:.0f} tutmalı."
             metin += ("\nBu maçta kırmızı kart bilgisi yok: girmeden önce takımların kaç kişi olduğuna bak." if orta_ == ORTA_KARTSIZ else "") + f"\nOrta oran: tutarsa 100 TL'den {100 * od:.0f} TL döner." + (
                 f" Bu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu (İddaa {x_['iddaa']:.0f} bekliyordu), 100 TL'den {x_['don']} TL döndü; garanti değil." if x_.get("mac") else "")
         if od >= 3.0:
@@ -3043,29 +3038,26 @@ def ek_sonuclandir(m_):
             o[6:] = [r]
 
 
-ORTA = {"gelir": "orta oran: sistemin gelir dediği (1.60+)", "hesap": "orta oran: ihtimaline göre iyi para veren", "önde": "orta oran: öndeki takım"}
+ORTA = {"hesap": "orta oran: ihtimaline göre iyi para veren"}
 ORTA_KARTSIZ = "orta oran: kırmızı kart bilgisi olmayan maç"  # 27.12: 11 maçta 5 tuttu, 107; 3.00 üstü aynı maçlarda 18'de 2 (41): yüksek oran kapalı kalır
 
 
-# 27.12 (kullanıcı): "sınırı verilere göre vereceksin, bunun kararını sistem vermeli". Denenen sınırlar ve kayıt yetersizken kullanılan başlangıç değeri
-SINIRLAR = {"gelir": (0.50, 0.52, 0.54, 0.56, 0.58, 0.60, 0.62), "hesap": (0.94, 0.96, 0.98, 1.0, 1.02, 1.04, 1.06), "önde": (0.88, 0.90, 0.93, 0.96, 1.0)}
-SINIR = {"gelir": 0.54, "hesap": 1.0, "önde": 0.93}
+# 27.12 (kullanıcı): "sınırı verilere göre vereceksin, bunun kararını sistem vermeli". 28.12 (kullanıcı): "benim dediklerim de mantık süzgecinden geçmeli".
+# Üç kural vardı; ikisi kalktı. "gelir" (tutma ihtimali %54+): görmediği 69 maçta 36, 100 TL'den 86. "önde" (öndeki takım, hesap x oran 0.88+): kayıtta 24 maçta 16
+# tuttu ama hepsi kendi hesabımıza göre zararınaydı; hesap öndeki takımı eksik göstermiyor (18.580 devre arası: zayıf takım öndeyken hesap %52.0, gerçek %51.9;
+# canlı kayıtta %50.8 / %49.2), yani 16/24 şanstı (Macarthur FC 1.84: hesap %50, 100 TL'den 92). Kalan tek kural: hesap x oran en az 1.00, sıkısını kayıt seçer
+SINIRLAR = {"hesap": (1.0, 1.02, 1.04, 1.06)}
+SINIR = {"hesap": 1.0}
 
 
 def orta_deger(aile, st, n, od, p, q, h, a):
-    """Bahsin bu kuraldaki ölçüsü (sınırla karşılaştırılır) ya da None: "gelir" tutma ihtimali, "hesap" ve "önde" (yalnız öndeki takımın lehine) hesap x oran."""
-    if not 1.60 <= od <= 2.99 or not 0.02 <= p - q <= FARK_UST:
-        return None
-    if aile == "gelir":
-        return p
-    yan = lehine(st, n)
-    return p * od if aile == "hesap" or yan is not None and (h - a if yan == 0 else a - h) > 0 else None
+    """Bahsin ölçüsü, hesap x oran (sınırla karşılaştırılır); 1.60-2.99 dışında ya da İddaa'yla fark 2-15 puan değilse None."""
+    return p * od if 1.60 <= od <= 2.99 and 0.02 <= p - q <= FARK_UST else None
 
 
 def orta_aile(st, n, od, p, q, h, a, sinir=None):
-    """1.60-2.99 oranlı bahis hangi kuralla telefona gider (27.12, kullanıcı: "Chelsea örneği gibi bariz olanları da yüksek oranlıya at",
-    "sistem geleceğini düşünüyorsa ve oran 1.60 barajını karşılıyorsa ver"). Sınırları sinir_ogren kayıttan seçer; hiçbirine girmeyen None."""
-    for aile in ("gelir", "hesap", "önde"):
+    """1.60-2.99 oranlı bahis telefona gidecek kadar iyi mi: kuralın adı ("hesap") ya da None. Sınırı sinir_ogren kayıttan seçer."""
+    for aile in SINIRLAR:
         x = orta_deger(aile, st, n, od, p, q, h, a)
         if x is not None and x >= (sinir or {}).get(aile, SINIR[aile]):
             return aile
