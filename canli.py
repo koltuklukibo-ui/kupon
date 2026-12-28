@@ -1467,10 +1467,18 @@ def geri_donus(st, n, h, a):
 
 
 def donus_ogren(durum):
-    """Geri dönüş bahislerinin karnesi: maç başına ilk uygun an (3.00 altında hesap x oran 0.96, üstünde 1.00)."""
-    r = []
+    """Geri dönüş bahislerinin karnesi, maç başına bir kayıt: telefona giden ilk öneri, yoksa ölçümdeki ilk uygun an (3.00 altında hesap x oran 0.96, üstünde 1.00).
+
+    28.12 21.45: yalnız ölçüme bakınca 23 maçta 2 isabetti, gerçekten gidenlerde 18'de 4; ikisi birlikte sayılmalı. Birlikte 41 maçta 8 tuttu: İddaa 7.7,
+    hesap 10.3 bekliyordu, başa baş için 9.6 gerekiyordu. Yani bu bahislerde İddaa haklı çıkıyor; öbür bahislerde (104 maç) 42 tuttu, İddaa 33.5 bekliyordu."""
+    r, gor = [], set()
+    for o in sorted(durum.get("oneriler", []), key=lambda z: z["t"]):
+        kid = str(o.get("canli"))
+        if o.get("bildirildi") and o.get("sonuc") in (True, False) and not o.get("hy") and o.get("skor") and kid not in gor and geri_donus(o.get("st"), o.get("n"), *o["skor"]):
+            gor.add(kid)
+            r.append([o["t"], int(o["sonuc"]), round(o.get("iddaa_p") or 0.8 / o["oran"], 3), o["oran"]])
     for kid, m_ in durum.get("_olcum", {}).items():
-        if not m_.get("son"):
+        if not m_.get("son") or str(kid) in gor:
             continue
         for x in sorted(m_["s"], key=lambda z: z["dk"]):
             if x["dk"] < ILK_DAKIKA or x.get("rc") == 0 or x.get("iptal") or not temiz_an(x, (durum.get("_defter") or {}).get(kid)):
@@ -1479,17 +1487,20 @@ def donus_ogren(durum):
                  and o[5] * o[3] >= (0.96 if o[3] < 3 else 1.0) and geri_donus(o[0], o[2], x["h"], x["a"])]
             if v:
                 o = max(v, key=lambda z: z[5] * z[3])
-                r.append([m_.get("t") or 0, o[6], round(o[4], 3), round(o[3] * o[6], 2)])
+                r.append([m_.get("t") or 0, o[6], round(o[4], 3), o[3]])
                 break
-    k_ = durum["donus"] = {"mac": len(r), "tuttu": sum(z[1] for z in r), "iddaa": round(sum(z[2] for z in r), 1), "don": round(100 * sum(z[3] for z in r) / max(1, len(r))),
-                           "acik": not donus_kapali(r), "v": r}
+    k_ = durum["donus"] = {"mac": len(r), "tuttu": sum(z[1] for z in r), "iddaa": round(sum(z[2] for z in r), 1), "don": round(100 * sum(z[3] * z[1] for z in r) / max(1, len(r))),
+                           "basabas": round(sum(1 / z[3] for z in r), 1), "acik": not donus_kapali(r), "v": r}
     DONUS["kapali"] = not k_["acik"]
     return k_
 
 
 def donus_kapali(r):
-    """15 maçtan sonra, 15 maçlık İddaa ortalaması (85) ön bilgisiyle 100 TL'den 90'ın altında dönüyorsa kapalı."""
-    return len(r) >= 15 and (100 * sum(z[3] for z in r) + 15 * 85) / (len(r) + 15) < 90
+    """15 maçtan sonra isabet, başa baş için gereken isabetin (oranların tersinin toplamı) yüzde 90'ının altındaysa kapalı. Ön bilgi: İddaa ortalaması, 15 maç.
+
+    Dönen paraya bakılmaz: 41 maçın toplamını tek bir 16.65'lik isabet belirliyordu; isabet sayısı aynı kayıtta çok daha az oynar."""
+    ort = sum(1 / z[3] for z in r) / max(1, len(r))
+    return len(r) >= 15 and (sum(z[1] for z in r) + 15 * 0.85 * ort) / ((len(r) + 15) * ort) < 0.90
 
 
 def ters_an(x, st, n):
@@ -1810,6 +1821,61 @@ def yuksek_esik(durum, od):
     return None
 
 
+# 28.12 21.35: "hesap x oran" 1.00'ı geçince "kârlı görünüyor" yazıyorduk; kayıt öyle demiyor. Hesap İddaa'dan ayrıldığında farkın ne kadarı doğru çıkıyor: 247 maçın
+# sabit anlarında 0.23 ± 0.29 (3.00 altı 0.47 ± 0.33), 27-28.12'nin dakika dakika kaydında 98 maçta -0.25 ± 0.36. 1 olsaydı hesap tam haklı, 0 olsaydı İddaa haklıydı.
+# Bildirimde artık bu payla çekilmiş ihtimal ve GERÇEKTEN giden önerilerin sonucu yazar
+GUVEN_ILK, GUVEN_SAPMA = 0.4, 0.3
+
+
+def guven_ogren(durum):
+    """Hesabın İddaa'dan ayrıldığı farkın doğru çıkan payı (maç başına eşit ağırlık), ön bilgiyle: durum["guven"] = {"w", "ham", "sapma", "mac"}."""
+    lo = lambda q: math.log(min(0.985, max(0.015, q)) / (1 - min(0.985, max(0.015, q))))
+    v = []
+    for kid, m_ in durum.get("_olcum", {}).items():
+        r = [(lo(o[4]), lo(o[5]) - lo(o[4]), o[6]) for x in m_.get("s") or [] if m_.get("son") and x["dk"] >= ILK_DAKIKA and x.get("rc") != 0 and not x.get("iptal")
+             and temiz_an(x, (durum.get("_defter") or {}).get(kid)) for o in x["o"] if len(o) > 6 and o[6] in (0, 1)]
+        if r:
+            v.append(r)
+    w = 0.0
+    for _ in range(12):
+        pay = payda = 0.0
+        for r in v:
+            for a, b, y in r:
+                p = 1 / (1 + math.exp(-(a + w * b)))
+                pay += (y - p) * b / len(r)
+                payda += p * (1 - p) * b * b / len(r)
+        if payda <= 0:
+            break
+        w += pay / payda
+    if len(v) < 30 or payda <= 0:
+        durum["guven"] = {"w": GUVEN_ILK, "ham": None, "sapma": None, "mac": len(v)}
+        return durum["guven"]
+    ka = sum((sum((y - 1 / (1 + math.exp(-(a + w * b)))) * b for a, b, y in r) / len(r)) ** 2 for r in v)
+    sap = math.sqrt(ka) / payda
+    g1, g0 = 1 / sap ** 2, 1 / GUVEN_SAPMA ** 2
+    durum["guven"] = {"w": round(min(1.0, max(0.0, (w * g1 + GUVEN_ILK * g0) / (g1 + g0))), 3), "ham": round(w, 2), "sapma": round(sap, 2), "mac": len(v)}
+    return durum["guven"]
+
+
+def gercekci(durum, p, q):
+    """İddaa'nın ihtimali ile hesabın arasında, kayıtta doğru çıkan pay kadar hesaba yakın ihtimal."""
+    lo = lambda z: math.log(min(0.985, max(0.015, z)) / (1 - min(0.985, max(0.015, z))))
+    return 1 / (1 + math.exp(-(lo(q) + (durum.get("guven") or {}).get("w", GUVEN_ILK) * (lo(p) - lo(q)))))
+
+
+def giden_karne(durum, yuksek):
+    """Telefona gerçekten gitmiş ve sonuçlanmış önerilerin karnesi, tek cümle."""
+    v = [o for o in durum.get("oneriler", []) if o.get("bildirildi") and o.get("sonuc") in (True, False) and (o["oran"] >= 3.0) == yuksek]
+    if len(v) < 10:
+        return "Henüz yeterli kayıt yok, deneme aşamasında."
+    don = 100 * sum(o["oran"] * o["sonuc"] for o in v) / len(v)
+    en = max(o["oran"] * o["sonuc"] for o in v)
+    y = f"Gerçek kayıt: {'3.00 ve üstü' if yuksek else '3.00 altı'} giden {len(v)} öneriden {sum(o['sonuc'] for o in v)} tuttu, 100 TL'den {don:.0f} TL döndü"
+    if don >= 100 and yuksek and 100 * (don / 100 * len(v) - en) / len(v) < 115:
+        y += f"; {en:.2f} oranlı tek isabet olmasa {100 * (don / 100 * len(v) - en) / len(v):.0f} TL"
+    return y + ". Kâr kanıtlı değil."
+
+
 def olcum_agirligi(durum):
     """Önerilerde hesabımın İddaa'dan farkının ne kadarına güvenilecek: 40 maçtan önce bütünüyle (öneriler parasız izlenir),
     sonra ölçülen ağırlık (kanıt yoksa 0'a iner ve öneriler kendiliğinden kesilir)."""
@@ -1818,14 +1884,6 @@ def olcum_agirligi(durum):
     if n < 40:
         return 1.0
     return min(1.0, max(0.0, k.get("agirlik") or 0.0)) if (k.get("z") or 0) >= 1.0 else 0.0
-
-
-def olcum_notu(durum):
-    k = durum.get("olcum_karne") or {}
-    y = (k.get("fark") or {}).get("hesaba göre kârlı")
-    if not y or y[5] < 10:
-        return ""
-    return f" Şimdiye dek {y[5]} maçta kârlı görünen {y[0]} orandan {y[1]} tuttu, 100 TL'den {100 * y[4] / y[0]:.0f} TL döndü."
 
 
 _AD_KOD = {}
@@ -3135,7 +3193,7 @@ def dongu(durum, simdi, konu):
                 continue
             if DONUS["kapali"] and geri_donus(st, n, h, a):
                 sayac["geri dönüş bahsi, kapalı"] += p_ham * od >= 1.0
-                red(f"geri dönüş bekleyen bahis; bu türün kaydı kötü ({durum['donus']['mac']} maçta {durum['donus']['tuttu']} tuttu)")
+                red(f"geri dönüş bekleyen bahis; bu türün kaydı kötü ({durum['donus']['mac']} maçta {durum['donus']['tuttu']} tuttu, başa baş için {durum['donus'].get('basabas', 0):.0f} gerekiyordu)")
                 continue
             if not ist_ and not veri_var and orta_aile(st, n, od, p_ham, ipi, h, a, orta_sinir_) == "yakın" and dk >= ORTA_DAKIKA and af_sor(kid, True):
                 red("başa başa yakın; şut verisi soruluyor, bir dakika sonra yeniden bakılacak")
@@ -3293,7 +3351,8 @@ def dongu(durum, simdi, konu):
         dayanak = dayanakli(yrm)
         metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorumlar.get(('veri', kid)) + chr(10) if yorumlar.get(('veri', kid)) else ''}{uyum_yazisi(yrm.get('isaret') or {}, bool(yorumlar.get(('sut', kid))), str(n) in ('Üst', 'Alt', 'Var', 'Yok', 'Olmaz'), yorumlar.get(('atak', kid)))}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
                  f"{neden_yazisi((lh, la), m.get('st'), m.get('sov'), n, od, p, ipi, dk, (h, a))}\nAdil oran {1 / p:.2f}. "
-                 f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}. Hesap doğruysa 100 TL'den ortalama {100 * p * od:.0f} TL.")
+                 f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}.\nGerçekçi ihtimal %{100 * gercekci(durum, p, ipi):.0f}: hesap İddaa'dan ayrıldığında kayıtta farkın bu kadarı doğru çıktı; "
+                 f"ona göre 100 TL'den ortalama {100 * gercekci(durum, p, ipi) * od:.0f} TL.")
         if es:
             metin += "\n" + es
         kd_ = (yorumlar.get(("kadro", kid)) or None)
@@ -3305,27 +3364,18 @@ def dongu(durum, simdi, konu):
         if notlar:
             metin += "\nVeri notu: " + notlar[0]
         if dusuk_:
-            x_ = ((durum.get("dusuk") or {}).get("aile") or {}).get("hesap") or {}
-            metin += (f"\nBu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu, 100 TL'den {x_['don']} TL döndü. " if x_.get("mac") else "\n") + \
-                "Yaklaşık başa baş: 10'da 3-4'ü yatar, yüksek girme."
+            metin += "\n" + giden_karne(durum, False) + " Yüksek girme."
         if orta_:
-            x_ = (durum.get("turler") or {}).get(orta_) or {}
-            metin += "\nBaşa baş bahis: kâr beklenmez, maçın verisine bakıp gelir diyorsan." if orta_ == ORTA["yakın"] else "\nHesaba göre kârlı görünüyor."
-            metin += ("\nBu maçta kırmızı kart bilgisi yok: girmeden önce takımların kaç kişi olduğuna bak." if orta_ == ORTA_KARTSIZ else "") + f"\nOrta oran: tutarsa 100 TL'den {100 * od:.0f} TL döner." + (
-                f" Bu tür öneriler ölçümde {x_['mac']} maçta {x_['tuttu']} tuttu (İddaa {x_['iddaa']:.0f} bekliyordu), 100 TL'den {x_['don']} TL döndü; garanti değil." if x_.get("mac") else "")
+            metin += ("\nBaşa baş bahis: maçın verisine bakıp gelir diyorsan." if orta_ == ORTA["yakın"] else "") + (
+                "\nBu maçta kırmızı kart bilgisi yok: girmeden önce takımların kaç kişi olduğuna bak." if orta_ == ORTA_KARTSIZ else "") + "\n" + giden_karne(durum, False)
         if od >= 3.0:
-            metin += f"\nYüksek oran: tutarsa 100 TL'den {100 * od:.0f} TL döner."
-            o_ = next((v_ for k_, v_ in (durum.get("esik_ogren") or {}).items() if float(k_.split("-")[0]) <= od < float(k_.split("-")[1])), None)
-            if o_ and o_.get("esik"):
-                metin += f" Bu tür öneriler ölçümde {o_['mac']} maçta {o_['tuttu']} tuttu (İddaa {o_['iddaa']:.0f} bekliyordu); az maç, garanti değil."
+            metin += f"\nYüksek oran: tutarsa 100 TL'den {100 * od:.0f} TL döner. " + giden_karne(durum, True)
         yan_ = lehine(m.get("st"), n)
         onceki_ = [o_ for o_ in durum.get("oneriler", []) if o_.get("bildirildi") and not dusuk_ and not o_.get("dusuk") and str(o_.get("canli")) == kid
                    and yan_ is not None and lehine(o_.get("st"), o_.get("n")) == yan_]
         if onceki_:  # 26.12: aynı takıma üç öneri üç ayrı şans gibi göründü, üçü birden yattı
             metin += (f"\nDikkat: bu maçta {ev if yan_ == 0 else dep} için {len(onceki_) + 1}. öneri. Aynı fikrin devamı; öncekilerle birlikte "
                       "tutar ya da birlikte yatar.")
-        if not dusuk_:  # düşük oranda kendi karnesi zaten yazıldı
-            metin += "\n" + gercek_olcum(durum) + olcum_notu(durum)
         kayit = {"t": simdi.timestamp(), "gun": f"{simdi:%Y-%m-%d}", "canli": kid, "mpi": str(e.get("mpi") or ""),
                  "mac": f"{ev} - {dep}", "st": m.get("st"), "sov": m.get("sov"), "n": n, "ad": ad, "oran": od,
                  "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None, "bildirildi": False,
@@ -4039,6 +4089,8 @@ def main():
     try:
         print("Öğrenilen canlı eşikler: " + "; ".join(f"{k_} oran: {'eşik %.2f' % v_['esik'] if v_['esik'] else 'KAPALI'} ({v_['mac']} maçta {v_['tuttu']} tuttu, "
               f"İddaa {v_['iddaa']}, 100 TL'den {v_['don']})" for k_, v_ in esik_ogren(durum).items()))
+        g_ = guven_ogren(durum)
+        print(f"Hesabın İddaa'dan ayrıldığı farkın doğru çıkan payı: {g_['ham']} ± {g_['sapma']} ({g_['mac']} maç), kullanılan {g_['w']}; {giden_karne(durum, True)} {giden_karne(durum, False)}")
         print("Düşük oran aileleri: " + "; ".join(f"{a_}: {'AÇIK' if x['acik'] else 'kapalı'} ({x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']}, "
               f"100 TL'den {x['don']})" for a_, x in dusuk_ogren(durum).items())
               + f"; öğrenilen eşik {durum['dusuk']['esik']} (" + ", ".join(f"{e_:.2f}: {n_} maç, {d_}" for e_, n_, d_ in durum["dusuk"]["dilim"]) + ")"
@@ -4074,6 +4126,7 @@ def main():
                 olcum_karne(durum)
                 esik_ogren(durum)
                 dusuk_ogren(durum)
+                guven_ogren(durum)
                 durum["turler"], durum["kk"] = tur_ogren(durum), kk_ozet(durum)
                 son_sonuc = time.time()
                 gunluk_ozet(durum, simdi, ozet_konu)
