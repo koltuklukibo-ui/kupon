@@ -2638,8 +2638,8 @@ def dongu(durum, simdi, konu):
         veri_var = bool(ist_ or sh is not None or bt is not None or atak_ or kh != ka)
         b_["veri"] = veri_yazisi(ist_, bt, atak_, ko_, tam_)
         yorumlar[("D", kid)] = D
-        acik_dusuk = [(o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]) for o_ in durum.get("oneriler", [])
-                      if str(o_.get("canli")) == kid and o_.get("sonuc") is None and o_.get("bildirildi") and o_["oran"] < 3.0]
+        acik_giden = [(o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]) for o_ in durum.get("oneriler", [])
+                      if str(o_.get("canli")) == kid and o_.get("sonuc") is None and o_.get("bildirildi")]
         sayac["maçın içinden verisi olan"] += veri_var
         rh, ra = D["rh"], D["ra"]
         profil_notu = ""  # takımların dakika profili arşivde kalıcı çıkmadı: hesaba da yoruma da girmez
@@ -2707,10 +2707,11 @@ def dongu(durum, simdi, konu):
             yorumlar[("kadro", kid)] = kd
             if yrm["ters"]:  # skor değişmeden oran bu bahsin tersine gidiyor: hesabın görmediği bir şey var
                 sayac["oran ters yönde"] += 1
-            celiski = any(celisir(D, x_, (st, sov, n, [h, a]), h, a) for x_ in acik_dusuk)
-            if yuksek and celiski:
-                sayac["yüksek oran, düşük oranla çelişiyor"] += p_ham * od >= 1.0
-                red("bu maçta gönderdiğimiz düşük oranlı öneriyle çelişiyor")
+            celiski = any(celisir(D, x_, (st, sov, n, [h, a]), h, a) for x_ in acik_giden)
+            # 28.12 (kullanıcı): Sydney FC kazanır (1.69) açıkken 0-1'de ters yöne ikinci öneri gitti. Bir maçta gönderilen öneri sonuçlanana dek tersi gitmez, oranı ne olursa olsun
+            if celiski:
+                sayac["gönderilen öneriyle çelişiyor"] += p_ham * od >= 1.0
+                red("bu maçta gönderdiğimiz öneriyle çelişiyor")
                 continue
             if yuksek and not veri_var:
                 sayac["yüksek oran, maçta veri yok"] += p_ham * od >= 1.0
@@ -2814,6 +2815,11 @@ def dongu(durum, simdi, konu):
             if (kid, "gelir") in fikirler or any(str(o.get("canli")) == kid and o.get("orta") == ORTA["gelir"] for o in durum.get("oneriler", [])):
                 continue  # maç başına bir kez: karnesi de öyle ölçüldü
             fikirler.add((kid, "gelir"))
+        # aynı turda biraz önce giden öneriyle de çelişmesin
+        if any(str(o_.get("canli")) == kid and o_.get("bildirildi") and o_.get("sonuc") is None
+               and celisir(yorumlar[("D", kid)], (o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]), (m.get("st"), m.get("sov"), str(n), [h, a]), h, a) for o_ in durum.get("oneriler", [])):
+            sayac["gönderilen öneriyle çelişiyor"] += 1
+            continue
         if (kid, fk_) in fikirler or any(str(o.get("canli")) == kid and o.get("sonuc") is not True and o.get("oran", 0) >= 3.0 and od >= 3.0
                                          and fikir(o.get("st"), o.get("n"), *(o.get("skor") or [0, 0])) == fk_ for o in durum.get("oneriler", [])):
             sayac["aynı maçta aynı fikir"] += 1
@@ -2866,11 +2872,6 @@ def dongu(durum, simdi, konu):
         if onceki_:  # 26.12: aynı takıma üç öneri üç ayrı şans gibi göründü, üçü birden yattı
             metin += (f"\nDikkat: bu maçta {ev if yan_ == 0 else dep} için {len(onceki_) + 1}. öneri. Aynı fikrin devamı; öncekilerle birlikte "
                       "tutar ya da birlikte yatar.")
-        if od < 3.0:  # yüksek oran önce gittiyse geri alınamaz; düşük oranın yazısında söylenir
-            cel_ = [o_ for o_ in durum.get("oneriler", []) if str(o_.get("canli")) == kid and o_.get("bildirildi") and o_.get("sonuc") is None and o_["oran"] >= 3.0
-                    and celisir(yorumlar[("D", kid)], (o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]), (m.get("st"), m.get("sov"), str(n), [h, a]), h, a)]
-            if cel_:
-                metin += f"\nDikkat: bu maçta önce gönderilen {cel_[-1]['ad']} ({cel_[-1]['oran']:.2f}) ile çelişiyor. Şu anki hesap bu bahisten yana; ikisini birden oynama."
         if not dusuk_:  # düşük oranda kendi karnesi zaten yazıldı
             metin += "\n" + gercek_olcum(durum) + olcum_notu(durum)
         kayit = {"t": simdi.timestamp(), "gun": f"{simdi:%Y-%m-%d}", "canli": kid, "mpi": str(e.get("mpi") or ""),
