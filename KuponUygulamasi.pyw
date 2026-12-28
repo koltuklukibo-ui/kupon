@@ -12751,7 +12751,7 @@ def bakis_html(d, gun):
     yz = lambda a, L: f"{L:.2f}"
     sinir_ = ("<p><b>Sınırları sistem seçiyor</b></p><ul>" + "".join(
         f"<li>{ad}: <b>{yz(a, sn[a])}</b> <small>(denenenler: " + ", ".join(f"{yz(a, L)} → {n} maçta {t}, {dn} TL" for L, n, t, dn in kyt.get(a) or []) + ")</small></li>"
-        for a, ad in (("hesap", "Kârlı görünen, ihtimal × oran en az"), ("yakın", "Başa baş (yalnız şut verisi olan maç), ihtimal × oran en az")) if a in sn)
+        for a, ad in (("hesap", "Kârlı görünen, ihtimal × oran en az"), ("yakın", "Başa baş (yalnız şutu ya da tehlikeli atağı bilinen maç), ihtimal × oran en az")) if a in sn)
         + "</ul><p><small>En az 20 maçı olan sınırlardan 100 TL'den en çok döndüreni; her maç bitince yeniden hesaplanır.</small></p>") if sn else ""
     return ((f"<details><summary><b>Bugün incelenen canlı maçlar ({len(v)})</b></summary><p><small>İnceleme maç İddaa'da canlıya düştüğü an başlar. Düşük oranlı diye bahis elenmez; tutma ihtimaline göre az para veren bahis elenir. Kayıtta (189 maç, 1.40-2.99 oran) elenenler 100 TL'den 78, geçenler 97 TL döndürdü. 27.12'den beri her maçın İddaa sayfasındaki alt/üst çizgilerinin hepsine, "
              "handikaba, takım gollerine, çifte şansa, skora ve ilk yarı bahislerine bakılıyor (birkaç dakikada bir). Takımların genel gol istatistiği maç öncesi oranın içinde: "
@@ -20557,7 +20557,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612281450"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612281549"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
