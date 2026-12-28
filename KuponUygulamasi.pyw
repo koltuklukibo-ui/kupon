@@ -12682,7 +12682,9 @@ def ham_html(canli, gun, kk=None):
     b = lambda n: f"{n:,}".replace(",", ".")
     v = [f"{ad} <b>{x['mac']}</b> maç, {b(x['oran'])} oran" for ad, x in (("canlı", canli), ("maç önü", once)) if x.get("gun") == gun and x.get("mac")]
     kk_ = (f"<p><small>Korner ve kart: izlenip biten {kk['mac']} maçın {kk['korner']} tanesinde korner, {kk['kart']} tanesinde kart sayısı dakikasıyla kayıtlı; "
-           f"{kk['korner_oran']} maçta canlı korner, {kk['kart_oran']} maçta canlı kart oranı da yazıldı. İddaa'nın vermediğini ESPN'den alıyoruz; ikisi de vermiyorsa boş kalır.</small></p>") if kk else ""
+           f"{kk['korner_oran']} maçta canlı korner, {kk['kart_oran']} maçta canlı kart oranı da yazıldı. İddaa'nın vermediğini ESPN'den alıyoruz; ikisi de vermiyorsa boş kalır.</small></p>"
+           + (f"<p><small>Maçın bütün sayıları (şut, isabet, gol beklentisi, net pozisyon, ceza sahasında topla buluşma, faul, kurtarış, pas...): biten {kk['tam']} maçta kayıtlı; "
+              f"{kk.get('tam_an', 0)} anda canlı oranla yan yana. Bunlardan kalan golü en iyi düz şut sayısı söylüyor (2.687 maçlık sınama); ötekiler gösterilir ve biriktirilir, karara karışmaz.</small></p>" if kk.get("tam") else "")) if kk else ""
     return ("<div class='karne'><p><b>Kayıt defteri</b></p><p><small>Bugün yazılan: " + "; ".join(v) + ". Her maç elenmeden kaydedilir: oranlar dakika dakika, "
             "skor, korner, kart, baskı, kadro ve sonuç.</small></p>" + kk_ + "</div>") if v else ""
 
@@ -12741,7 +12743,7 @@ def bakis_html(d, gun):
                    f"100 TL'den ortalama {100 * en['d']:.0f} TL)</small><br><small>Öneri çıkmadı: {e(en['neden'].replace("hesabımız İddaa'nın oranını yeterince ucuz bulmadı", "oran, tutma ihtimaline göre düşük kalıyor"))}.</small>")
         else:
             alt = f"<small>Öneri aranmadı: {e(x['neden'])}.</small>" if x.get("neden") else "<small>Maç yeni başladı: kayıt başladı, öneri 8. dakikadan sonra aranır.</small>"
-        satir.append(f"<li><b>{e(str(x.get('ad')))}</b> <small>dk {x.get('dk')}, {x['sk'][0]}-{x['sk'][1]} · {x.get('n', 0)} seçeneğe bakıldı</small><br>{alt}</li>")
+        satir.append(f"<li><b>{e(str(x.get('ad')))}</b> <small>dk {x.get('dk')}, {x['sk'][0]}-{x['sk'][1]} · {x.get('n', 0)} seçeneğe bakıldı</small><br>{alt}{f"<br><small>📊 {e(x['veri'].removeprefix('Maçın sayıları (ev-dep): '))}</small>" if x.get('veri') else ''}</li>")
     tur = "".join(f"<li><b>{e(bas_harf(a))}:</b> {x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']:.1f} bekliyordu, 100 TL'den {x['don']} TL · "
                   + ("<b>telefona açık</b>" if x.get("acik") and a.startswith("orta oran") else "<b>öneriye açık</b>" if x.get("acik") else "izleniyor") + "</li>" for a, x in sorted((d.get("turler") or {}).items(), key=lambda z: -z[1]["mac"]))
     sn, kyt = d.get("sinir") or {}, d.get("sinir_kayit") or {}
@@ -20554,7 +20556,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612280024"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612280423"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

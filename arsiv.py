@@ -10,6 +10,7 @@ Satır: {"y": tür, "t": saniye, "i": İddaa maç no, ...}
   c  canlı an: "s" skor kutusu [dk, durum, gol ev, gol dep, korner ev, korner dep, sarı ev, sarı dep, kırmızı ev, kırmızı dep], "p" değişen oranlar
   a  canlı bütün bahis türleri (yalnız değişenler)      o  maç önü bülten (yalnız değişenler)
   k  maç önü bütün bahis türleri ("ilk" ya da "kapanis")  i  maç içi: "su" = şut, isabetli şut, korner, topa sahip olma yüzdesi (her biri ev, dep); korner ve kart "c" satırında da var
+  v  o anki bütün istatistikler (28.12): {"sut": [ev, dep], "xg", "net", "ici", "temas", "faul", ...} (adlar canli.py SST_KOD)      f  aynısının maç sonu hali
   s  maç bitti: son skor kutusu, dakika dakika baskı, kadro
   r  resmî sonuç (servisin skor kutusu olduğu gibi)
   i  maç içi "su": [şut ev, dep, isabetli ev, dep, korner ev, dep, topa sahip olma ev, dep]; şut İddaa'da yok, ESPN'den (korner ve kart "c" satırında)
@@ -196,6 +197,19 @@ def sut_yaz(df, sutlar, simdi):
         if x is not None and x.get("su") != v[:6] + v[8:]:  # topa sahip olma her dakika oynar; tek başına satır açmaz
             x["su"] = v[:6] + v[8:]
             df.satir.append({"y": "i", "t": round(simdi), "i": i, "su": v})
+
+
+def tam_yaz(df, tam, son, simdi):
+    """28.12 (kullanıcı: "bütün verileri canlıdaki verilerle kaydet"): kaynağın o anda verdiği bütün istatistikler ("v"), oran satırlarıyla aynı maç no ve
+    saatle; pas ve topa sahip olma dışında bir sayı değişince yazılır. son: biten maçların kesin sayıları ("f")."""
+    for i, v in tam.items():
+        x, oz = df.son.get(i), {k: y for k, y in v.items() if k not in ("top", "pas", "ipas")}
+        if x is not None and x.get("tam") != oz:
+            x["tam"] = oz
+            df.satir.append({"y": "v", "t": round(simdi), "i": i, "v": v})
+    for i, v in son.items():
+        if v:
+            df.satir.append({"y": "f", "t": round(simdi), "i": i, "v": v})
 
 
 ONCE_TUR = 40         # bir turda en çok bu kadar maçın bütün bahis türleri istenir (kapanış önce gelir)

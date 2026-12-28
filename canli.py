@@ -1868,7 +1868,7 @@ def pitch_istatistik(e, h, a, dk, simdi):
 # /Ls (Flashscore kopyası) ve /Pari (bahis sitesi) kullanılmaz.
 SST = "https://api.sstats.net"
 SST_DAKIKA = 26
-_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "son": [], "hata": ""}
+_SST = {"t": 0.0, "v": [], "ok": 0.0, "ist": {}, "tam": {}, "son": [], "hata": "", "gun": {}, "bek": {}}
 SST_AD = {"sut": "totalShots", "isabet": "shotsOnGoal", "korner": "cornerKicks", "top": "ballPossession", "sari": "yellowCards", "kirmizi": "redCards",
           "atak": "dangerousAttacks", "xg": "expectedGoals"}
 
@@ -1925,18 +1925,95 @@ def sst_sayilar(d):
             "skor": [int(o_["homeResult"]), int(o_["awayResult"])], "kaynak": "SStats"}
 
 
-def sst_istatistik(e, h, a):
+# 28.12 07.10 (kullanıcı: "bütün verileri canlıdaki verilerle kaydet"): kaynağın verdiği bütün sayılar kısa adla saklanır; listede olmayan kendi adıyla
+SST_KOD = {"totalShots": "sut", "shotsOnGoal": "isabet", "shotsOffGoal": "disari", "blockedShots": "blok", "shotsInsideBox": "ici", "shotsOutsideBox": "disi", "fouls": "faul",
+           "cornerKicks": "korner", "ballPossession": "top", "yellowCards": "sari", "redCards": "kirmizi", "goalkeeperSaves": "kurtaris", "totalPasses": "pas",
+           "passesAccurate": "ipas", "offsides": "ofsayt", "expectedGoals": "xg", "expectedAssists": "xa", "bigChances": "net", "xgOnTarget": "xgot", "hitTheWoodwork": "direk",
+           "touchesInOppositionBox": "temas", "passesInFinalThird": "son3", "crosses": "orta", "attacks": "atak", "dangerousAttacks": "tatak"}
+TAM_OLCUM = ("xg", "xgot", "net", "ici", "temas", "disari", "blok", "faul", "kurtaris", "atak", "tatak")  # ölçüm anının yanına (oranlarla birlikte); gerisi arşivde
+
+
+def sst_tam(d):
+    """Yanıttaki bütün istatistikler: {"sut": [ev, dep], "xg": [..], ...}. İki takımda da yazılı olmayan alınmaz (boş, sıfır demek değil)."""
+    i_ = (d or {}).get("statistics") or {}
+    v = {}
+    for k, ev in i_.items():
+        dep = i_.get(k[:-4] + "Away") if k.endswith("Home") else None
+        if dep is not None and ev is not None and not isinstance(ev, (dict, str, bool)) and not isinstance(dep, (dict, str, bool)):
+            v[SST_KOD.get(k[:-4], k[:-4])] = [int(q) if float(q).is_integer() else round(float(q), 2) for q in (ev, dep)]
+    return v if sum(v.get("sut") or [0]) or len(v) >= 3 and any(sum(x) for x in v.values()) else {}
+
+
+def sst_istatistik(e, h, a, ara=170):
+    """Şut özeti (sst_sayilar). Bütün sayılar yanında _SST["tam"]'a yazılır: maç no -> (sayılar, skor)."""
     x = mac_sutu(e, h, a, sst_liste())
     if not x:
         return None
     t_, v = _SST["ist"].get(x["id"], (0, None))
-    if time.time() - t_ >= 170:
+    if time.time() - t_ >= ara:
         try:
-            v = sst_sayilar(sst_al(f"/Games/{int(x['id'])}"))
+            y_ = sst_al(f"/Games/{int(x['id'])}")
+            v, o_ = sst_sayilar(y_), (y_ or {}).get("game") or {}
+            _SST["tam"][x["id"]] = (sst_tam(y_), [o_.get("homeResult"), o_.get("awayResult")], time.time())
         except Exception as h_:
             sst_hata(h_, "istatistiği")
+            if time.time() - _SST["tam"].get(x["id"], (0, 0, 0))[2] > 480:
+                v = None  # 8 dakikadır okunamıyor: eski sayı şimdikiymiş gibi kullanılmaz
         _SST["ist"][x["id"]] = (time.time(), v)
+    e["_sid"] = x["id"]
     return v if v and v["skor"] == [h, a] else None
+
+
+def sst_kayit(e, h, a, sutlu):
+    """Canlı maçın bütün sayıları, o anki skora aitse. Şutu başka kaynaktan gelen maç da kaydedilsin diye ayrıca sorulur; istek hakkı şutu olmayanlarındır:
+    5 dakikada bir ve dakikanın yarısı boşsa."""
+    if sutlu or "_sid" not in e:
+        sst_istatistik(e, h, a, 300 if len([x for x in _SST["son"] if time.time() - x < 60]) < SST_DAKIKA // 2 else math.inf)
+    v, sk, t_ = _SST["tam"].get(e.get("_sid"), ({}, None, 0))
+    return v if v and sk == [h, a] and time.time() - t_ <= 480 else None
+
+
+def sst_bitis(durum, simdi, en_cok=5):
+    """Biten canlı maçların kesin istatistikleri defterine ("tam"; yoksa {}). Canlıda eşleşmeyen maç günün listesinden adı, saati ve bitiş skoruyla bulunur.
+    Turda birkaç maç; canlı maçların isteklerine yer bırakır. Eski maçlar da (21.12'den beri) böyle tamamlanır."""
+    an, n_, defter = simdi.timestamp(), 0, durum.get("_defter", {})
+    adaylar = [k for k, m in defter.items() if m.get("bitti") and m.get("son") and "tam" not in m and an - (m.get("st") or m.get("t") or an) > 1200 and _SST["bek"].get(k, 0) < time.time()]
+    for k in sorted(adaylar, key=lambda k: -defter[k].get("t", 0)):
+        if n_ >= en_cok or len([x for x in _SST["son"] if time.time() - x < 60]) >= SST_DAKIKA // 2:
+            break
+        m, sid = defter[k], defter[k].get("sid")
+        try:
+            if not sid:
+                g_ = m.get("gun") or ""
+                if time.time() - _SST["gun"].get(g_, (0,))[0] > 3 * 3600:
+                    _SST["gun"][g_] = (time.time(), [])
+                    v = []
+                    for x in sst_al(f"/Games/list?Date={g_}&TimeZone=3&Limit=1000") or []:
+                        ham = [str((x.get(f"{y_}Team") or {}).get("name") or "") for y_ in ("home", "away")]
+                        if all(ham) and x.get("status") == 8 and None not in (x.get("homeResult"), x.get("awayResult")):
+                            v.append({"id": x["id"], "ham": ham, "ad": [u.ad_anahtari(z) for z in ham], "skor": [int(x["homeResult"]), int(x["awayResult"])], "t": x.get("dateUtc") or 0})
+                    _SST["gun"][g_] = (time.time(), v)
+                    n_ += 1
+                sk = [int(z.get("g") or 0) for z in m["son"]]  # uzatma dakikalarındaki son gol bizde eksik olabiliyor (189 maçın 16'sı): 2 gole dek fazlası da olur
+                x = mac_sutu({"hn": m.get("ev"), "an": m.get("dep")}, *sk, [{**z, "skor": sk} for z in _SST["gun"][g_][1] if -4 * 3600 < z["t"] - m.get("t", 0) < 3600
+                                                                            and z["skor"][0] >= sk[0] and z["skor"][1] >= sk[1] and sum(z["skor"]) - sum(sk) <= 2])
+                sid = x and x["id"]
+            if sid:
+                n_ += 1
+                y_ = sst_al(f"/Games/{int(sid)}")
+                if ((y_ or {}).get("game") or {}).get("status") == 8:
+                    m["tam"] = sst_tam(y_)
+                    durum.setdefault("_tam_son", {})[k] = m["tam"]
+                    continue
+        except Exception as h_:
+            sst_hata(h_, "bitiş sayıları")
+            _SST["bek"][k] = time.time() + 900
+            continue
+        if an - (m.get("st") or m.get("t") or an) > 12 * 3600:
+            m["tam"] = {}  # yarım gündür bulunamadı: kaynakta yok
+        else:
+            _SST["bek"][k] = time.time() + 1800
+    return n_
 
 
 # 28.12 01.23 (kullanıcı: "verisi olmayan maçları vermem dersen çok maç kaybederiz, her ligde sıra sıra bu verileri veren siteler varsa al"): dördüncü kaynak,
@@ -2081,9 +2158,12 @@ def af_istatistik(durum, e, h, a):
     return v
 
 
-def veri_yazisi(ist, bt, atak, korner):
+def veri_yazisi(ist, bt, atak, korner, tam=None):
     """Bildirimdeki tek satır: maçın eldeki ham sayıları (ev-dep)."""
     p = [f"şut {ist['sut'][0]}-{ist['sut'][1]}"] + ([f"isabetli {ist['isabet'][0]}-{ist['isabet'][1]}"] if sum(ist["isabet"]) else []) if ist else []
+    for ad_, k_ in (("gol beklentisi", "xg"), ("net pozisyon", "net"), ("ceza sahasından şut", "ici")):  # yalnız bilgi: 2.687 maçta şutun üstüne bir şey katmadılar
+        if tam and sum(tam.get(k_) or [0]):
+            p.append(f"{ad_} {tam[k_][0]:g}-{tam[k_][1]:g}")
     p += [f"tehlikeli atak {atak[0]}-{atak[1]}"] if atak else []
     p += [f"korner {korner[0]}-{korner[1]}"] if korner else []
     p += [f"baskı %{100 * bt:.0f}-%{100 - 100 * bt:.0f}"] if bt is not None else []
@@ -2299,7 +2379,7 @@ def dongu(durum, simdi, konu):
         if not k_["gun"] and x_:
             k_.update(gun=x_["gun"], n=x_["n"])
     espn_ = espn_canli(simdi) if canli else []
-    durum["_sutlar"] = {}
+    durum["_sutlar"], durum["_tam"] = {}, {}
     for e in canli:
         sk = skor_oku(e.get("sc"))
         if not sk:
@@ -2339,10 +2419,21 @@ def dongu(durum, simdi, konu):
                 sayac["şutu API-Football'dan"] += 1
         if ist_:
             durum["_sutlar"][kid] = ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"] + ist_["kart"]
+        tam_ = None
+        if 3 <= dk <= 90:
+            try:
+                tam_ = sst_kayit(e, h, a, bool(ist_) and ist_.get("kaynak") != "SStats")
+            except Exception as h_:
+                sst_hata(h_, "kaydı")
+        if tam_:
+            durum["_tam"][kid] = tam_
+            sayac["bütün sayıları kaydedilen"] += 1
         try:
             mp_ = str(e.get("mpi") or "")
             b_ = on.get(mp_) or next((v for v in on.values() if v["ad"] == f"{e.get('hn')} - {e.get('an')}"), None)
             defter_isle(defter, e, tamamla_sc(e.get("sc"), ek_ or ist_), dk, simdi, beklenti(b_) if b_ else None)
+            if e.get("_sid"):
+                defter[kid]["sid"] = e["_sid"]
             if atak_ and (not defter[kid].get("at") or dk - defter[kid]["at"][-1][0] >= 5):  # 5 dakikada bir: [dk, tehlikeli atak (ev, dep)]
                 defter[kid].setdefault("at", []).append([dk, *atak_])
             if ist_ and (not defter[kid].get("su") or dk - defter[kid]["su"][-1][0] >= 5):  # 5 dakikada bir: [dk, şut, isabet, korner, top (ev, dep)]
@@ -2441,7 +2532,7 @@ def dongu(durum, simdi, konu):
                     "ta": 1, "tv": 1, **({"cg": 1} if cg else {}), "kupa": int(kupa), "kd": int(bool(kd)), "rc": int(kart_var), "lb": [round(lh, 2), round(la, 2)],
                     "b10": None if sh is None else round(sh, 3), "bt": None if bt is None else round(bt, 3),
                     "gd": [round(gidis["ev"], 4), round(gidis["dep"], 4)] if gidis else None,
-                    **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {}), **({"at": atak_} if atak_ else {}),
+                    **({"ko": ko_} if ko_ else {}), **({"su": ist_["sut"] + ist_["isabet"] + ist_["korner"] + ist_["top"]} if ist_ else {}), **({"at": atak_} if atak_ else {}), **({"ss": {k_: tam_[k_] for k_ in TAM_OLCUM if k_ in tam_}} if tam_ else {}),
                     **({"xg": ist_["xg"]} if ist_ and ist_.get("xg") else {}), **({"kay": ist_["kaynak"]} if ist_ and ist_.get("kaynak") else {})})
                 if e.get("_ek"):
                     ek_olc(durum, kid, e, dk, h, a, D, dagilim(lh, la, dk, h, a, kh, ka, tuple(x_ * tm for x_ in kadro_carpani(kd, dk)), 45) if durum_kodu == 2 and dk < 43 else None)
@@ -2488,6 +2579,7 @@ def dongu(durum, simdi, konu):
         # 28.12 00.24 (kullanıcı: "yüksek oranlarda da verisiz oran verme"): 3.00 ve üstünde maçın içinden en az bir veri şart. Önceki yüksek oranların
         # neredeyse hepsi verisizdi (21 öneride 4 tuttu); verisiz olanlar ölçülmeye devam eder, telefona ve canlı kuponlara girmez
         veri_var = bool(ist_ or sh is not None or bt is not None or atak_ or kh != ka)
+        b_["veri"] = veri_yazisi(ist_, bt, atak_, ko_, tam_)
         yorumlar[("D", kid)] = D
         acik_dusuk = [(o_["st"], o_.get("sov"), str(o_["n"]), o_["skor"]) for o_ in durum.get("oneriler", [])
                       if str(o_.get("canli")) == kid and o_.get("sonuc") is None and o_.get("bildirildi") and o_["oran"] < 3.0]
@@ -2567,7 +2659,7 @@ def dongu(durum, simdi, konu):
                 zayif_ = True  # orta oranın kendi karnesi var (tur_ogren); canlı kuponlara girmez
             yrm = yorum_kur(st, sov, n, ev_, dep_, baglam)
             yorumlar[(kid, st, sov, str(n))] = yrm
-            yorumlar[("veri", kid)] = veri_yazisi(ist_, bt, atak_, ko_)
+            yorumlar[("veri", kid)] = b_["veri"]
             yorumlar[("kadro", kid)] = kd
             if yrm["ters"]:  # skor değişmeden oran bu bahsin tersine gidiyor: hesabın görmediği bir şey var
                 sayac["oran ters yönde"] += 1
@@ -3010,7 +3102,8 @@ def kk_ozet(durum):
     var = lambda d_, k: bool((d_.get("fin") or {}).get(k)) or bool(d_.get("bitti") and d_.get("son") and sum(int(x.get(k) or 0) for x in d_["son"]))
     df, ol = durum.get("_defter", {}).values(), durum.get("_olcum", {}).values()
     return {"mac": sum(bool(d_.get("bitti")) for d_ in df), "korner": sum(var(d_, "k") for d_ in df), "kart": sum(var(d_, "s") or var(d_, "r") for d_ in df),
-            "korner_oran": sum(bool(m_.get("kor")) for m_ in ol), "kart_oran": sum(bool(m_.get("kar")) for m_ in ol)}
+            "korner_oran": sum(bool(m_.get("kor")) for m_ in ol), "kart_oran": sum(bool(m_.get("kar")) for m_ in ol),
+            "tam": sum(bool(d_.get("tam")) for d_ in df), "tam_an": sum(bool(x.get("ss")) for m_ in ol for x in m_.get("s") or [])}
 
 
 def tur_acik(durum, st):
@@ -3307,6 +3400,9 @@ def kaydet(durum, simdi):
     """Durum (öneriler, karne) ve maç defteri ayrı dosyalara; defter 400 gün tutulur, profil kupon uygulaması için."""
     sinir = simdi.timestamp() - 400 * 86400
     defter = {k: v for k, v in durum.get("_defter", {}).items() if v.get("t", 0) >= sinir}
+    for v in defter.values():
+        if v.get("tam") and v.get("t", 0) < simdi.timestamp() - 60 * 86400:
+            v["tam"] = {}  # ayrıntısı kalıcı arşivde
     durum["_defter"] = defter
     olc_ = {k: v for k, v in durum.get("_olcum", {}).items() if v.get("t", 0) >= simdi.timestamp() - (60 if v.get("son") else 3) * 86400}
     durum["_olcum"] = olc_
@@ -3443,6 +3539,7 @@ def main():
                     print(f"{simdi:%H:%M} maç önü bülteni alınamadı: {type(h).__name__}")
                 son_on = time.time()
             n_canli = dongu(durum, simdi, konu)  # 27.12 (kullanıcı: "mantıklıysa günün her anı canlı oran verebilir"): saat sınırı yok; gece sessiz (oncelik)
+            sst_bitis(durum, simdi)
             if time.time() - son_sonuc > 300:
                 sonuclari_isle(durum, simdi)
                 olcum_karne(durum)
@@ -3481,6 +3578,7 @@ def main():
             t_ = time.time()
             arsiv.guvenli("canlı", arsiv.canli_tur, kd_, durum["_canli"], al, SITE, ISTAT, t_, lambda: time.time() - t_ > 30)
             arsiv.guvenli("canlı", arsiv.sut_yaz, kd_, durum.get("_sutlar") or {}, t_)
+            arsiv.guvenli("canlı", arsiv.tam_yaz, kd_, durum.get("_tam") or {}, durum.pop("_tam_son", None) or {}, t_)
             if turlar % 3 == 1:
                 arsiv.guvenli("canlı", kd_.bosalt, time.time())
         yakin = any(simdi.timestamp() - 300 <= v.get("d", 0) <= simdi.timestamp() + 5400 for v in durum.get("on", {}).values())
