@@ -12707,7 +12707,7 @@ def dusuk_html(v, giden=""):
     return ("<div class='karne'><p><b>Düşük oran sekmesi (3.00'ün altı)</b></p><p><small>İki kural: tutma ihtimali × oran en az 1.00 (kendi hesabımıza göre; kâr kanıtlı değil); 0.96-1.00 arası yalnız şut ya da tehlikeli atak verisi olan maçta “başa baş” diye gider, deneme: 15 maçtan sonra zarar ediyorsa kendiliğinden kapanır. 28 Aralık'ta “sistem gelir diyorsa ver” ve “öndeki takım” kuralları kalktı: ilki görmediği 69 maçta 100 TL'den 86 döndürdü, ikincisi 18.580 maçlık arşivde doğrulanmadı.</small></p><ul>" + kay + "</ul><p><b>Maçın verileri ne diyor?</b></p><ul>" + (sat_uy or "<li>Kayıt birikiyor.</li>") + "</ul><p><small>28 Aralık'ta 12.289 eski maçın dakika dakika verisi incelendi: kalan golleri en iyi şut sayısı söylüyor, o da iki takımın farkı olarak; isabetli şut, "
             "gol beklentisi, korner, faul ve son 10 dakika onun üstüne bir şey katmıyor. Şutun etkisi dakika ilerledikçe büyüyor ve doğrudan tutma ihtimalinin içine giriyor. "
             "Toplam şut kaç gol olacağını söylemiyor, o yüzden alt/üstte kullanılmıyor. Baskı, korner, oranın yönü ve tehlikeli atak yalnız izlenir; kaydı kendini kanıtlayan "
-            "kendiliğinden sayılmaya başlar. Şut ve atak verisi olmayan maçta taraf bahsi verilmez, 3.00 üstü hiç gitmez.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
+            "kendiliğinden sayılmaya başlar. 29 Aralık'tan beri şut ya da atak verisi olmayan maçta hiçbir öneri gitmez; yabancı şirketlerin canlı oranı bahse İddaa'dan da az ihtimal veriyorsa o öneri de gitmez.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadar telefona gidenler başa başın biraz altında (28 Aralık: 51 öneriden 25 tuttu, 100 TL'den 93); her bildirimde güncel karne ve “gerçekçi ihtimal” yazar: hesabımız İddaa'dan ayrıldığında kayıtta farkın ne kadarı doğru çıktıysa o kadarı sayılır; "
             + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
             + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
@@ -12840,7 +12840,7 @@ def canli_html(simdi):
           "eşik önce fazla gevşetildi; şimdi 3.00 ve üstü oranlarda ne kadar fark aranacağını sistem kendi kayıtlarından öğreniyor (aşağıda “Öğrenilen kurallar”). İlk 20 "
           "dakikada öneri yok (2.687 maçta şut sayısı ancak 20. dakikada maçın kalanını söylemeye başladı); aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlarda 3.00 ve üstü kapalı: 18 maçta 2 tuttu. "
           "O maçların orta oranları izleniyor, kaydı yeterli olunca açılır. 28 Aralık'tan beri 3.00 ve üstü oran yalnız maçın içinden veri (şut, baskı, atak ya da kırmızı kart) varsa verilir; "
-          "önceki yüksek oranların neredeyse hepsi verisizdi. Aynı akşam üç kural daha geldi: şutu ya da tehlikeli atağı bilinmeyen maçta taraf bahsi (kazanır, beraberlik, handikap, sıradaki golü kim atar) verilmez; "
+          "önceki yüksek oranların neredeyse hepsi verisizdi. Aynı akşam üç kural daha geldi: şutu ya da tehlikeli atağı bilinmeyen maçta 3.00'ün altında hiçbir öneri, üstünde de taraf bahsi (kazanır, beraberlik, handikap, sıradaki golü kim atar) verilmez; "
           "geride olan takımın toparlanmasını bekleyen bahisler kaydı düzelene kadar kapalı; bir bahsin oranı bir dakikada 1.25 kat sıçradıysa ya da oranlar bir gol sonraki skorun oranına benziyorsa (gol olmuş, skor henüz yazılmamış olabilir) o maç beklenir. Canlı kuponlarda tek bacaklı kupon yok, her bacak tek öneriyle aynı sınırdan geçer. "
           "Verisi olmayan maçlar sessizce ölçülmeye devam eder.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
@@ -20561,7 +20561,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612281934"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612282117"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
