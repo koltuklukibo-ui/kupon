@@ -2668,6 +2668,38 @@ def piyasa_ihtimali(pz, st, sov, n, dk, h, a):
     return dict(zip("102", pz["ms"])).get(str(n)) if st == 4 else ihtimal(st, sov, n, h, a, pz["guc"][1])
 
 
+PIYASA_AD = "yabancı şirketlerin canlı oranına göre değerli"
+PIYASA_ESIK = 1.0
+
+
+def piyasa_acik(durum):
+    """Yabancı orandan çıkan önerilerin kuralı: 15 sonuçtan sonra isabet, başa baş için gerekenin yüzde 90'ının altındaysa kendiliğinden kapanır."""
+    v = [o for o in durum.get("oneriler", []) if o.get("orta") == PIYASA_AD and o.get("bildirildi") and o.get("sonuc") in (True, False)]
+    return len(v) < 15 or sum(bool(o["sonuc"]) for o in v) / sum(1 / o["oran"] for o in v) >= 0.90
+
+
+def piyasa_firsati(durum, e, anahtar, st, sov, n, od, ipi, dk, h, a, an):
+    """29.12 00.33 (kullanıcı: "her yerden saldırmak"): öneri yalnız bizim hesaptan çıkmasın. İddaa'nın oranı, yabancı şirketlerin payı ayıklanmış canlı ihtimaline
+    göre başa başın üstündeyse o ihtimali döner. İddaa'nın payı %20 olduğundan ancak oranını güncellemekte geciktiğinde olur; ama yabancı oran da bir dakika
+    geriden gelebiliyor. O yüzden iki ayrı okumada (en az 60 sn arayla, aynı skorda, yenilenmiş yabancı oranla) sürmeli."""
+    def bak(pz):
+        q = piyasa_ihtimali(pz, st, sov, n, dk, h, a)
+        return q if q is not None and q * od >= PIYASA_ESIK and 0.02 <= q - ipi <= FARK_UST else None
+    bek = durum.setdefault("pzbek", {})
+    if bak(piyasa(e, h, a)) is None:
+        bek.pop(anahtar, None)
+        return None
+    no = e["_spk"]
+    ilk = bek.get(anahtar)
+    if not ilk or ilk[1:] != [h, a, no] or an - ilk[0] > 900:
+        bek[anahtar] = [an, h, a, no]
+        return None
+    if an - ilk[0] < 60:
+        return None
+    q = bak(piyasa(e, h, a, taze=True))
+    return q if q is not None and _SPK["pz"][no][0] > ilk[0] + 45 else None
+
+
 def spk_topla(canli):
     """Turun başında, sırası gelen maçların ayrıntısını (sayılar ve yabancı oranlar) dört koldan birden okur; tek tek okumak turu uzatıyordu."""
     sira = []
@@ -3153,7 +3185,8 @@ def dongu(durum, simdi, konu):
     sayac["sayfası okunan"] = detay_n
     bakis = durum.setdefault("bakis", {})
     orta_sinir_ = orta_sinir(durum)
-    dusuk_acik, orta_acik = set(), {}
+    dusuk_acik, orta_acik, piyasa_ok = set(), {}, piyasa_acik(durum)
+    durum["pzbek"] = {k_: v_ for k_, v_ in (durum.get("pzbek") or {}).items() if time.time() - v_[0] <= 900}
     aday5 = []  # canlı 5'lik için: hesabın İddaa'dan 3+ puan olası gördüğü, en kötü ihtimalle başa baş görünen seçenekler
     yorumlar = durum["_yorum"] = {}  # (maç, pazar, çizgi, seçenek) -> yorum_kur çıktısı; kupon bacaklarının yazısı da buradan
     durum["gidis"] = {k_: v_ for k_, v_ in (durum.get("gidis") or {}).items() if v_["t"] >= simdi.timestamp() - 5 * 3600}
@@ -3449,6 +3482,17 @@ def dongu(durum, simdi, konu):
                 continue
             yuksek, p_ham, zayif_ = od >= 3.0, p, False
             red = lambda neden, a_=(b_, st, sov, n, od, p, ipi, dk, (h, a), ev_, dep_): dk < ORTA_DAKIKA or bakis_aday(a_[0], neden, *a_[1:])
+            if dk >= ILK_DAKIKA and veri_alt and 1.4 <= od < 18 and piyasa_ok:
+                q_pz = piyasa_firsati(durum, e, f"{kid}|{st}|{sov}|{n}", st, sov, n, od, ipi, dk, h, a, time.time())
+                if q_pz and not any(celisir(D, x_, (st, sov, n, [h, a]), h, a) for x_ in acik_giden):
+                    sayac["yabancı orana göre değerli"] += 1
+                    k = f"{kid}|{st}|{sov}|{n}"
+                    if k not in gonderilen or simdi.timestamp() - gonderilen[k] >= 20 * 60:
+                        orta_acik[(kid, str(st), str(sov), str(n))] = PIYASA_AD
+                        yorumlar[("piyasa", kid, str(st), str(sov), str(n))] = q_pz
+                        yorumlar.setdefault((kid, st, sov, str(n)), {"arti": [], "eksi": [], "puan": 0, "ters": False})
+                        yeni.append((q_pz * od, e, m, n, od, q_pz, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu, ""), k))
+                    continue
             if not kart_var and orta_aile(st, n, od, p_ham, ipi, h, a, sinir_m) != "hesap":
                 continue
             if cg:
@@ -3582,7 +3626,10 @@ def dongu(durum, simdi, konu):
             es = (f"Aynı bahis “{bahis_adi(ucuz[1].get('st'), ucuz[1].get('sov'), ucuz[2], ev_, dep_, h, a)}” adıyla {ucuz[0]:.2f}; bunu oyna."
                   if ucuz[0] < od - 0.005 else "")
             yeni.append((g, e, m, n, od, p, ipi, (h, a, dk, kh, ka), (lh, la, rh, ra, sh, profil_notu, kadro_notu, es), k))
-    yeni.sort(key=lambda x: -gercekci(durum, x[5], x[6], x[2].get("st"), x[3]) * x[4])  # kaydı daha iyi olan bahis türü öne geçer
+    def beklenen(x):  # kaydı daha iyi olan bahis türü, sonra yabancı oranın da desteklediği öne geçer
+        q_, r_ = yorumlar.get(("piyasa", str(x[1].get("i")), str(x[2].get("st")), str(x[2].get("sov")), str(x[3]))), gercekci(durum, x[5], x[6], x[2].get("st"), x[3])
+        return (r_ if q_ is None else (q_ + r_) / 2) * x[4]
+    yeni.sort(key=lambda x: -beklenen(x))
     # aynı turda çıkan düşük ve yüksek oran çelişiyorsa yalnız düşük oran kalır (aşağıdaki "aynı pazarda tek öneri" süzgecinden önce: o, daha kârlı görünen yükseği tutardı)
     bu_dusuk = {}
     for x in yeni:
@@ -3653,12 +3700,20 @@ def dongu(durum, simdi, konu):
         yrm = yorumlar.get((kid, m.get("st"), m.get("sov"), str(n))) or {"arti": [], "eksi": [], "puan": 0, "ters": False}
         dayanak = dayanakli(yrm)
         metin = (f"Dakika {dk}, skor {h}-{a}{kirmizi}.\nÖneri: {ad} · İddaa {od:.2f}\n{yorumlar.get(('veri', kid)) + chr(10) if yorumlar.get(('veri', kid)) else ''}{uyum_yazisi(yrm.get('isaret') or {}, bool(yorumlar.get(('sut', kid))), str(n) in ('Üst', 'Alt', 'Var', 'Yok', 'Olmaz'), yorumlar.get(('atak', kid)))}\n{yorum_metni(yrm) + chr(10) if yorum_metni(yrm) else ''}"
-                 f"{neden_yazisi((lh, la), m.get('st'), m.get('sov'), n, od, p, ipi, dk, (h, a))}\nAdil oran {1 / p:.2f}. "
-                 f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}.\nGerçekçi ihtimal %{100 * gercekci(durum, p, ipi, m.get('st'), n):.0f}: bu tür bahislerde İddaa'yla aramızdaki farkın %{100 * guven_payi(durum, m.get('st'), n):.0f} kadarı doğru çıktı; "
-                 f"ona göre 100 TL'den ortalama {100 * gercekci(durum, p, ipi, m.get('st'), n) * od:.0f} TL.")
+                 )
         pm_ = yorumlar.get(("piyasa", kid, str(m.get("st")), str(m.get("sov")), str(n)))
-        if pm_ is not None:
-            metin += f"\nYabancı şirketlerin canlı oranına göre ihtimal %{100 * pm_:.0f} (İddaa %{100 * ipi:.0f}, biz %{100 * p:.0f}). Veri: SportScore (https://sportscore.com)"
+        piy_ = orta_acik.get((kid, str(m.get("st")), str(m.get("sov")), str(n))) == PIYASA_AD
+        if piy_:
+            metin += (f"Neden: yabancı şirketlerin canlı oranı bu bahse %{100 * p:.0f} ihtimal veriyor; İddaa'nın {od:.2f} oranı %{100 * ipi:.0f} demek. İddaa oranını güncellemekte "
+                      f"geç kalmış görünüyor (en az bir dakikadır böyle).\nAdil oran {1 / p:.2f}. O ihtimale göre 100 TL'den ortalama {100 * p * od:.0f} TL. Yeni kural, deneme: "
+                      "kaydı kötü çıkarsa kendiliğinden kapanır. Veri: SportScore (https://sportscore.com)")
+        else:
+            metin += (f"{neden_yazisi((lh, la), m.get('st'), m.get('sov'), n, od, p, ipi, dk, (h, a))}\nAdil oran {1 / p:.2f}. "
+                      f"Kalan sürede beklenen gol {rh:.1f}-{ra:.1f}.\nGerçekçi ihtimal %{100 * gercekci(durum, p, ipi, m.get('st'), n):.0f}: bu tür bahislerde İddaa'yla aramızdaki farkın %{100 * guven_payi(durum, m.get('st'), n):.0f} kadarı doğru çıktı; "
+                      f"ona göre 100 TL'den ortalama {100 * gercekci(durum, p, ipi, m.get('st'), n) * od:.0f} TL.")
+            if pm_ is not None:
+                metin += (f"\n{'✔ Yabancı şirketler de bizden yana' if pm_ >= ipi + 0.02 else 'Yabancı şirketler İddaa ile aynı yerde'}: canlı oranlarına göre ihtimal %{100 * pm_:.0f} "
+                          f"(İddaa %{100 * ipi:.0f}, biz %{100 * p:.0f}). Veri: SportScore (https://sportscore.com)")
         if es:
             metin += "\n" + es
         kd_ = (yorumlar.get(("kadro", kid)) or None)
@@ -3697,7 +3752,7 @@ def dongu(durum, simdi, konu):
         gonder = (od >= 3.0 or dusuk_ or orta_) and not engel(yrm) and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
+                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'İddaa geç kaldı {od:.2f}' if orta_ == PIYASA_AD else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
