@@ -2924,6 +2924,43 @@ def piyasa_acik(durum):
     return len(v) >= 15 and sum(bool(o["sonuc"]) for o in v) >= sum(1 / o["oran"] for o in v)
 
 
+TARAF_SINAV = 20  # 3.00 altı taraf bahsi telefona ancak bu kadar sessiz sonuçta başa baş tutarsa döner
+
+
+def taraf_acik(durum):
+    """3.00 altında bir takımın üstünlüğüne dayanan bahis (kazanır, maçın kalanını kazanır, sıradaki golü atar, handikap, takım golü) telefona gidebilir mi.
+    29.12 22.10: telefona giden 27'sinden 8'i tutmuştu (gereken 13.1, 100 TL'den 57); aynı günlerde gol sayısı ve karşılıklı gol 37'de 21 (gereken 19.5, 115).
+    Bağımsız ikinci ölçü de aynı yeri gösterdi: maç sonucunda İddaa'dan ayrıldığımız payın 5-20 dk sonra haklı çıkanı -.04 ±.13, alt/üstte .62 ±.18. Kullanıcı:
+    "avantajıma ne varsa onu yap". Kapalıyken de sessiz ölçülür (durum["taraf_sessiz"]); isabet başa başı bulursa kendiliğinden açılır, düşerse kapanır."""
+    v = [o for o in durum.get("taraf_sessiz", []) if o.get("sonuc") in (True, False)]
+    return len(v) >= TARAF_SINAV and sum(bool(o["sonuc"]) for o in v) >= sum(1 / o["oran"] for o in v)
+
+
+def taraf_olc(durum, yeni, simdi):
+    """3.00 altındaki taraf bahislerini sessiz kayda geçirir (en az 40 sn arayla iki okumada, aynı skorda; maç ve fikir başına bir); kural kapalıysa listeden çıkarır."""
+    acik, bek, sessiz, kalan = taraf_acik(durum), durum.setdefault("tsbek", {}), durum.setdefault("taraf_sessiz", []), []
+    for x in yeni:
+        g, e, m, n, od, p, ipi, (h, a, dk) = *x[:7], x[7][:3]
+        st, sov, kid = m.get("st"), m.get("sov"), str(e.get("i"))
+        if od >= 3.0 or lehine(st, n) is None:
+            kalan.append(x)
+            continue
+        k, an, fk = f"{kid}|{st}|{sov}|{n}|{h}-{a}", simdi.timestamp(), fikir(st, n, h, a)
+        ilk = bek.setdefault(k, an)
+        if 40 <= an - ilk <= 600 and not any(o["canli"] == kid and o.get("sonuc") is not True and fikir(o["st"], o["n"], *o["skor"]) == fk for o in sessiz):
+            sessiz.append({"t": an, "canli": kid, "mpi": str(e.get("mpi") or ""), "mac": f"{e.get('hn')} - {e.get('an')}", "st": st, "sov": sov, "n": n, "oran": od,
+                           "p": round(p, 4), "iddaa_p": round(ipi, 4), "dk": dk, "skor": [h, a], "sonuc": None})
+            print(f"{simdi:%H:%M} taraf bahsi (3.00 altı, {'açık' if acik else 'sessiz ölçüm'}): {e.get('hn')} - {e.get('an')} dk {dk} {h}-{a}: "
+                  f"{bahis_adi(st, sov, n, e.get('hn'), e.get('an'), h, a)} @ {od:.2f}")
+        elif an - ilk > 600:
+            bek[k] = an
+        if acik:
+            kalan.append(x)
+    for k in [k for k, t in bek.items() if simdi.timestamp() - t > 3 * 3600]:
+        del bek[k]
+    return kalan
+
+
 def piyasa_firsati(durum, e, anahtar, st, sov, n, od, ipi, dk, h, a, an):
     """29.12 00.33 (kullanıcı: "her yerden saldırmak"): öneri yalnız bizim hesaptan çıkmasın. İddaa'nın oranı, yabancı şirketlerin payı ayıklanmış canlı ihtimaline
     göre başa başın üstündeyse o ihtimali döner. İddaa'nın payı %20 olduğundan ancak oranını güncellemekte geciktiğinde olur; ama yabancı oran da bir dakika
@@ -4006,6 +4043,10 @@ def dongu(durum, simdi, konu):
         q_, r_ = yorumlar.get(("piyasa", str(x[1].get("i")), str(x[2].get("st")), str(x[2].get("sov")), str(x[3]))), gercekci(durum, x[5], x[6], x[2].get("st"), x[3], x[8][:2])
         return (r_ if q_ is None else (q_ + r_) / 2) * x[4]
     yeni.sort(key=lambda x: -beklenen(x))
+    once_ = len(yeni)
+    yeni = taraf_olc(durum, yeni, simdi)  # aşağıdaki çelişki süzgecinden önce: gitmeyecek düşük oran, yüksek oranı susturmasın
+    if len(yeni) < once_:
+        sayac["3.00 altı taraf bahsi (sessiz ölçülüyor)"] += once_ - len(yeni)
     # aynı turda çıkan düşük ve yüksek oran çelişiyorsa yalnız düşük oran kalır (aşağıdaki "aynı pazarda tek öneri" süzgecinden önce: o, daha kârlı görünen yükseği tutardı)
     bu_dusuk = {}
     for x in yeni:
@@ -4490,7 +4531,7 @@ def celisir(D, x, y_, h, a):
 
 def acik_bahisler(durum):
     """Sonuçlanmamış bütün canlı bahisler: tek öneriler ve sürpriz kuponların bacakları."""
-    return [o for o in durum.get("oneriler", []) + durum.get("pz_sessiz", []) + durum.get("ic_sessiz", []) if o.get("sonuc") is None] + [
+    return [o for o in durum.get("oneriler", []) + durum.get("pz_sessiz", []) + durum.get("ic_sessiz", []) + durum.get("taraf_sessiz", []) if o.get("sonuc") is None] + [
         b for k in durum.get("surpriz", []) + durum.get("beslik", []) for b in k["b"] if b.get("sonuc") is None]
 
 
@@ -4960,6 +5001,7 @@ def main():
         durum["oneriler"] = [o for o in durum.get("oneriler", []) if o["t"] >= (sinir if o.get("sonuc") is None else
                                                                                 simdi.timestamp() - 400 * 86400)]
         durum["pz_sessiz"] = [o for o in durum.get("pz_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
+        durum["taraf_sessiz"] = [o for o in durum.get("taraf_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
         durum["ic_sessiz"] = [o for o in durum.get("ic_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
         durum["kadro_g"] = {a_: v for a_, v in durum.get("kadro_g", {}).items() if v and v[-1][2] >= simdi.timestamp() - 120 * 86400}
         durum["surpriz"] = [k for k in durum.get("surpriz", []) if k["t"] >= simdi.timestamp() - 400 * 86400]
