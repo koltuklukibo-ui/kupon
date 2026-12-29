@@ -2026,10 +2026,12 @@ def tek_basina(durum, st, n, lb=None):
 
 
 def piyasa_karari(durum, q, st, n, od, ipi, p=None, lb=None):
-    """Yabancı canlı orana göre öneri neden gitmesin (yazı) ya da None. q: yabancı şirketlerin ihtimali; bilinmiyorsa (None) karar değişmez.
-    29.12: 2 puanlık sabit pay yüksek oranda hiç çalışmıyordu (%15'lik bahiste %13); artık orantılı. Hesabın tek başına yetmediği türlerde 3.00 altında
-    yabancı şirketler İddaa'dan az veriyorsa da gitmez. Oran bilinmiyorken de elemek denendi: 7 günde adaylı 43 maçın 26'sını götürüyordu, gidenler
-    kayıtta daha kötü değildi (74 maçta 32 tuttu, İddaa 26.6 bekliyordu)."""
+    """Yabancı canlı orana göre öneri neden gitmesin (yazı) ya da None. q: yabancı şirketlerin ihtimali (piyasa_q), bilinmiyorsa None.
+    29.12 17.05: hesabın tek başına yetmediği türlerde (zayıf takım, beraberlik, karşılıklı gol) 3.00 altında yabancı şirketlerin açık desteği aranır: İddaa'dan en az 2
+    puan fazla. Her günü yalnız önceki günlerden öğrenerek oynatınca (24-29.12) bu türler 13 maçta 5 (100 TL'den 91), öbürleri 54 maçta 31 (122) tuttu; hepsi birlikte 63
+    maçta 33 (114). Oran bilinmiyorsa da beklenir: 29.12'de SportScore'la eşleşen 17 canlı maçın 17'sinde yabancı oran vardı."""
+    if od < 3.0 and not tek_basina(durum, st, n, lb) and (q is None or q < ipi + 0.02):
+        return "bu bahis türünde hesabımız tek başına yeterli değil, " + ("yabancı şirketlerin oranı bekleniyor" if q is None else "yabancı şirketler de açıkça desteklemiyor")
     if q is None:
         return None
     if q < ipi * 0.97:
@@ -2037,8 +2039,6 @@ def piyasa_karari(durum, q, st, n, od, ipi, p=None, lb=None):
     if p is not None and p * od < 1.0 and q < ipi:
         # 29.12, Melbourne 4.5 Üst 2.22: hesabımız %44 (dönüş 97), İddaa %37.1, yabancı %36.5
         return "kendi hesabımıza göre de başa başın biraz altında, yabancı şirketler de desteklemiyor"
-    if od < 3.0 and q < ipi and not tek_basina(durum, st, n, lb):
-        return "bu bahis türünde hesabımız tek başına yeterli değil, yabancı şirketler de desteklemiyor"
     return None
 
 
@@ -2864,6 +2864,35 @@ def piyasa_ihtimali(pz, st, sov, n, dk, h, a):
     return dict(zip("102", pz["ms"])).get(str(n)) if st == 4 else ihtimal(st, sov, n, h, a, pz["guc"][1])
 
 
+def iddaa_pz(e, h, a):
+    """İddaa'nın kendi ana pazarları (1-0-2 ve alt/üst) yabancı oranla aynı biçimde; yoksa None."""
+    if e.get("_ipz", (None,))[0] != (h, a):
+        ms = ou = None
+        for m in e.get("m") or []:
+            o = {str(y_.get("n")): y_.get("odd") or 0 for y_ in m.get("o") or []}
+            if m.get("t") == 4 and m.get("s") == 1 and o and min(o.values()) > 1.0:
+                if m.get("st") == 4 and len(o) == 3:
+                    ms = adil([o[k] for k in "102"]) if all(k in o for k in "102") else None
+                elif m.get("st") == 14 and ou is None and set(o) == {"Alt", "Üst"}:
+                    ou = [float(m["sov"]), adil([o["Üst"], o["Alt"]])[0]]
+        e["_ipz"] = ((h, a), {"ms": ms, "ou": ou, "sk": [h, a]} if ms and ou else None)
+    return e["_ipz"][1]
+
+
+def piyasa_q(e, pz, st, sov, n, dk, h, a, ipi):
+    """Yabancı şirketlerin bu bahse verdiği ihtimal, İddaa'nınkiyle karşılaştırılabilir biçimde; bilinmiyorsa None. 1-0-2 doğrudan okunur. Öbür bahisler ana
+    pazarlardan formülle türetiliyor ve formülün kendi payı var (KG'de ortalama 2.8 puan): aynı formül İddaa'nın kendi ana oranına da uygulanır, yalnız ikisinin farkı
+    İddaa'nın bu bahisteki ihtimaline eklenir. 29.12: 316 maçta türetilen ihtimalin İddaa'nın o bahse verdiğine kattığı bilgi yok (-0.02 ± 0.39)."""
+    q = piyasa_ihtimali(pz, st, sov, n, dk, h, a)
+    if q is None or st == 4:
+        return q
+    q0 = piyasa_ihtimali(iddaa_pz(e, h, a), st, sov, n, dk, h, a)
+    if q0 is None:
+        return None
+    lo = lambda z: math.log(min(0.99, max(0.01, z)) / (1 - min(0.99, max(0.01, z))))
+    return 1 / (1 + math.exp(-(lo(ipi) + lo(q) - lo(q0))))
+
+
 PIYASA_AD = "yabancı şirketlerin canlı oranına göre değerli"
 PIYASA_ESIK = 1.0
 PIYASA_HATA = 0.005  # sekiz şirketin ortancasının oynaması yaklaşık yarım puan; 1.70 oranda %1, 9 oranda %4.5 fazladan değer ister
@@ -2879,8 +2908,11 @@ def piyasa_firsati(durum, e, anahtar, st, sov, n, od, ipi, dk, h, a, an):
     """29.12 00.33 (kullanıcı: "her yerden saldırmak"): öneri yalnız bizim hesaptan çıkmasın. İddaa'nın oranı, yabancı şirketlerin payı ayıklanmış canlı ihtimaline
     göre başa başın üstündeyse o ihtimali döner. İddaa'nın payı %20 olduğundan ancak oranını güncellemekte geciktiğinde olur; ama yabancı oran da bir dakika
     geriden gelebiliyor. O yüzden iki ayrı okumada (en az 60 sn arayla, aynı skorda, yenilenmiş yabancı oranla) sürmeli."""
+    if st not in (4, 14, 18):
+        return None  # 29.12 16.30 (JSM Tiaret, "maçın kalanını Hussein Dey kazanır" 4.20): kalan, sıradaki gol ve KG formülle türetiliyor, fark gerçek değil
+
     def bak(pz):
-        q = piyasa_ihtimali(pz, st, sov, n, dk, h, a)
+        q = piyasa_q(e, pz, st, sov, n, dk, h, a, ipi)
         return q if q is not None and (q - PIYASA_HATA) * od >= PIYASA_ESIK and 0.02 <= q - ipi <= FARK_UST else None
     bek = durum.setdefault("pzbek", {})
     pz = piyasa(e, h, a)
@@ -3871,7 +3903,7 @@ def dongu(durum, simdi, konu):
             elif g < ESIK or not (0.03 <= p - ipi <= FARK_UST):
                 red("maçın verileri bahsin tersini gösteriyor" if kar_ or yrm["eksi"] and not yrm["arti"] else "fark yeterli değil")
                 continue  # ya fark yok ya da benim bilmediğim bir şey var (sakatlık, oyundan atılma, hava)
-            pm_ = piyasa_ihtimali(piyasa(e, h, a, taze=True), st, sov, n, dk, h, a)
+            pm_ = piyasa_q(e, piyasa(e, h, a, taze=True), st, sov, n, dk, h, a, ipi)
             if pm_ is not None:
                 yorumlar[("piyasa", kid, str(st), str(sov), str(n))] = pm_
                 sayac["yabancı piyasayla karşılaştırılan"] += 1
@@ -4371,7 +4403,7 @@ def acik_bahisler(durum):
 def piyasa_tersi(x, durum=None):
     """Kupon bacağı adayı tek öneride de elenir miydi (piyasa_karari; 29.12'ye dek kuponda bakılmıyordu)."""
     _, _, od, ipi, e, m, n, (h, a, dk) = x
-    q = piyasa_ihtimali(piyasa(e, h, a), m.get("st"), m.get("sov"), n, dk, h, a)
+    q = piyasa_q(e, piyasa(e, h, a), m.get("st"), m.get("sov"), n, dk, h, a, ipi)
     return bool(piyasa_karari(durum or {}, q, m.get("st"), n, od, ipi, lb=e.get("_lb")))
 
 
