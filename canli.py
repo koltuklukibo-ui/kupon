@@ -1843,54 +1843,99 @@ def bahis_turu(st, n):
 
 
 def pay_bul(v):
-    """v: maç -> [(İddaa'nın ihtimali, hesabın farkı (log-oran), sonuç)]. Farkın doğru çıkan payı ve sapması, her maç eşit ağırlıkta."""
+    """v: maç -> [(İddaa'nın ihtimali, hesabın farkı (log-oran), sonuç, ağırlık)]. Farkın doğru çıkan payı ve maç kümeli sapması.
+    29.12: ağırlık bir maçtaki kayıt sayısına bölünüyordu; o sayı sonuca bağlı (erken gol olan maçta 0-0 anı az), pay yanlı çıkıyordu. Aynı 251 maçta
+    alt/üst 0.82 -> 0.76, karşılıklı gol 0.41 -> -0.11, maç sonucu 0.44 -> -0.01. Şimdi her an eşit, bir andaki seçenekler o anın ağırlığını paylaşır; ağırlık yalnız o anda bilinene bağlı."""
     w, payda = 0.0, 0.0
     for _ in range(12):
         pay = payda = 0.0
         for r in v:
-            for a, b, y in r:
+            for a, b, y, g in r:
                 p = 1 / (1 + math.exp(-(a + w * b)))
-                pay += (y - p) * b / len(r)
-                payda += p * (1 - p) * b * b / len(r)
+                pay += g * (y - p) * b
+                payda += g * p * (1 - p) * b * b
         if payda <= 0:
             return None, None
         w = min(6.0, max(-6.0, w + pay / payda))
-    ka = sum((sum((y - 1 / (1 + math.exp(-(a + w * b)))) * b for a, b, y in r) / len(r)) ** 2 for r in v)
+    ka = sum(sum(g * (y - 1 / (1 + math.exp(-(a + w * b)))) * b for a, b, y, g in r) ** 2 for r in v)
     return w, math.sqrt(ka) / payda
 
 
 def guven_ogren(durum):
     """Hesabın İddaa'dan ayrıldığı farkın doğru çıkan payı, ön bilgiyle: durum["guven"] = {"w", "ham", "sapma", "mac", "tur": {bahis türü: [kullanılan, ham, sapma,
-    maç]}}. 28.12 gecesi, 247 maç: alt/üst 0.85 ± 0.41 ve üç ayrı dilimde de artı; sıradaki gol 0.09 ± 0.49, maçın kalanı -0.11 ± 0.45 (iki dönemde ters işaretli).
-    Altı tür içinden seçildiği için kanıt sayılmaz; yalnız aynı maçta birden çok aday varsa sırayı belirler ve gerçekçi ihtimali verir."""
+    maç]}, "grup": {"gol", "öbür": [ham, sapma, maç]}}. 29.12, kırmızı kart bilgisi olmayanlarla 347 maç: hepsi 0.02 ± 0.21; alt/üst 0.51 ± 0.24 (22-26.12: 0.59, 27-29.12: 0.44), gol olmaz 0.45 ± 0.51;
+    maç sonucu -0.14, maçın kalanı -0.23, karşılıklı gol -0.30, sıradaki gol -0.23 (± 0.34-0.39). Gol bahisleri birlikte 0.55 ± 0.27, öbürleri -0.22 ± 0.28."""
     lo = lambda q: math.log(min(0.985, max(0.015, q)) / (1 - min(0.985, max(0.015, q))))
-    v, tur = [], {}
+    v, tur, grup = [], {}, {}
     for kid, m_ in durum.get("_olcum", {}).items():
-        r, rt = [], {}
+        r, rt, rg = [], {}, {}
         for x in m_.get("s") or [] if m_.get("son") else []:
-            if x["dk"] >= ILK_DAKIKA and x.get("rc") != 0 and not x.get("iptal") and temiz_an(x, (durum.get("_defter") or {}).get(kid)):
-                for o in x["o"]:
-                    if len(o) > 6 and o[6] in (0, 1):
-                        z = (lo(o[4]), lo(o[5]) - lo(o[4]), o[6])
-                        r.append(z)
-                        if bahis_turu(o[0], o[2]) and 1.4 <= o[3] < 18:
-                            rt.setdefault(bahis_turu(o[0], o[2]), []).append(z)
+            if x["dk"] < ILK_DAKIKA or x.get("rc") == 0 or x.get("iptal") or not temiz_an(x, (durum.get("_defter") or {}).get(kid)):
+                continue
+            an_, ant, ang = [], {}, {}
+            for o in x["o"]:
+                if len(o) > 6 and o[6] in (0, 1) and 1.4 <= o[3] < 18:
+                    z = (lo(o[4]), lo(o[5]) - lo(o[4]), o[6])
+                    an_.append(z)
+                    if bahis_turu(o[0], o[2]):
+                        ant.setdefault(bahis_turu(o[0], o[2]), []).append(z)
+                    if o[3] < 3.0:
+                        ang.setdefault("gol" if gol_bahsi(o[0], o[2]) else "öbür", []).append(z)
+            r += [(*z, 1 / len(an_)) for z in an_]
+            for hedef, kaynak_ in ((rt, ant), (rg, ang)):
+                for k, y_ in kaynak_.items():
+                    hedef.setdefault(k, []).extend((*z, 1 / len(y_)) for z in y_)
         if r:
             v.append(r)
-        for k, z in rt.items():
-            tur.setdefault(k, []).append(z)
+        for hedef, kaynak_ in ((tur, rt), (grup, rg)):
+            for k, z in kaynak_.items():
+                hedef.setdefault(k, []).append(z)
     w, sap = pay_bul(v) if len(v) >= 30 else (None, None)
     if w is None or not sap:
-        durum["guven"] = {"w": GUVEN_ILK, "ham": None, "sapma": None, "mac": len(v), "tur": {}}
+        durum["guven"] = {"w": GUVEN_ILK, "ham": None, "sapma": None, "mac": len(v), "tur": {}, "grup": {}}
         return durum["guven"]
     cek = lambda w_, s_, on, on_s: round(min(1.0, max(0.0, (w_ / s_ ** 2 + on / on_s ** 2) / (1 / s_ ** 2 + 1 / on_s ** 2))), 3)
-    g = {"w": cek(w, sap, GUVEN_ILK, GUVEN_SAPMA), "ham": round(w, 2), "sapma": round(sap, 2), "mac": len(v), "tur": {}}
+    g = {"w": cek(w, sap, GUVEN_ILK, GUVEN_SAPMA), "ham": round(w, 2), "sapma": round(sap, 2), "mac": len(v), "tur": {}, "grup": {}}
     for k, z in tur.items():
         w_, s_ = pay_bul(z) if len(z) >= 30 else (None, None)
         if s_:
             g["tur"][k] = [cek(w_, s_, g["w"], 0.35), round(w_, 2), round(s_, 2), len(z)]
+    for k, z in grup.items():
+        w_, s_ = pay_bul(z) if len(z) >= 30 else (None, None)
+        if s_:
+            g["grup"][k] = [round(w_, 2), round(s_, 2), len(z)]
     durum["guven"] = g
     return g
+
+
+def gol_bahsi(st, n):
+    """Kaç gol olacağıyla ilgili bahis (alt/üst, başka gol olmaz); karşılıklı gol değil, o hangi takımın atacağına da bağlı."""
+    return st in (14, 18) or st == 34 and str(n) == "Olmaz"
+
+
+TEK_PAY = 0.25
+
+
+def tek_basina(durum, st, n):
+    """3.00 altında bu tür bahiste bizim hesabın sözü tek başına yeter mi: kayıtta İddaa'dan ayrıldığı farkın en az dörtte biri doğru çıkmışsa. Kayıt birikince
+    kendiliğinden değişir. Az kayıtta başlangıç: gol bahisleri evet, öbürleri hayır."""
+    gol = gol_bahsi(st, n)
+    x = ((durum.get("guven") or {}).get("grup") or {}).get("gol" if gol else "öbür")
+    return gol if not x or x[2] < 100 else x[0] >= TEK_PAY
+
+
+def piyasa_karari(durum, q, st, n, od, ipi):
+    """Yabancı canlı orana göre öneri neden gitmesin (yazı) ya da None. q: yabancı şirketlerin ihtimali; bilinmiyorsa (None) karar değişmez.
+    29.12: 2 puanlık sabit pay yüksek oranda hiç çalışmıyordu (%15'lik bahiste %13); artık orantılı. Hesabın tek başına yetmediği türlerde 3.00 altında
+    yabancı şirketler İddaa'dan az veriyorsa da gitmez. Oran bilinmiyorken de elemek denendi: 7 günde adaylı 43 maçın 26'sını götürüyordu, gidenler
+    kayıtta daha kötü değildi (74 maçta 32 tuttu, İddaa 26.6 bekliyordu)."""
+    if q is None:
+        return None
+    if q < ipi * 0.97:
+        return f"yabancı şirketlerin canlı oranı bu bahse %{100 * q:.0f} veriyor, İddaa'dan da az; hesabımız yalnız kaldı"
+    if od < 3.0 and q < ipi and not tek_basina(durum, st, n):
+        return "bu bahis türünde hesabımız tek başına yeterli değil, yabancı şirketler de desteklemiyor"
+    return None
 
 
 def guven_payi(durum, st=None, n=None):
@@ -3640,11 +3685,11 @@ def dongu(durum, simdi, konu):
             if pm_ is not None:
                 yorumlar[("piyasa", kid, str(st), str(sov), str(n))] = pm_
                 sayac["yabancı piyasayla karşılaştırılan"] += 1
-                if pm_ < ipi - 0.02:
-                    # iki ayrı piyasa aynı şeyi söylüyor, yalnız bizim hesap ayrılıyor; kayıtta farkımızın üçte biri doğru çıkmıştı
-                    sayac["yabancı piyasa hesabın tersini söylüyor"] += 1
-                    red(f"yabancı şirketlerin canlı oranı bu bahse %{100 * pm_:.0f} veriyor, İddaa'dan da az; hesabımız yalnız kaldı")
-                    continue
+            neden_ = piyasa_karari(durum, pm_, st, n, od, ipi)
+            if neden_:
+                sayac["yabancı piyasa hesabın tersini söylüyor" if "yalnız kaldı" in neden_ else "bu türde hesap tek başına yetmiyor"] += 1
+                red(neden_)
+                continue
             if not veri_var and af_sor(kid, True):
                 red("şut verisi soruluyor, bir dakika sonra yeniden bakılacak")
                 continue
@@ -3797,11 +3842,11 @@ def dongu(durum, simdi, konu):
     durum["_sayac"] = sayac
     durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF), ("hl", _HL), ("spk", _SPK)) if k_["gun"]}
     try:
-        canli_surpriz(durum, [x for x in aday100 if not piyasa_tersi(x)], simdi, konu)
+        canli_surpriz(durum, [x for x in aday100 if not piyasa_tersi(x, durum)], simdi, konu)
     except Exception as h_:
         print(f"Canlı sürpriz kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
     try:
-        canli_beslik(durum, [x for x in aday5 if not piyasa_tersi(x)], simdi, konu)
+        canli_beslik(durum, [x for x in aday5 if not piyasa_tersi(x, durum)], simdi, konu)
     except Exception as h_:
         print(f"Canlı 5'lik kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
     return len(canli)
@@ -4127,11 +4172,11 @@ def acik_bahisler(durum):
         b for k in durum.get("surpriz", []) + durum.get("beslik", []) for b in k["b"] if b.get("sonuc") is None]
 
 
-def piyasa_tersi(x):
-    """Kupon bacağı adayı: yabancı şirketler bahse İddaa'dan da az ihtimal veriyor mu (tek öneride eleme sebebi; 29.12'ye dek kuponda bakılmıyordu)."""
-    _, _, _, ipi, e, m, n, (h, a, dk) = x
+def piyasa_tersi(x, durum=None):
+    """Kupon bacağı adayı tek öneride de elenir miydi (piyasa_karari; 29.12'ye dek kuponda bakılmıyordu)."""
+    _, _, od, ipi, e, m, n, (h, a, dk) = x
     q = piyasa_ihtimali(piyasa(e, h, a), m.get("st"), m.get("sov"), n, dk, h, a)
-    return q is not None and q < ipi - 0.02
+    return bool(piyasa_karari(durum or {}, q, m.get("st"), n, od, ipi))
 
 
 def bacaklar_ayni(durum, c):
