@@ -12840,7 +12840,7 @@ def canli_html(simdi):
         + (f"Şimdiye dek ölçülen {tum_} canlı orandan yalnız {karli_} tanesi hesaba göre kârlıydı: fırsat gerçekten seyrek. " if tum_ >= 200 else "")
         + "26 Aralık'ta kopmuş maç (fark 3 ve üstü) için hesap 15.628 maçla düzeltildi; o maçlarda geride olan takıma öneri verilmez. Aynı gün "
           "eşik önce fazla gevşetildi; şimdi 3.00 ve üstü oranlarda ne kadar fark aranacağını sistem kendi kayıtlarından öğreniyor (aşağıda “Öğrenilen kurallar”). İlk 20 "
-          "dakikada öneri yok (2.687 maçta şut sayısı ancak 20. dakikada maçın kalanını söylemeye başladı); aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi olmayan maçlarda 3.00 ve üstü kapalı: 18 maçta 2 tuttu. "
+          "dakikada öneri yok (2.687 maçta şut sayısı ancak 20. dakikada maçın kalanını söylemeye başladı); aynı maçta aynı fikirden bir öneri gelir. Kırmızı kart bilgisi 29 Aralık'tan beri SportScore'dan da alınıyor; yine de bilinmeyen maçta 3.00 ve üstü kapalı: 18 maçta 2 tuttu. "
           "O maçların orta oranları izleniyor, kaydı yeterli olunca açılır. 28 Aralık'tan beri 3.00 ve üstü oran yalnız maçın içinden veri (şut, baskı, atak ya da kırmızı kart) varsa verilir; "
           "önceki yüksek oranların neredeyse hepsi verisizdi. Aynı akşam üç kural daha geldi: şutu ya da tehlikeli atağı bilinmeyen maçta 3.00'ün altında hiçbir öneri, üstünde de taraf bahsi (kazanır, beraberlik, handikap, sıradaki golü kim atar) verilmez; "
           "geride olan takımın toparlanmasını bekleyen bahisler kaydı düzelene kadar kapalı; bir bahsin oranı bir dakikada 1.25 kat sıçradıysa ya da oranlar bir gol sonraki skorun oranına benziyorsa (gol olmuş, skor henüz yazılmamış olabilir) o maç beklenir. Canlı kuponlarda tek bacaklı kupon yok, her bacak tek öneriyle aynı sınırdan geçer. "
@@ -20563,7 +20563,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612291043"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612291100"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

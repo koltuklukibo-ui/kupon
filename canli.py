@@ -1943,7 +1943,7 @@ def tek_basina(durum, st, n):
     return gol if not x or x[2] < 100 else x[0] >= TEK_PAY
 
 
-def piyasa_karari(durum, q, st, n, od, ipi):
+def piyasa_karari(durum, q, st, n, od, ipi, p=None):
     """Yabancı canlı orana göre öneri neden gitmesin (yazı) ya da None. q: yabancı şirketlerin ihtimali; bilinmiyorsa (None) karar değişmez.
     29.12: 2 puanlık sabit pay yüksek oranda hiç çalışmıyordu (%15'lik bahiste %13); artık orantılı. Hesabın tek başına yetmediği türlerde 3.00 altında
     yabancı şirketler İddaa'dan az veriyorsa da gitmez. Oran bilinmiyorken de elemek denendi: 7 günde adaylı 43 maçın 26'sını götürüyordu, gidenler
@@ -1952,6 +1952,9 @@ def piyasa_karari(durum, q, st, n, od, ipi):
         return None
     if q < ipi * 0.97:
         return f"yabancı şirketlerin canlı oranı bu bahse %{100 * q:.0f} veriyor, İddaa'dan da az; hesabımız yalnız kaldı"
+    if p is not None and p * od < 1.0 and q < ipi:
+        # 29.12, Melbourne 4.5 Üst 2.22: hesabımız %44 (dönüş 97), İddaa %37.1, yabancı %36.5
+        return "kendi hesabımıza göre de başa başın biraz altında, yabancı şirketler de desteklemiyor"
     if od < 3.0 and q < ipi and not tek_basina(durum, st, n):
         return "bu bahis türünde hesabımız tek başına yeterli değil, yabancı şirketler de desteklemiyor"
     return None
@@ -2773,6 +2776,7 @@ def piyasa_ihtimali(pz, st, sov, n, dk, h, a):
 
 PIYASA_AD = "yabancı şirketlerin canlı oranına göre değerli"
 PIYASA_ESIK = 1.0
+PIYASA_HATA = 0.005  # sekiz şirketin ortancasının oynaması yaklaşık yarım puan; 1.70 oranda %1, 9 oranda %4.5 fazladan değer ister
 
 
 def piyasa_acik(durum):
@@ -2787,7 +2791,7 @@ def piyasa_firsati(durum, e, anahtar, st, sov, n, od, ipi, dk, h, a, an):
     geriden gelebiliyor. O yüzden iki ayrı okumada (en az 60 sn arayla, aynı skorda, yenilenmiş yabancı oranla) sürmeli."""
     def bak(pz):
         q = piyasa_ihtimali(pz, st, sov, n, dk, h, a)
-        return q if q is not None and q * od >= PIYASA_ESIK and 0.02 <= q - ipi <= FARK_UST else None
+        return q if q is not None and (q - PIYASA_HATA) * od >= PIYASA_ESIK and 0.02 <= q - ipi <= FARK_UST else None
     bek = durum.setdefault("pzbek", {})
     pz = piyasa(e, h, a)
     if not pz:
@@ -3760,7 +3764,7 @@ def dongu(durum, simdi, konu):
             if pm_ is not None:
                 yorumlar[("piyasa", kid, str(st), str(sov), str(n))] = pm_
                 sayac["yabancı piyasayla karşılaştırılan"] += 1
-            neden_ = piyasa_karari(durum, pm_, st, n, od, ipi)
+            neden_ = piyasa_karari(durum, pm_, st, n, od, ipi, p_ham)
             if neden_:
                 sayac["yabancı piyasa hesabın tersini söylüyor" if "yalnız kaldı" in neden_ else "bu türde hesap tek başına yetmiyor"] += 1
                 red(neden_)
