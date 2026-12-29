@@ -21,6 +21,7 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 import arsiv
+import saglam
 
 KOK = Path(__file__).resolve().parent
 _y = SourceFileLoader("kupon_uygulamasi", str(KOK / "KuponUygulamasi.pyw"))
@@ -95,15 +96,12 @@ IP_DUZ = {
 }
 
 
-def turetilmis(P, ie, sira):
-    """22.12: kombine için geniş havuz. İddaa'nın en ucuz sattığı bahis (karşılıklı gol Var) Pinnacle kıyasında yoktu. Pinnacle'ın
-    maç sonucu, alt/üst ve takım golü ihtimallerine en iyi uyan gol beklentisinden (31 bin maçla düzeltilmiş skor dağılımı) öbür
-    pazarların ihtimali çıkarılır; maç maç hatası şişmesin diye İddaa'nın payı ayıklanmış ihtimaliyle yarı yarıya karıştırılır
-    (İddaa'nın türe göre düzenli hatası IP_DUZ ile ayıklanarak). Döner: [(getiri, p, oran, mbs, maç, kod, çizgi, seçenek)]."""
+def beklenti(P, ie, sira):
+    """Pinnacle'ın maç sonucu, alt/üst ve takım golü ihtimallerine uyan gol beklentisi (ev, dep); veri eksikse None."""
     g = lambda k, c, n: P.get((k, c, n))
     ms = [g("1_1", "", x) for x in ("1", "0", "2")]
     if None in ms:
-        return []
+        return None
     o = {("home_draw_away", "full_time", None, x): sum(ms) / q for x, q in zip(("home", "draw", "away"), ms)}
     for c in ("1.5", "2.5", "3.5"):
         ust, alt = g("2_101", c, "Üst"), g("2_101", c, "Alt")
@@ -111,14 +109,22 @@ def turetilmis(P, ie, sira):
             o[("over_under", "full_time", float(c), "over")] = (ust + alt) / ust
             o[("over_under", "full_time", float(c), "under")] = (ust + alt) / alt
     if ("over_under", "full_time", 2.5, "over") not in o:
-        return []
+        return None
     m = {"Div": "NOBET", "HomeTeam": f"{ie.get('i')}-{sira}", "AwayTeam": "x", "Date": "01/01/2000", "Time": "00:00", "oran": o}
     for ad, k in (("Ev sahibi", "2_603"), ("Deplasman", "2_604")):
         for c in ("0.5", "1.5", "2.5"):
             ust, alt = g(k, c, "Üst"), g(k, c, "Alt")
             if ust and alt:
                 u.KESKIN_P[(u.mac_no(m), f"{ad} {c} Üst")] = ust / (ust + alt)
-    l_ = u.piyasa_beklentisi(m)
+    return u.piyasa_beklentisi(m)
+
+
+def turetilmis(P, ie, sira):
+    """22.12: kombine için geniş havuz. İddaa'nın en ucuz sattığı bahis (karşılıklı gol Var) Pinnacle kıyasında yoktu. Pinnacle'ın
+    maç sonucu, alt/üst ve takım golü ihtimallerine en iyi uyan gol beklentisinden (31 bin maçla düzeltilmiş skor dağılımı) öbür
+    pazarların ihtimali çıkarılır; maç maç hatası şişmesin diye İddaa'nın payı ayıklanmış ihtimaliyle yarı yarıya karıştırılır
+    (İddaa'nın türe göre düzenli hatası IP_DUZ ile ayıklanarak). Döner: [(getiri, p, oran, mbs, maç, kod, çizgi, seçenek)]."""
+    l_ = beklenti(P, ie, sira)
     if not l_:
         return []
     D = {}
@@ -431,9 +437,9 @@ def _ihtimal(o):
     return [min(x, 1 / y / s) for x, y in zip(a, o)]
 
 
-def _iki(ust, alt):
+def _iki(ust, alt, ih=None):
     o = [u._pinn_fiyat(ust), u._pinn_fiyat(alt)]
-    return _ihtimal(o) if all(o) and 1.0 <= sum(1 / x for x in o) <= 1.10 else None
+    return (ih or _ihtimal)(o) if all(o) and 1.0 <= sum(1 / x for x in o) <= 1.10 else None
 
 
 def _cizgiler(v):
@@ -451,8 +457,9 @@ def _cizgiler(v):
     return out
 
 
-def pinn_olasiliklari(e, korner=None):
-    """(İddaa pazar kodu, çizgi, İddaa seçenek adı) -> Pinnacle'ın ihtiyatlı adil ihtimali."""
+def pinn_olasiliklari(e, korner=None, adil=False):
+    """(İddaa pazar kodu, çizgi, İddaa seçenek adı) -> Pinnacle'ın ihtiyatlı adil ihtimali; adil: ihtiyat payı olmadan, yalnız üs yöntemi (saglam.py)."""
+    ih = u.arindir if adil else _ihtimal
     P = {}
     per = e.get("periods") or {}
     for pk, ms_, cs_, ou_, ev_, dep_ in (("num_0", "1_1", "2_92", "2_101", "2_603", "2_604"),
@@ -464,17 +471,17 @@ def pinn_olasiliklari(e, korner=None):
         ml = pz.get("money_line")
         o = [u._pinn_fiyat(ml.get(x)) for x in ("home", "draw", "away")] if isinstance(ml, dict) else [None]
         if all(o) and 1.0 <= sum(1 / x for x in o) <= 1.10:
-            q = _ihtimal(o)
+            q = ih(o)
             for n_, p_ in zip(("1", "0", "2"), q):
                 P[(ms_, "", n_)] = p_
             if cs_:
                 a_, s_ = u.arindir(o), sum(1 / x for x in o)
                 b_ = [1 / x / s_ for x in o]
                 for n_, (i, j) in (("1 ve 0", (0, 1)), ("0 ve 2", (1, 2)), ("1 ve 2", (0, 2))):
-                    P[(cs_, "", n_)] = min(a_[i] + a_[j], b_[i] + b_[j])
+                    P[(cs_, "", n_)] = a_[i] + a_[j] if adil else min(a_[i] + a_[j], b_[i] + b_[j])
         if ou_:
             for c, ust, alt in _cizgiler(pz.get("totals")):
-                q = _iki(ust, alt)
+                q = _iki(ust, alt, ih)
                 if q:
                     P[(ou_, f"{c:g}", "Üst")], P[(ou_, f"{c:g}", "Alt")] = q
         if ev_:
@@ -488,7 +495,7 @@ def pinn_olasiliklari(e, korner=None):
                     v_ = tts.get(taraf)
                     adaylar += list(v_.values()) if isinstance(v_, dict) else v_ if isinstance(v_, list) else []
                 for c, ust, alt in _cizgiler(adaylar):
-                    q = _iki(ust, alt)
+                    q = _iki(ust, alt, ih)
                     if q:
                         P[(kod, f"{c:g}", "Üst")], P[(kod, f"{c:g}", "Alt")] = q
     if korner:
@@ -496,7 +503,7 @@ def pinn_olasiliklari(e, korner=None):
         for pk, kod in (("num_0", "2_48"), ("num_1", "2_49")):
             pz = kp.get(pk) or {}
             for c, ust, alt in _cizgiler(pz.get("totals") if isinstance(pz, dict) else None):
-                q = _iki(ust, alt)
+                q = _iki(ust, alt, ih)
                 if q:
                     P[(kod, f"{c:g}", "Üst")], P[(kod, f"{c:g}", "Alt")] = q
     return P
@@ -670,7 +677,7 @@ def populer_kiyas(durum, pazar_no, satirlar, ts):
 
 def kaydet(durum):
     durum["gozlem"] = {k: v for k, v in durum.get("gozlem", {}).items()
-                       if v.get("bas", 0) > time.time() - 2 * 86400}
+                       if v.get("bas", 0) > time.time() - 6 * 86400}  # 30.12: sonuçla sınamak için 2 günden 6 güne
     durum["gecmis"] = {k: v[-30:] for k, v in durum.get("gecmis", {}).items() if v and v[-1][0] > time.time() - 6 * 3600}
     durum["uyarilar"] = [x for x in durum.get("uyarilar", []) if x.get("bas", 0) > time.time() - 90 * 86400]
     durum["ozet"] = durum.get("ozet", [])[-400:]
@@ -754,6 +761,34 @@ def mac_onu_kaydet():
     print(f"Kayıt defteri (maç önü): bu tur {n} satır, {time.time() - t:.0f} sn; bugün {x['mac']} maç, {x['satir']} satır, {x['oran']} oran")
 
 
+def saglam_isle(durum, eslesme, by_id, simdi):
+    """Bütün liglerde maç başına en olası bahis (saglam.py); kupa maçları alınmaz (kullanıcı 22.12: kupa yalnız canlıda)."""
+    ligler, maclar = u.iddaa_ligleri(), []
+    for i_, (pe, ke) in eslesme.items():
+        ie = by_id[i_]
+        lig = ligler.get(str(ie.get("ci")), "")
+        if u.kupa_mi(lig):
+            continue
+        P, satir = pinn_olasiliklari(pe, ke, True), []
+        for p_ in ie.get("m") or []:
+            kod, sov = f"{p_.get('t')}_{p_.get('st')}", u._sov(p_.get("sov")) if p_.get("sov") not in (None, "") else ""
+            for o in p_.get("o") or []:
+                p = P.get((kod, sov, str(o.get("n"))))
+                if p and (o.get("odd") or 0) > 1.01:
+                    satir.append((kod, sov, str(o.get("n")), o["odd"], p, p_.get("mbc") or ie.get("mbc") or 1))
+        gol = None
+        if saglam.sec(satir):
+            try:
+                gol = beklenti(P, ie, f"s{len(maclar)}")
+            except Exception:
+                pass
+        maclar.append({"i": i_, "ev": ie.get("hn"), "dep": ie.get("an"), "lig": lig, "bas": ie.get("d"), "gol": [round(x, 2) for x in gol[:2]] if gol else None, "satir": satir})
+    say, biten = saglam.isle(durum, maclar, simdi), saglam.sonuclandir(durum, u, simdi)
+    k = saglam.karne(durum)
+    print(f"En sağlam: {len(maclar)} maçtan {say} seçim, yeni sonuçlanan {biten}; karne {k['n']} maçta {k['tut']} tuttu (beklenen {k['bek']:.1f}, dönüş "
+          f"{100 * k['don'] / max(1, k['n']):.0f})")
+
+
 def main():
     KLASOR.mkdir(parents=True, exist_ok=True)
     simdi = datetime.now(timezone.utc)
@@ -764,6 +799,8 @@ def main():
             durum = json.loads((KLASOR / "nobet_durum.json").read_text(encoding="utf-8"))
             if any(k_.get("sonuc") is None for k_ in durum.get("firsat") or []):
                 firsat_sonuclandir(durum, simdi.timestamp())
+                kaydet(durum)
+            if saglam.sonuclandir(durum, u, simdi):
                 kaydet(durum)
         except Exception as h:
             print(f"Gece sonuçlandırması yapılamadı: {type(h).__name__}: {h}")
@@ -820,6 +857,10 @@ def main():
                     satirlar.append((odd * p, p, odd, p_.get("mbc") or ie.get("mbc") or 1, ie, kod, sov, o.get("n")))
                     pazar_no[(ie.get("i"), p_.get("i"), str(o.get("n")))] = (odd * p, kod, f"{ie.get('i')}|{kod}|{sov}|{o.get('n')}")
     ts = round(simdi.timestamp())
+    try:
+        saglam_isle(durum, eslesme, by_id, simdi)
+    except Exception as h:
+        print(f"En sağlam listesi kurulamadı: {type(h).__name__}: {h}")
     goz = durum.setdefault("gozlem", {})
     gec = durum.setdefault("gecmis", {})
     for g, p, odd, mbs, ie, kod, sov, n in satirlar:

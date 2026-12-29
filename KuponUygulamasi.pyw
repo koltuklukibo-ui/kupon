@@ -258,6 +258,85 @@ def fikstur(lig, sezon, klasor, esik, deneme):
     return list(maclar.values())
 
 
+def yedek_fikstur(ligler, sezon, esik):
+    """30.12 (kullanıcı: "gelmeyen ligleri getir"): kaynağın oran dosyası olmayan liglerde (Portekiz, Belçika hiç gelmiyordu) program aynı kaynağın fikstür dosyasından,
+    oranlar Pinnacle tahtasından alınır. Dönüş: fikstur() ile aynı biçimde maçlar; Pinnacle'da olmayan maç alınmaz."""
+    tahta = {}
+    for yol in (Path.home() / "KuponNobet" / "pinn_tahta.json", veri_klasoru() / "pinn_tahta.json"):
+        try:
+            v = json.loads(yol.read_text(encoding="utf-8"))
+            if str(v.get("generated_at") or "") > str(tahta.get("generated_at") or ""):
+                tahta = v
+        except Exception:
+            pass
+    uretim = _pinn_zaman(tahta.get("generated_at"))
+    if not uretim or datetime.now(TR) - uretim > timedelta(hours=36):
+        return []
+    olay = []
+    for e in tahta.get("events") or []:
+        t = _pinn_zaman(e.get("starts", e.get("start_ts"))) if isinstance(e, dict) and str(e.get("units")) in ("None", "", "Regular") and e.get("event_type", "prematch") == "prematch" else None
+        if t and t >= esik:
+            olay.append((t.astimezone(TR), e))
+    cikti = []
+    for lig in ligler:
+        try:
+            prg = list(csv.DictReader(io.StringIO(indir(f"{SITE}/{KLASORLER[lig]}/fixtures_{sezon}.csv", None, 1).decode("utf-8-sig"))))
+        except Exception:
+            continue
+        for x in prg:
+            try:
+                g = date.fromisoformat(x["date"])
+                sa_ = datetime.fromisoformat(f"{x['date']}T{x['time']}:00").replace(tzinfo=TR) + timedelta(hours=1 if 4 <= g.month <= 10 else 2)  # kaynak Orta Avrupa saatiyle yazıyor
+            except (KeyError, ValueError):
+                continue
+            en = None
+            for t, e in olay:
+                if abs((t - sa_).total_seconds()) <= 2.5 * 3600:  # yalnız güne bakınca oynanmış Benfica - Sporting ertesi günkü başka kayıtla eşleşti
+                    b1, b2 = _benzerlik(x["home"], str(e.get("home"))), _benzerlik(x["away"], str(e.get("away")))
+                    if min(b1, b2) >= 0.45 and b1 + b2 >= 1.2 and (not en or b1 + b2 > en[0]):
+                        en = (b1 + b2, t, e)
+            o = _pinn_oranlari(en[2]) if en else None
+            if o:
+                t = en[1]
+                cikti.append({"Div": lig, "Date": t.strftime("%d/%m/%Y"), "Time": t.strftime("%H:%M"), "HomeTeam": x["home"], "AwayTeam": x["away"], "guncelleme": str(tahta["generated_at"]),
+                              "oran": o, "acilis": {}})
+                o1, o2, u_, a_ = o[("home_draw_away", "full_time", None, "home")], o[("home_draw_away", "full_time", None, "away")], o.get(("over_under", "full_time", 2.5, "over")), o.get(
+                    ("over_under", "full_time", 2.5, "under"))
+                KORNER_ORAN[(x["home"], x["away"])] = (math.log(o2 / o1), math.log(a_ / u_) if u_ and a_ else 0.0)
+    print(f"Yedek fikstür (oran dosyası olmayan {len(ligler)} lig, oranlar Pinnacle'dan): {len(cikti)} maç {dict(Counter(m['Div'] for m in cikti))}")
+    return cikti
+
+
+def _pinn_oranlari(e):
+    """Pinnacle olayı -> kaynağın oran sözlüğü: maç sonucu, alt/üst (maç ve ilk yarı), çifte şans, karşılıklı gol. Maç sonucu ya da 2.5 yoksa None."""
+    o = {}
+    for pk, ks in (("num_0", "full_time"), ("num_1", "first_half")):
+        pz = (e.get("periods") or {}).get(pk)
+        if not isinstance(pz, dict):
+            continue
+        ml = pz.get("money_line")
+        v = [_pinn_fiyat(ml.get(x)) for x in ("home", "draw", "away")] if isinstance(ml, dict) else [None]
+        if all(v) and 1.0 <= sum(1 / x for x in v) <= 1.10:
+            for x, y in zip(("home", "draw", "away"), v):
+                o[("home_draw_away", ks, None, x)] = round(y, 2)
+            q = arindir(v)
+            for x, p in (("1X", q[0] + q[1]), ("X2", q[1] + q[2]), ("12", q[0] + q[2])):
+                o[("double_chance", ks, None, x)] = round(max(1.01, 1 / (1.03 * p)), 2)
+        tt = pz.get("totals")
+        for a, x in (tt.items() if isinstance(tt, dict) else ()):
+            c = sayi(x.get("points", a)) if isinstance(x, dict) else None
+            u_, a_ = (_pinn_fiyat(x.get("over")), _pinn_fiyat(x.get("under"))) if c is not None and c % 1 == 0.5 else (None, None)
+            if u_ and a_ and 1.0 <= 1 / u_ + 1 / a_ <= 1.10:
+                o[("over_under", ks, c, "over")], o[("over_under", ks, c, "under")] = round(u_, 2), round(a_, 2)
+    if ("home_draw_away", "full_time", None, "home") not in o or ("over_under", "full_time", 2.5, "over") not in o:
+        return None
+    l_ = piyasa_beklentisi({"Div": "NOBET", "HomeTeam": f"yedek-{e.get('event_id')}", "AwayTeam": "x", "Date": "01/01/2000", "Time": "00:00", "oran": o})
+    if l_:
+        kg = sum(p for (h, a, _, _), p in skor_dagilimi(l_[0], l_[1], 0.45).items() if h and a)
+        o[("both_teams_to_score", "full_time", None, "yes")], o[("both_teams_to_score", "full_time", None, "no")] = round(1 / (1.04 * kg), 2), round(1 / (1.04 * (1 - kg)), 2)
+    return o
+
+
 def sayi(x):
     try:
         return float(x)
@@ -12884,9 +12963,23 @@ def en_saglam_sec(satir):
 def en_saglam_sekmesi(havuz, detay, simdi):
     """30.12 (kullanıcı: "gerekirse %61-63'e çıkacak, ya da daha fazla"): bütün liglerde maç başına en sağlam tek bahis. Kayıttaki 17.917 sonuçlanan bahiste
     ihtimalimiz söylediği kadar tutuyor (%58 dediği 58, %66 dediği 67); bu seçimle 134 maçta 88 tuttu (%66, biz de %66 demiştik), ortalama oran 1.35,
-    100 TL'den 88. Korner önce ayrı bölüm yapılmıştı: kayıttaki 21'de 16'nın eski, fazla emin hesabın şansı olduğu çıktı (düzeltilmiş hesapla 183 maçta
+    100 TL'den 88. Nöbet bütün dünya liglerini taradığından (saglam.py) sayfada onun listesi durur; bu, nöbet kaydı olmayan yerde (bilgisayar) çalışır. Korner önce ayrı bölüm yapılmıştı: kayıttaki 21'de 16'nın eski, fazla emin hesabın şansı olduğu çıktı (düzeltilmiş hesapla 183 maçta
     Pinnacle'ın korner fiyatı bizimkinden iyi), geri alındı."""
     e = html.escape
+    try:
+        durum_ = json.loads((Path.home() / "KuponNobet" / "nobet_durum.json").read_text(encoding="utf-8"))
+        if durum_.get("saglam"):
+            import saglam
+            try:
+                import takim
+                dosya_ = takim.oku()
+            except Exception:
+                dosya_ = None
+            return saglam.sayfa(durum_, dosya_, sys.modules[__name__], simdi)
+    except (OSError, ValueError, ImportError):
+        pass
+    except Exception as h:
+        print(f"En sağlam listesi gösterilemedi, yerel liste kullanılıyor: {type(h).__name__}: {str(h)[:120]}")
     try:
         kayit = json.loads((veri_klasoru() / "iddaa_kayit.json").read_text(encoding="utf-8"))
     except Exception:
@@ -19916,7 +20009,7 @@ def calistir(a):
     y = bugun.year if bugun.month >= 7 else bugun.year - 1
     kod = f"{y % 100:02d}{(y + 1) % 100:02d}"
     deneme = 10 if a.oto else 2
-    gelecek, hatalar = [], []
+    gelecek, hatalar, yok_ = [], [], []
     with ThreadPoolExecutor(6) as havuzcu:
         isler = {lig: havuzcu.submit(fikstur, lig, kod, a.klasor, esik, deneme) for lig in LIGLER}
     for lig, is_ in isler.items():
@@ -19925,10 +20018,17 @@ def calistir(a):
         except urllib.error.HTTPError as h:
             if h.code != 404:  # 404: bu lig için oran dosyası yok
                 hatalar.append(f"{LIGLER[lig]} atlandı: {h}")
+            else:
+                yok_.append(lig)
         except FileNotFoundError:
             pass
         except Exception as h:
             hatalar.append(f"{LIGLER[lig]} atlandı: {h}")
+    if yok_ and not a.klasor and not a.tarih:
+        try:
+            gelecek += yedek_fikstur(yok_, kod, esik)
+        except Exception as h:
+            print(f"Yedek fikstür kurulamadı: {type(h).__name__}: {str(h)[:120]}")
     if not gelecek and hatalar:
         raise RuntimeError(hatalar[0])
     UYARILAR.extend(hatalar)
@@ -20732,7 +20832,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612292241"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612292306"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -26,3 +26,6 @@
 ## 30.12 ek
 - `en_saglam_sec / en_saglam_sekmesi` (KuponUygulamasi.pyw): "En sağlam" sekmesi, maç başına en olası bahis, karnesi `iddaa_kayit.json`dan.
 - `TABLO_TELEFON` (canli.py): 3.00 altında telefona gidecek en az ihtimal (.55); altı `durum["risk_sessiz"]`.
+- `saglam.py`: bütün dünya liglerinde maç başına en olası bahis. `nobet.py: saglam_isle` 15 dakikada bir doldurur (`durum["saglam"]`), sayfada "En sağlam" sekmesi gösterir. Kural oran ≥1.25, ihtimal ≥.58, çarpım ≥.86; ihtimal Pinnacle'dan üs yöntemiyle.
+- `yedek_fikstur` (KuponUygulamasi.pyw): kaynağın oran dosyası olmayan ligler (Portekiz, Belçika) için program aynı kaynaktan, oran Pinnacle tahtasından.
+- Maç öncesi hiçbir pazarda ihtimal x oran 0.93'ü geçmiyor (8.943 bahis + 16.211 türev bahis); toplu özel bahisler ("haftanın 10 maçı") ortalama 60.
