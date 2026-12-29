@@ -22,3 +22,7 @@
 - İddaa canlı payı %21-26. Hesap-İddaa farkının yalnız türsel kısmı (skor+dakika+tür) doğru; maça özel kısım değersiz.
 - Elenenler: yabancı canlı oran, şut/baskı/değişiklik uyarıları, son dakika oran hareketi, küçük ligde geri dönüş, "17+ şut" tipi bahisler, takım gücü kaynağı değiştirme.
 - Tutma ihtimali %50+: %66 tuttu; altı: %40 (başlıkta Sağlam / Riskli).
+
+## 30.12 ek
+- `en_saglam_sec / en_saglam_sekmesi` (KuponUygulamasi.pyw): "En sağlam" sekmesi, maç başına en olası bahis, karnesi `iddaa_kayit.json`dan.
+- `TABLO_TELEFON` (canli.py): 3.00 altında telefona gidecek en az ihtimal (.55); altı `durum["risk_sessiz"]`.
