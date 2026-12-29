@@ -9353,7 +9353,7 @@ KENDI_BETIK = """
 """
 
 
-SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("canli", "Canlı"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
+SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("canli", "Canlı"), ("korner", "Korner uzmanı"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
             ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
             ("takim", "Takımlar"), ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
@@ -10002,7 +10002,7 @@ def ihtimal_duzelt(havuz, detay, sessiz=False):
     kirp = [0]
 
     def _t(s):
-        if s[7] or len(s) <= 9 or not s[9] or s[2] <= s[9] + 0.01 or s[3] in MODEL_KANIT:  # kendi karnesiyle kanıtlanan tür serbest
+        if s[7] or len(s) <= 9 or not s[9] or s[2] <= s[9] + 0.01 or s[3] in MODEL_KANIT or s[3] == "korner" and KORNER_SERBEST[0]:  # kendi karnesiyle kanıtlanan tür serbest
             return s
         kirp[0] += 1
         p2 = s[9] + 0.01
@@ -12870,6 +12870,22 @@ def takim_sekmesi(simdi):
     except Exception as h:  # bu sekme yüzünden sayfa düşmesin
         print(f"Takım dosyaları gösterilemedi: {type(h).__name__}: {str(h)[:120]}")
         return "<section><h2>Takım dosyaları</h2><p>Dosyalar şu an okunamadı, sonraki yenilemede düzelir.</p></section>"
+
+
+def korner_sekmesi(simdi, ozet=False):
+    """30.12 (kullanıcı: "tahminlerimizi isabetli yapacak elle tutulur bir yorum gücü"): İddaa'nın en zayıf fiyatladığı pazar. Hesap korner.py'de."""
+    try:
+        import korner
+        return (korner.ozet if ozet else korner.sayfa)(sys.modules[__name__], simdi)
+    except ImportError:
+        if ozet:
+            return ""
+        return "<section><h2>Korner uzmanı</h2><p>Bu bölüm telefondaki sayfada var; bilgisayardaki uygulamada yok.</p></section>"
+    except Exception as h:  # bu sekme yüzünden sayfa düşmesin
+        print(f"Korner uzmanı gösterilemedi: {type(h).__name__}: {str(h)[:120]}")
+        if ozet:
+            return ""
+        return "<section><h2>Korner uzmanı</h2><p>Bölüm şu an okunamadı, sonraki yenilemede düzelir.</p></section>"
 
 
 def canli_html(simdi):
@@ -17203,7 +17219,7 @@ def _ilk_yari_korner_payi(maclar):
     v = [(sayi(r.get("HC1")), sayi(r.get("AC1")), sayi(r.get("HC")), sayi(r.get("AC"))) for r in maclar]
     v = [x for x in v if None not in x and x[2] + x[3] > 0]
     if len(v) < 40:
-        return 0.45
+        return 0.486  # 30.12: İddaa'nın kendi sonuçlarında 200 maçta 0.486 ± 0.012 (0.45 varsayılıyordu: ilk yarı korneri hep az gösteriyordu)
     return sum(a + b for a, b, _, _ in v) / sum(c + d for _, _, c, d in v)
 
 
@@ -17212,6 +17228,7 @@ MODEL_AGIRLIK = {}  # bahis türü (korner, kart, oyuncu, takım) -> modelimizin
 MODEL_KARNE = {}
 
 
+KORNER_SERBEST = [False]  # korner hesabı kendi karnesiyle ayakta mı (tekk_korner_acik)
 MODEL_KANIT = set()  # en az 100 sonuçta İddaa'dan anlamlı isabetli (maç bazında z >= 1.64) model türleri
 MODEL_KALIBRE = {}  # tür -> gerçekte tutan / söylenen ihtimal (model_pazar_karnesi; az veride 1'e çekilir)
 
@@ -17243,6 +17260,10 @@ def harman(tur, pm, pi, ad=""):
         # payı ayıklanmış ihtimalinin üstüne çıkabilir; kendi karnesi dolunca ağırlığı o belirler
         w = MODEL_AGIRLIK.get(tur, 0.70 if tur != "özel" else 0.90 if OZEL_SINANDI.fullmatch(ad) else 0.50)
         return min(0.97, (w * pm + (1 - w) * pi) * MODEL_KALIBRE.get(tur, 1.0))
+    if tur == "korner" and KORNER_SERBEST[0]:
+        # 30.12: 38 maç, 730 sonuçlanan korner bahsinde sonucu hesabımız açıklıyor (ağırlık 1.95 ± 0.74), İddaa'nın ihtimali üstüne bir şey katmıyor
+        # (-0.56 ± 0.57); hesap 11.055 maçlık arşivde söylediği kadar tutuyor. Karnesi bozulursa (tekk_korner_acik) eski temkinli yola döner
+        return min(0.97, 0.8 * pm + 0.2 * pi)
     w = MODEL_AGIRLIK.get(tur, 0.35)
     # 22.12: oyuncu bahislerinin 95'inden %19'u tuttu; model %24, İddaa %33 diyordu. Ağırlık ayarı bunu düzeltemez
     # (ikisi de iyimser): türün gerçek tutma oranı / söylenen ihtimal çarpanı (MODEL_KALIBRE)
@@ -17373,6 +17394,7 @@ def korner_pazarlari_ekle(havuz, ham):
     korner modelimiz (iki takımın rakip gücüne göre korner beklentisi) ve İddaa'nın payı ayıklanmış oranı; kupona
     ortalaması girer (kart çizgilerindeki gibi). Model İddaa'dan karamsarsa onay kuralı zaten almaz."""
     KORNER_EK.clear()
+    KORNER_SERBEST[0] = tekk_korner_acik()[0]
     yeni = []
     for m, sec in havuz:
         mn, v = mac_no(m), list(sec)
@@ -17435,6 +17457,8 @@ def korner_pazarlari_ekle(havuz, ham):
                 if any(x[0] == ad for x in v) or o < 1.05:
                     continue
                 pi = adil[s_]
+                if kod in ("2_52", "2_53", "2_863") and 0 < pm < 1:  # 30.12: taraf bahislerinde hesap %10 fazla emin (arşiv eğimi 0.88-0.91)
+                    pm = 1 / (1 + ((1 - pm) / pm) ** 0.9)
                 p = harman("korner", pm, pi)
                 neden = (f"Korner modeli (iki takımın rakip gücüne göre korner eğilimi): {acik}; modelin ihtimali "
                          f"%{100 * pm:.0f}, İddaa'nın oranının gösterdiği %{100 * pi:.0f}.")
@@ -20608,8 +20632,8 @@ def calistir(a):
     js = lambda ad, v: f"var {ad}=" + json.dumps(v, ensure_ascii=False).replace("<", "\\u003c") + ";"
     gecmis_html += ("<details><summary><b>Görüşlerimin karnesi</b></summary>"
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
-    icerik = {"kupon": govde, "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
-              "takim": takim_sekmesi(simdi), "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
+    icerik = {"kupon": korner_sekmesi(simdi, True) + govde, "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
+              "takim": takim_sekmesi(simdi), "korner": korner_sekmesi(simdi), "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
               "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
     menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
@@ -20685,7 +20709,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612292159"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612292227"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

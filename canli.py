@@ -2938,6 +2938,7 @@ def taraf_acik(durum):
 
 TABLO_AD = "maçın gidişine göre en sağlam bahis"
 TABLO_ESIK, TABLO_EN_AZ, TABLO_SINAV = 0.83, 1.40, 30
+TABLO_TELEFON = 0.55  # 30.12 (kullanıcı: "%61-63'e çıkacak"): telefona yalnız ihtimali en az bu olan gider. Kayıtta ≥.55: 117'de 82 (%70, oran 1.46); .50 altı: 53'te 21 (%40)
 TABLO_TUR = (4, 14, 23, 34, 131)
 TABLO_DILIM = (32, 46, 58, 66, 72, 78, 99)
 TABLO0 = {  # 29.12 23.24'te dondurulan ilk tablo (377 maç); sonra sistem kendi kaydından yeniler
@@ -3044,7 +3045,7 @@ def tablo_sec(durum, v, h, a, dk):
 def tablo_karne(durum):
     """Yeni seçicinin sonuçlanan son 60 önerisi (telefona giden ve durdurulmuşken sessiz ölçülen): (kaç, tutan, başa baş için gereken)."""
     v = sorted((o for o in durum.get("oneriler", []) + durum.get("tablo_sessiz", []) if o.get("sonuc") in (True, False) and (
-        o.get("kural") == TABLO_AD and o.get("bildirildi") or o.get("tablo"))), key=lambda o: o["t"])[-60:]
+        o.get("kural") == TABLO_AD and o.get("bildirildi") and (o.get("p") or 1) >= TABLO_TELEFON or o.get("tablo"))), key=lambda o: o["t"])[-60:]
     return len(v), sum(bool(o["sonuc"]) for o in v), sum(1 / o["oran"] for o in v)
 
 
@@ -3066,7 +3067,7 @@ def tablo_nedeni(st, n, h, a, dk, ev, dep, od, E, ipi, karne_):
                        else "aynı skor ve dakikada İddaa bu bahse hep olduğundan az ihtimal veriyor")
     k, tut, gerek = karne_
     return (f"Neden: {y}.\nİddaa'nın oranı %{100 * ipi:.0f} demek; bu skor ve dakikada gerçeği %{100 * E:.0f}. 100 TL'den beklenen ortalama {100 * E * od:.0f} TL.\n"
-            + ("Tutma ihtimali yarının üstünde: eski maçlarda böylelerinin %66'sı tuttu." if E >= 0.5 else "RİSKLİ: tutma ihtimali yarının altında, oranı yüksek. Eski maçlarda böylelerinin %40'ı tuttu.")
+            + "Eski maçlarda bu kadar sağlam bulduğumuz 117 bahsin 82'si tuttu (%70)."
             + (f" Bu seçicinin gerçek kaydı: {k} öneride {tut} tuttu (başa baş için {gerek:.0f} gerekiyordu)." if k >= 10 else "") + " Kâr kanıtlı değil.")
 
 
@@ -3092,6 +3093,11 @@ def secici_ayir(durum, yeni, tablolu, simdi):
         tb = tablolu.get((kid, str(st), str(sov), str(n)))
         if od >= 3.0 or tb == PIYASA_AD:
             kalan.append(x)
+            continue
+        if tb == TABLO_AD and p < TABLO_TELEFON:  # ihtimali düşük olan telefona gitmez, yalnız ölçülür
+            liste = durum.setdefault("risk_sessiz", [])
+            if not any(o["canli"] == kid and fikir(o["st"], o["n"], *o["skor"]) == fikir(st, n, h, a) for o in liste):
+                liste.append(sessiz_kayit(x, simdi))
             continue
         if tb == TABLO_AD and ta:
             kalan.append(x)
@@ -4408,7 +4414,7 @@ def dongu(durum, simdi, konu):
         gonder = (od >= 3.0 or dusuk_ or orta_) and not engel(yrm) and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'İddaa geç kaldı {od:.2f}' if orta_ == PIYASA_AD else f"{'Sağlam' if p >= 0.5 else 'Riskli'} {od:.2f} (%{100 * p:.0f})" if orta_ == TABLO_AD else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
+                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'İddaa geç kaldı {od:.2f}' if orta_ == PIYASA_AD else f"Sağlam {od:.2f} (%{100 * p:.0f})" if orta_ == TABLO_AD else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
@@ -4759,7 +4765,7 @@ def celisir(D, x, y_, h, a):
 def acik_bahisler(durum):
     """Sonuçlanmamış bütün canlı bahisler: tek öneriler ve sürpriz kuponların bacakları."""
     return [o for o in durum.get("oneriler", []) + durum.get("pz_sessiz", []) + durum.get("ic_sessiz", []) + durum.get("taraf_sessiz", [])
-            + durum.get("fark_sessiz", []) + durum.get("tablo_sessiz", []) if o.get("sonuc") is None] + [
+            + durum.get("fark_sessiz", []) + durum.get("tablo_sessiz", []) + durum.get("risk_sessiz", []) if o.get("sonuc") is None] + [
         b for k in durum.get("surpriz", []) + durum.get("beslik", []) for b in k["b"] if b.get("sonuc") is None]
 
 
@@ -5192,7 +5198,8 @@ def main():
         g_, t_ = guven_ogren(durum), tablo_ogren(durum)
         kt_ = tablo_karne(durum)
         print(f"Yeni seçici: {'kendi tablosu' if t_['T'] else 'ilk tablo'} ({t_['mac']} maç), {'açık' if tablo_acik(durum) else 'DURDU'}; {kt_[0]} sonuçta {kt_[1]} tuttu, gereken {kt_[2]:.1f}; "
-              f"eski kural {'açık' if fark_acik(durum) else 'sessiz'}: {sum(o.get('sonuc') is not None for o in durum.get('fark_sessiz', []))} sonuçta {sum(o.get('sonuc') is True for o in durum.get('fark_sessiz', []))} tuttu")
+              f"eski kural {'açık' if fark_acik(durum) else 'sessiz'}: {sum(o.get('sonuc') is not None for o in durum.get('fark_sessiz', []))} sonuçta {sum(o.get('sonuc') is True for o in durum.get('fark_sessiz', []))} tuttu; ihtimali %{100 * TABLO_TELEFON:.0f} altı (telefona gitmeyen): "
+              f"{sum(o.get('sonuc') is not None for o in durum.get('risk_sessiz', []))} sonuçta {sum(o.get('sonuc') is True for o in durum.get('risk_sessiz', []))} tuttu")
         print(f"Hesabın İddaa'dan ayrıldığı farkın doğru çıkan payı: {g_['ham']} ± {g_['sapma']} ({g_['mac']} maç), kullanılan {g_['w']}; türler [kullanılan, ham, sapma, maç] {g_['tur']}; {giden_karne(durum, True)} {giden_karne(durum, False)}")
         print("Düşük oran aileleri: " + "; ".join(f"{a_}: {'AÇIK' if x['acik'] else 'kapalı'} ({x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']}, "
               f"100 TL'den {x['don']})" for a_, x in dusuk_ogren(durum).items())
@@ -5247,7 +5254,7 @@ def main():
         durum["oneriler"] = [o for o in durum.get("oneriler", []) if o["t"] >= (sinir if o.get("sonuc") is None else
                                                                                 simdi.timestamp() - 400 * 86400)]
         durum["pz_sessiz"] = [o for o in durum.get("pz_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
-        for ad_ in ("taraf_sessiz", "fark_sessiz", "tablo_sessiz"):
+        for ad_ in ("taraf_sessiz", "fark_sessiz", "tablo_sessiz", "risk_sessiz"):
             durum[ad_] = [o for o in durum.get(ad_, []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
         durum["ic_sessiz"] = [o for o in durum.get("ic_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
         durum["kadro_g"] = {a_: v for a_, v in durum.get("kadro_g", {}).items() if v and v[-1][2] >= simdi.timestamp() - 120 * 86400}

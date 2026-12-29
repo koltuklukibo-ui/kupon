@@ -86,6 +86,10 @@ def main():
         anahtar = os.environ.get(ortam, "").strip()
         if anahtar:
             (klasor / dosya).write_text(anahtar, encoding="utf-8")
+    try:  # korner uzmanı kendi dosyasını hazırlar; aksarsa sayfa eski dosyayla yine çıkar
+        subprocess.run([sys.executable, str(uygulama.with_name("korner.py"))], timeout=300)
+    except Exception as h:
+        print(f"Korner uzmanı çalışmadı: {type(h).__name__}")
     with tempfile.TemporaryDirectory() as t:
         r = subprocess.run([sys.executable, str(uygulama), "--acma"], cwd=t)
         sayfalar = list(Path(t).glob("kupon-*.html"))
