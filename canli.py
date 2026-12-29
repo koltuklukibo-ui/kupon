@@ -2180,7 +2180,7 @@ def bsd_istatistik(x):
 # ücretsiz hak günde 15.000, geçmiş toplayan pitch.yml 13.800'ünü kullanabiliyor). Listesi varsayılan olarak yalnız biten maçları verir: status=all gerekir.
 PITCH = "https://api.pitchapi.dev/v1"
 PITCH_GUNLUK = 1100
-_PITCH = {"t": 0.0, "v": [], "ist": {}, "ok": {}, "gun": "", "n": 0, "hata": ""}
+_PITCH = {"t": 0.0, "v": [], "ist": {}, "ok": {}, "gun": "", "n": 0, "hata": "", "ucretli": False}
 PITCH_AD = {"totalshots": "sut", "shotsontarget": "isabet", "corners": "korner", "cornerkicks": "korner", "ballpossession": "top", "ballpossesion": "top",
             "yellowcards": "sari", "redcards": "kirmizi", "expectedgoals": "xg", "expectedgoalsxg": "xg"}
 
@@ -2243,6 +2243,8 @@ def pitch_sayilar(o):
 
 def pitch_istatistik(e, h, a, dk, simdi):
     """İddaa'nın canlı maçının PitchAPI'deki şut, isabet, korner ve kart sayıları (3 dakikada bir okunur). Ad ve başlama saati tutmalı, özetin skoru da."""
+    if _PITCH["ucretli"]:
+        return None
     bas = simdi.timestamp() - 60 * (dk + (15 if dk > 45 else 0))
     x = mac_sutu(e, h, a, [{"id": z["id"], "ham": z["ham"], "ad": z["ad"], "skor": [h, a]} for z in pitch_liste(simdi) if abs(z["bas"] - bas) <= 30 * 60])
     if not x:
@@ -2253,6 +2255,11 @@ def pitch_istatistik(e, h, a, dk, simdi):
             v = pitch_sayilar(pitch_al(f"/matches/{x['id']}/live"))
             _PITCH["ok"][x["id"]] = time.time()
         except Exception as h_:
+            if getattr(h_, "code", 0) in (402, 403):
+                # 29.12: "live snapshots are included in the Pro plan"; yalnız ücretsiz kaynak kullanılıyor, bu nöbette bir daha sorulmaz
+                _PITCH["ucretli"] = True
+                print("PitchAPI canlı özeti ücretli pakette; bu nöbette sorulmayacak (SportScore ve öbür kaynaklar sürüyor)")
+                return None
             if time.time() - _PITCH["ok"].get(x["id"], 0) > ESKI_SAYI:
                 v = None
             if _PITCH["hata"] != type(h_).__name__:
