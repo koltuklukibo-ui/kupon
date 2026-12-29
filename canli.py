@@ -2138,7 +2138,14 @@ def canli_liste(on):
     # 23.12: vitrin sportId=1 istense de basketbolu da veriyor; sayıya ve maç defterine karışıyordu
     canli = [e for e in tam.values() if (e.get("sid") or (e.get("sc") or {}).get("sid") or 1) == 1]
     adla = {v["ad"]: k for k, v in on.items()}
+    try:
+        ligler = u.iddaa_ligleri()
+    except Exception:
+        ligler = {}
     for e in canli:
+        yas = re.search(r"\bU ?(\d\d)\b", str(ligler.get(str(e.get("ci"))) or ""))
+        if yas:
+            e["_yas"] = f"U{yas[1]}"
         if not e.get("mpi"):
             k = adla.get(f"{e.get('hn')} - {e.get('an')}") or mac_esle(e, on, time.time())
             if k and k != str(e.get("i")):
@@ -2694,7 +2701,7 @@ def af_sayilar(r, ev_id):
 # Mali, Mısır, Portekiz, İsrail B Ligi, dakika dakika değişiyor. Yanıt 30-60 saniye önbellekli. Skoru, golün İddaa'da yazılıp yazılmadığına da bakmaya yarar
 SPK = "https://sportscore.com"
 SPK_GUNLUK = 8000
-_SPK = {"t": 0.0, "ok": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": "", "dur": 0.0, "gor": set(), "pz": {}, "son": 0.0, "ceza": 0, "D": {}}
+_SPK = {"t": 0.0, "ok": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": "", "dur": 0.0, "gor": set(), "pz": {}, "son": 0.0, "ceza": 0, "D": {}, "skor": {}}
 SPK_ARA = 0.5  # iki istek arası en az saniye
 _SPK_KILIT = threading.Lock()
 SPK_AD = {"shots on target": "isabet", "shots off target": "disari", "blocked shots": "blok", "corners": "korner", "corner kicks": "korner", "ball possession": "top",
@@ -2936,6 +2943,7 @@ def spk_ayrinti(no, lig=None):
     try:
         m = (spk_al(f"/api/widget/match/?sport=football&id={no}") or {}).get("match")
         _SPK["ist"][no] = (time.time(), spk_sayilar(m))
+        _SPK["skor"][no] = (time.time(), dunya.skor(m or {}))
         pz = spk_piyasa(m)
         try:
             lig = lig or next((z["lig"] for z in _SPK["v"] if z["id"] == no), None)
@@ -3003,6 +3011,23 @@ def spk_karne(durum, e, dk):
         l_[0] += 1
         l_[1] += bool((_SPK["ist"][no][1] or {}).get("sut"))
         l_[2] += no in _SPK["pz"]
+
+
+def spk_son_bakis(e, h, a):
+    """Göndermeden hemen önce SportScore'un maç sayfası yeniden okunur; öneri beklemeli mi (True). 29.12 16.36 (kullanıcı: "gene golden sonra bildirim atmış"): taze
+    okumada skor farklıysa yabancı oran "bilinmiyor" sayılıyor, öneri yine gidiyordu; golü bilen tek kaynak susturulmuş oluyordu. Yabancı şirketler oranlarını yeni
+    kapattıysa da beklenir: golde, penaltıda ve hakem incelemesinde kapatırlar. Bir dakika daha bekleyip ikinci kez doğrulamak ayrıca sınandı: 60 maç 22 yerine 45
+    maç 15, faydası yok (27-28.12 dakika kaydı)."""
+    no = e.get("_spk")
+    if not no:
+        return False  # maç SportScore'da yok: bakılacak ikinci göz yok
+    onceki = _SPK["pz"].get(no)
+    if time.time() - _SPK["skor"].get(no, (0,))[0] > 12 and not spk_ayrinti(no):
+        return False
+    sk = _SPK["skor"].get(no, (0, None))[1]
+    if sk and sk != [h, a]:
+        return True
+    return bool(onceki) and time.time() - onceki[0] < 240 and no not in _SPK["pz"]
 
 
 def spk_gol(e, h, a):
@@ -3195,9 +3220,12 @@ AD_TAKMA = {"ts tabriz": "tractor s c", "hetten": "hottain ksa", "abo qair semad
 
 def mac_sutu(e, h, a, liste):
     """İddaa'nın canlı maçının ESPN'deki sayıları; adları benzemeyen ya da skoru tutmayan maçta None."""
-    ev, dep = (AD_TAKMA.get(x, x).replace(" utd", " united") for x in (u.ad_anahtari(e.get("hn") or ""), u.ad_anahtari(e.get("an") or "")))
-    ad_benzer(str(e.get("hn")), str(e.get("an")))
-    isaret = tuple(_AD_KOD[str(e.get(k))][1] for k in ("hn", "an"))
+    adlar_ = [str(e.get(k) or "") for k in ("hn", "an")]
+    if e.get("_yas"):  # 29.12: "AL Wasl U19 - AL Jazira (Uae)": yaş grubu bir takımın adında yazıyor, öbüründe yalnız ligin adında
+        adlar_ = [x if re.search(r"\bu ?\d\d\b", x, re.I) else f"{x} {e['_yas']}" for x in adlar_]
+    ev, dep = (AD_TAKMA.get(x, x).replace(" utd", " united") for x in map(u.ad_anahtari, adlar_))
+    ad_benzer(*adlar_)
+    isaret = tuple(_AD_KOD[x][1] for x in adlar_)
 
     sk = skor_oku(e.get("sc")) if e.get("sc") else None
     bas_ = time.time() - 60 * (sk[2] + (15 if sk[2] > 45 or sk[5] in (3, 4) else 0)) if sk else None
@@ -3918,7 +3946,10 @@ def dongu(durum, simdi, konu):
             except Exception as h_:
                 taze = {}
                 print(f"Göndermeden önce yeniden okunamadı: {type(h_).__name__}")
-        if spk_gol(e, h, a) or not hala_ayni(e, taze.get(kid), m, n, od):  # yeniden okunamadıysa da bir tur bekler
+        if spk_gol(e, h, a) or spk_son_bakis(e, h, a):
+            sayac["göndermeden önce SportScore'da gol ya da kapanan oran"] += 1
+            continue
+        if not hala_ayni(e, taze.get(kid), m, n, od):  # yeniden okunamadıysa da bir tur bekler
             sayac["gönderirken skor ya da oran değişmişti"] += 1
             continue  # kayda da girmez: o oran artık yok; hâlâ iyiyse bir dakika sonra yeniden çıkar
         dusuk_ = (kid, str(m.get("st")), str(m.get("sov")), str(n)) in dusuk_acik
@@ -4350,7 +4381,7 @@ def bacaklar_ayni(durum, c):
         t_ = {str(z.get("i")): z for z in canli_liste(durum.get("on", {}))}
     except Exception:
         return False
-    return all(hala_ayni(x[4], t_.get(str(x[4].get("i"))), x[5], x[6], x[2]) and not spk_gol(x[4], *skor_oku(x[4]["sc"])[:2]) for x in c)
+    return all(hala_ayni(x[4], t_.get(str(x[4].get("i"))), x[5], x[6], x[2]) and not spk_gol(x[4], *skor_oku(x[4]["sc"])[:2]) and not spk_son_bakis(x[4], *skor_oku(x[4]["sc"])[:2]) for x in c)
 
 
 SURPRIZ_GUNLUK = 3
