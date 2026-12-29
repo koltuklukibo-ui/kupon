@@ -3024,6 +3024,59 @@ def piyasa(e, h, a, taze=False):
     return v if v and time.time() - t_ <= 180 and v["sk"] == [h, a] else None
 
 
+IC_DEGER = 0.96   # İddaa'nın ana oranlarından türetilen ihtimal x oran, sessiz ölçüm bundan itibaren
+IC_SURE = 40      # fırsat en az bu kadar saniye sürmeli: 27-29.12'de 1.30'un üstündeki "değer"lerin hepsi golden 22-115 sn önceki eski orandı
+
+
+def celiski_olc(durum, canli, simdi):
+    """29.12 19.30 (kullanıcı: "canlıda sonuna kadar bak"): İddaa'nın kendi pazarları bazen birbirini tutmuyor. Ana oranları (1-0-2 ve alt/üst) bir ihtimal söylüyor,
+    aynı maçın başka bahsi geride kalıyor. Bizim hesabın gücü, şutu, kartı karışmaz; hepsi İddaa'nın kendi oranından çıkar. Yalnız SESSİZ ölçülür (durum["ic_sessiz"]):
+    22-29.12'de 0.92 ve üstünde 3.00 altı 21 maçta 9 tuttu (gereken 9.5), 40 sn süren dakikalık fırsatlarda 52'de 15 (gereken 14.7); sapma geniş, kanıt değil."""
+    an, bek, sessiz = time.time(), durum.setdefault("icbek", {}), durum.setdefault("ic_sessiz", [])
+    n_ = 0
+    for e in canli:
+        sk, kid = skor_oku(e.get("sc")), str(e.get("i"))
+        if not sk or not 18 <= sk[2] <= 85:
+            continue
+        h, a, dk = sk[0], sk[1], sk[2]
+        b = bek.get(kid)
+        if not b or b["sk"] != [h, a]:
+            b = bek[kid] = {"sk": [h, a], "t": an, "s": {}, "g": an}
+        b["g"] = an
+        if an - b["t"] < 120 or dk < 20 or abs(h - a) >= 4 or any(o_["canli"] == kid for o_ in sessiz):
+            continue
+        pz = iddaa_pz(e, h, a)
+        if not pz or spk_gol(e, h, a):
+            b["s"] = {}
+            continue
+        yeni = {}
+        for m in (e.get("m") or []) + ((e.get("_ek") or []) if an - _DETAY.get(kid, (0, None))[0] <= 30 else []):
+            st, sov = m.get("st"), m.get("sov")
+            if m.get("s") != 1 or m.get("t") != 4 or st == 4 or st == 14 and str(sov) == str(pz["ou"][0]):
+                continue
+            sec = [(str(y_.get("n")), y_.get("odd") or 0) for y_ in m.get("o") or []]
+            if len(sec) < 2 or min(od for _, od in sec) <= 1.01 or st == 129:
+                continue
+            for (n, od), q in zip(sec, adil([od for _, od in sec])):
+                if not 1.4 <= od < 12:
+                    continue
+                p = piyasa_ihtimali(pz, st, sov, n, dk, h, a)
+                if p is None or p * od < IC_DEGER or not 0.02 <= p - q <= FARK_UST:
+                    continue
+                k = f"{st}|{sov}|{n}"
+                yeni[k] = ilk = b["s"].get(k) or an
+                if an - ilk >= IC_SURE and not any(o_["canli"] == kid for o_ in sessiz):
+                    sessiz.append({"t": simdi.timestamp(), "canli": kid, "mpi": str(e.get("mpi") or ""), "mac": f"{e.get('hn')} - {e.get('an')}", "st": st, "sov": sov, "n": n,
+                                   "oran": od, "p": round(p, 4), "iddaa_p": round(q, 4), "dk": dk, "skor": [h, a], "sonuc": None, "sn": round(an - ilk)})
+                    n_ += 1
+                    print(f"{simdi:%H:%M} çelişki (sessiz ölçüm): {e.get('hn')} - {e.get('an')} dk {dk} {h}-{a}: {bahis_adi(st, sov, n, e.get('hn'), e.get('an'), h, a)} @ {od:.2f}; "
+                          f"İddaa'nın ana oranları %{100 * p:.0f}, bu bahsin oranı %{100 * q:.0f}")
+        b["s"] = yeni
+    for kid in [k for k, v in bek.items() if an - v["g"] > 3 * 3600]:
+        del bek[kid]
+    return n_
+
+
 def spk_istatistik(durum, e, h, a, dk):
     """Maçın sayıları, 2 dakikada bir (sayı yazmayan maçta 8 dakikada bir). Listede skoru aynı olan maç. durum["spk_lig"]: lig -> [oynanırken bakılan maç, şutu
     gelen]; biten maçta görünen sayı oynanırken geldiği anlamına gelmiyor (28.12'de bunu karıştırmıştık), bu kayıt ikisini ayırır.
@@ -4101,6 +4154,10 @@ def dongu(durum, simdi, konu):
               f"İddaa %{100 * ipi:.0f}, dönüş {100 * p * od:.0f}; "
               + ("telefona" if konu and gonder else "sessiz (oran ters yönde)" if engel(yrm) else "sessiz (düşük oran)" if od < 3.0 else "sessiz (aynı bahis zaten gönderildi)" if ayni else "sessiz (bildirim kapalı saat)")
               + f"; lehte: {' | '.join(yrm['arti']) or '-'}; aleyhte: {' | '.join(yrm['eksi']) or '-'}; {kadro_notu[:160]}")
+    try:
+        sayac["pazarları birbirini tutmayan maç (sessiz ölçüm)"] += celiski_olc(durum, canli, simdi)
+    except Exception as h_:
+        print(f"Çelişki ölçümü yapılamadı: {type(h_).__name__}: {str(h_)[:80]}")
     durum["_sayac"] = sayac
     durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF), ("hl", _HL), ("spk", _SPK)) if k_["gun"]}
     try:
@@ -4433,7 +4490,7 @@ def celisir(D, x, y_, h, a):
 
 def acik_bahisler(durum):
     """Sonuçlanmamış bütün canlı bahisler: tek öneriler ve sürpriz kuponların bacakları."""
-    return [o for o in durum.get("oneriler", []) + durum.get("pz_sessiz", []) if o.get("sonuc") is None] + [
+    return [o for o in durum.get("oneriler", []) + durum.get("pz_sessiz", []) + durum.get("ic_sessiz", []) if o.get("sonuc") is None] + [
         b for k in durum.get("surpriz", []) + durum.get("beslik", []) for b in k["b"] if b.get("sonuc") is None]
 
 
@@ -4851,6 +4908,7 @@ def main():
         durum["oneriler"] = [o for o in durum.get("oneriler", []) if o["t"] >= (sinir if o.get("sonuc") is None else
                                                                                 simdi.timestamp() - 400 * 86400)]
         durum["pz_sessiz"] = [o for o in durum.get("pz_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
+        durum["ic_sessiz"] = [o for o in durum.get("ic_sessiz", []) if o["t"] >= (sinir if o.get("sonuc") is None else simdi.timestamp() - 120 * 86400)]
         durum["kadro_g"] = {a_: v for a_, v in durum.get("kadro_g", {}).items() if v and v[-1][2] >= simdi.timestamp() - 120 * 86400}
         durum["surpriz"] = [k for k in durum.get("surpriz", []) if k["t"] >= simdi.timestamp() - 400 * 86400]
         durum["beslik"] = [k for k in durum.get("beslik", []) if k["t"] >= simdi.timestamp() - 400 * 86400]
