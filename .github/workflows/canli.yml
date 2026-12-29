@@ -48,6 +48,13 @@ jobs:
             echo "Birikmiş kayıt var ama yüklenemedi (son çalışma: $son). Geçmiş silinmesin diye bu tur atlanıyor."; exit 1
           fi
           echo "Kayıt yok: ilk kurulum"
+      - name: Takım dosyalarını al   # yalnız okunur: bildirimdeki takım yorumu
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponTakim
+          key: takim-veri-yok
+          restore-keys: takim-veri-
       - name: Canlı maçları izle
         env:
           NTFY_KONU: ${{ secrets.NTFY_KONU }}

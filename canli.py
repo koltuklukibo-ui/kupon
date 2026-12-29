@@ -2775,7 +2775,7 @@ def spk_liste():
                 try:
                     v.append({"id": str(x["url"]).strip("/").split("/")[-1], "ham": ham, "ad": [u.ad_anahtari(str(x.get(y_) or "")) for y_ in ("home", "away")],
                               "skor": [int(x["home_score"]), int(x["away_score"])], "bas": datetime.fromisoformat(str(x.get("time")).replace("Z", "+00:00")).timestamp(),
-                              "lig": f"{x.get('country')} {x.get('competition')}"})
+                              "lig": f"{x.get('country')} {x.get('competition')}", "slug": [x.get("home_slug"), x.get("away_slug")], "cs": x.get("competition_slug")})
                 except (KeyError, TypeError, ValueError):
                     continue
         _SPK.update(v=v, ok=time.time())
@@ -3122,6 +3122,10 @@ def spk_istatistik(durum, e, h, a, dk):
     if not x:
         return None
     e["_spk"] = x["id"]
+    if x.get("cs") and x["id"] not in _SPK.setdefault("sgor", set()):  # takım dosyaları (takim.py) en çok oynadığımız ligden başlasın, yeni ligi kendi öğrensin
+        _SPK["sgor"].add(x["id"])
+        y_ = durum.setdefault("spk_slug", {}).setdefault(x["cs"], [0, 0])
+        y_[0], y_[1] = y_[0] + 1, round(time.time())
     t_, v = _SPK["ist"].get(x["id"], (0, None))
     if time.time() - t_ >= ((140 if _SPK["n"] < 5500 else 240) if v or not t_ else 480) + 20:  # olağan okuma spk_topla'da; burası onun yetişemediği maç
         if not spk_ayrinti(x["id"]):
@@ -3129,6 +3133,18 @@ def spk_istatistik(durum, e, h, a, dk):
         v = _SPK["ist"][x["id"]][1]
     spk_karne(durum, e, dk)
     return v
+
+
+_TAKIM = {"t": 0.0, "D": None}
+
+
+def takim_notu(e, h, a):
+    """İki takımın dosyasını birbirine bağlayan kısa yorum (takim.py; geçen sezon ve bu sezon). Kararı etkilemez, bildirimde okunur. Dosya yoksa boş."""
+    import takim
+    if _TAKIM["D"] is None or time.time() - _TAKIM["t"] > 6 * 3600:
+        _TAKIM.update(t=time.time(), D=takim.oku())
+    x = mac_sutu(e, h, a, spk_liste()) if _TAKIM["D"] else None
+    return takim.bildirim_satiri(_TAKIM["D"], *x["slug"]) if x and all(x.get("slug") or [None]) else ""
 
 
 def kaynak(ad, f, *a):
@@ -4151,6 +4167,9 @@ def dongu(durum, simdi, konu):
                          else "Kadro: ilk 11'ler açıklandı, oyuncu değerleri bilinmiyor." if kd_ else kadro_notu)
         if profil_notu:
             metin += "\nMaç defterimiz: " + profil_notu + "."
+        tk_ = kaynak("Takım dosyası", takim_notu, e, h, a)
+        if tk_:
+            metin += "\n" + tk_
         notlar = icgoruler(kid)
         if notlar:
             metin += "\nVeri notu: " + notlar[0]

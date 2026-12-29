@@ -72,6 +72,13 @@ jobs:
           path: ~/KuponPitchTablo
           key: pitch-tablo-yok
           restore-keys: pitch-tablo-
+      - name: Takım dosyalarını al   # yalnız okunur: iki sezonun takım özellikleri
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponTakim
+          key: takim-veri-yok
+          restore-keys: takim-veri-
       - name: Kuponu hazırla
         env:
           SIFRE: ${{ secrets.SIFRE }}

@@ -1,0 +1,52 @@
+name: Takım dosyaları
+on:
+  schedule:
+    - cron: "17 2 * * *"   # Türkiye saatiyle 05:17
+    - cron: "43 6 * * *"   # ilki atlanırsa; aynı gün ikinci kez boşuna sormaz, kalan işi sürdürür
+  workflow_dispatch:
+    inputs:
+      sinir:
+        description: Bu çalışmada en çok istek
+        default: "2600"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: takim
+jobs:
+  topla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Takım dosyalarını geri yükle
+        id: eski
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponTakim
+          key: takim-veri-${{ github.run_id }}
+          restore-keys: takim-veri-
+      - name: Eski kayıt gelmediyse dur   # boş kayıt eskisinin üstüne geçmesin
+        if: steps.eski.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow takim.yml --status success --limit 5 --json databaseId --jq length)
+          if [ "$n" != "0" ]; then echo "Eski takım dosyaları yüklenemedi, yeniden denenecek"; exit 1; fi
+          echo "İlk çalışma: takım dosyaları şimdi başlıyor"
+      - name: Canlı kaydını al   # yalnız okunur: hangi liglerde çok oynuyoruz
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/KuponCanli
+          key: canli-veri-yok
+          restore-keys: canli-veri-
+      - name: Takımları topla
+        env:
+          TAKIM_SINIR: ${{ inputs.sinir }}
+        run: python3 takim.py
+      - name: Takım dosyalarını sakla
+        uses: actions/cache/save@v4
+        with:
+          path: ~/KuponTakim
+          key: takim-veri-${{ github.run_id }}-${{ github.run_attempt }}

@@ -9256,7 +9256,7 @@ KENDI_BETIK = """
 
 SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("canli", "Canlı"), ("hareket", "Oran hareketleri"), ("tahmin", "Tüm tahminler"),
             ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
-            ("hakem", "Hakemler"), ("puan", "Puan durumu"))
+            ("takim", "Takımlar"), ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
 SEKME_BETIK = """
 var SECLIG='';
@@ -12759,6 +12759,18 @@ def bakis_html(d, gun):
              f"<ul class='ms-liste'>{''.join(satir)}</ul></details>" if v else "")
             + (f"<details><summary><b>Yeni izlenen bahislerin karnesi</b></summary><ul>{tur}</ul>" + sinir_ + "<p><small>Maç başına ilk uygun an sayılır. Orta oran kuralları (1.40-2.99) görmedikleri maçlarla sınanır: her maça yalnız ondan önceki maçlardan seçilen sınır uygulanır. 15 maçtan sonra "
                "zarar eden kural telefona kapanır, düzelirse yeniden açılır. Öbürleri 30 maçtan sonra kaydı yeterliyse kendiliğinden açılır.</small></p></details>" if tur else ""))
+
+
+def takim_sekmesi(simdi):
+    """Kullanıcı isteği (29.12): her takımın geçen sezon ve bu sezonki özellikleri. Toplayan ve yorumlayan takim.py yalnız yayındaki sayfada var."""
+    try:
+        import takim
+        return takim.sayfa(takim.oku(), simdi, TR)
+    except ImportError:
+        return "<section><h2>Takım dosyaları</h2><p>Bu bölüm telefondaki sayfada var; bilgisayardaki uygulamada yok.</p></section>"
+    except Exception as h:  # bu sekme yüzünden sayfa düşmesin
+        print(f"Takım dosyaları gösterilemedi: {type(h).__name__}: {str(h)[:120]}")
+        return "<section><h2>Takım dosyaları</h2><p>Dosyalar şu an okunamadı, sonraki yenilemede düzelir.</p></section>"
 
 
 def canli_html(simdi):
@@ -20487,7 +20499,7 @@ def calistir(a):
     gecmis_html += ("<details><summary><b>Görüşlerimin karnesi</b></summary>"
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
     icerik = {"kupon": govde, "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
-              "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
+              "takim": takim_sekmesi(simdi), "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
               "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
     menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
@@ -20563,7 +20575,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612291921"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612291930"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
