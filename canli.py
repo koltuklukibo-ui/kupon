@@ -4769,6 +4769,54 @@ def yeni_surum_var():
         return False
 
 
+def sonuc_bildir(durum, simdi, konu):
+    """Kullanıcı isteği (29.12 20.57): telefona giden her canlı önerinin sonucu maç bitince yazılır, tutan da yatan da. "sb": bildirilen sonuç; sonradan
+    düzelirse düzeltme gider. İlk çalıştırmada eskiler sessizce işaretlenir. Aynı turda bitenler sekme başına tek mesajda toplanır."""
+    kup = [(ad_, k) for ad_, b_ in (("Canlı 5'lik", "beslik"), ("Canlı sürpriz", "surpriz")) for k in durum.get(b_, []) if k.get("dayanak", True)]
+    hepsi = [(None, o) for o in durum.get("oneriler", []) if o.get("bildirildi")] + kup
+    if not durum.get("sonuc_bil"):
+        for _, o in hepsi:
+            if o.get("sonuc") in (True, False):
+                o["sb"] = o["sonuc"]
+        durum["sonuc_bil"] = simdi.timestamp()
+        return 0
+    if not konu:
+        return 0
+    yeni = [(ad_, o) for ad_, o in hepsi if o.get("sonuc") in (True, False) and o.get("sb") is not o["sonuc"] and o["t"] >= simdi.timestamp() - 30 * 3600]
+    n = 0
+    for dusuk in (True, False):
+        v = [(ad_, o) for ad_, o in yeni if (o["oran"] < 3.0) == dusuk]
+        if not v:
+            continue
+
+        def satir(ad_, o):
+            duz = "Düzeltme: " if "sb" in o else ""
+            if ad_:
+                return f"{duz}{'✅ tuttu' if o['sonuc'] else '❌ yattı'}: {ad_}, oran {o['oran']:.2f}\n" + "\n".join(
+                    f"  {({True: '✅', False: '❌'}).get(b.get('sonuc'), '⏳')} {b['mac']}: {b['ad']} · {b['oran']:.2f}" for b in o["b"])
+            sk = f", maç {o['son_skor'][0]}-{o['son_skor'][1]} bitti" if o.get("son_skor") else ""
+            return f"{duz}{'✅ tuttu' if o['sonuc'] else '❌ yattı'}: {o['mac']}\n  {o['ad']} · {o['oran']:.2f} ({o['dk']}. dakikada {o['skor'][0]}-{o['skor'][1]} iken{sk})"
+        gun = f"{simdi:%Y-%m-%d}"
+        bg = [o for _, o in hepsi if o.get("gun") == gun and (o["oran"] < 3.0) == dusuk and o.get("sonuc") in (True, False)]
+        metin = "\n".join(satir(*x) for x in v[:12]) + (f"\n… ve {len(v) - 12} öneri daha (sayfada)" if len(v) > 12 else "")
+        if bg:
+            metin += (f"\n\nBugün bu sekmede: {len(bg)} sonuç, {sum(o['sonuc'] for o in bg)} tuttu; her birine 100 TL konsa ortalama "
+                      f"{100 * sum(o['oran'] * o['sonuc'] for o in bg) / len(bg):.0f} TL dönerdi.")
+        o = v[0][1]
+        baslik = (f"{'Tuttu ✅' if o['sonuc'] else 'Yattı ❌'} {o['oran']:.2f} · {v[0][0] or o['mac']}" if len(v) == 1
+                  else f"Sonuçlar: {len(v)} öneri, {sum(x['sonuc'] for _, x in v)} tuttu")
+        try:
+            u.bildirim_gonder(dusuk_konu(konu) if dusuk else konu, baslik, metin, min(3, oncelik(simdi)), "checkered_flag")
+        except Exception as h_:
+            print(f"Sonuç bildirimi gönderilemedi: {type(h_).__name__}")
+            continue  # işaretlenmez, sonraki turda yeniden denenir
+        for _, o in v:
+            o["sb"] = o["sonuc"]
+        n += len(v)
+        print(f"{simdi:%H:%M} sonuç bildirimi ({'düşük' if dusuk else 'yüksek'}): {len(v)} öneri, {sum(x['sonuc'] for _, x in v)} tuttu")
+    return n
+
+
 def gunluk_ozet(durum, simdi, konu):
     """Kullanıcı isteği (23.12): gün boyu bildirim yerine gece tek özet; düşük oranlılar özette yok. 01.15'ten sonra (sonuçlanmayan
     kaldıysa en geç 02.45'te) bir önceki günün yüksek oranlı önerileri, canlı 5'likleri ve sürprizleri sonuçlarıyla."""
@@ -4899,6 +4947,10 @@ def main():
                 guven_ogren(durum)
                 durum["turler"], durum["kk"] = tur_ogren(durum), kk_ozet(durum)
                 son_sonuc = time.time()
+                try:
+                    sonuc_bildir(durum, simdi, ozet_konu)
+                except Exception as h:  # sonuç yazısı yüzünden tur düşmesin
+                    print(f"{simdi:%H:%M} sonuç bildirimi yapılamadı: {type(h).__name__}: {str(h)[:80]}")
                 gunluk_ozet(durum, simdi, ozet_konu)
         except Exception as h:
             print(f"{simdi:%H:%M} tur hatası: {type(h).__name__}: {str(h)[:120]}")
