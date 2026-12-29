@@ -802,8 +802,16 @@ def main():
                 kaydet(durum)
             if saglam.sonuclandir(durum, u, simdi):
                 kaydet(durum)
+            if not any(v_["bas"] > simdi.timestamp() for v_ in durum.get("saglam", {}).values()):  # liste boşsa gece de bir kez, akşamki tahtayla (yeni istek harcanmaz)
+                t_ = json.loads((KLASOR / "pinn_tahta.json").read_text(encoding="utf-8"))
+                z_ = u._pinn_zaman(t_.get("generated_at"))
+                if z_ and simdi - z_ < timedelta(hours=14):
+                    gel_ = [e for e in u.iddaa_bulteni(None) if (e.get("d") or 0) > simdi.timestamp() + 300]
+                    es_, _ = esle(gel_, [e for e in t_.get("events") or [] if isinstance(e, dict) and e.get("event_type", "prematch") == "prematch"], simdi)
+                    saglam_isle(durum, es_, {e.get("i"): e for e in gel_}, simdi)
+                    kaydet(durum)
         except Exception as h:
-            print(f"Gece sonuçlandırması yapılamadı: {type(h).__name__}: {h}")
+            print(f"Gece işi yapılamadı: {type(h).__name__}: {h}")
         return
     try:
         durum = json.loads((KLASOR / "nobet_durum.json").read_text(encoding="utf-8"))
