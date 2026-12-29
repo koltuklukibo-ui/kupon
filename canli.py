@@ -4320,6 +4320,9 @@ def dongu(durum, simdi, konu):
             sayac["aynı bahis zaten açık"] += 1  # 29.12: RC Arbaa'da "iki takım da gol atar" 0-0'da 2.78'den, 1-0'da 2.77'den iki kez gitti
             continue
         kural_ = orta_acik.get((kid, str(m.get("st")), str(m.get("sov")), str(n))) or ("düşük oran" if (kid, str(m.get("st")), str(m.get("sov")), str(n)) in dusuk_acik else "yüksek oran" if od >= 3.0 else "normal")
+        if kural_ == TABLO_AD and any(str(o_.get("canli")) == kid and o_.get("kural") == TABLO_AD and list(o_.get("skor") or []) == [h, a] for o_ in durum.get("oneriler", [])):
+            sayac["bu skorda yeni seçicinin önerisi zaten gitti"] += 1  # 30.12 00.12: Benfica - Sporting'de aynı turda iki öneri birden gitti
+            continue
         fren_ = 0.8 if kural_ == TABLO_AD else 0.4  # yeni seçici maç başına en çok iki öneri verir; 28.12 akşamının oynatmasında 12'lik fren iyi önerileri de kesti
         if konu and sum(1 for o_ in durum.get("oneriler", []) if o_.get("bildirildi") and o_.get("kural") == kural_ and simdi.timestamp() - o_["t"] < 3600) >= max(FREN, round(fren_ * len(canli))):
             sayac["fren: bu kuraldan bir saatte çok öneri"] += 1
