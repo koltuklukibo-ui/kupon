@@ -925,6 +925,8 @@ def gercek_ilk(skor, son, gorulen):
 def sonuclandir(o, h, a, ilk):
     """Önerinin sonucu: son skor (h, a) ve öneriden sonraki ilk golü atan (ilk: '1', '2' ya da None)."""
     st, sov, n = o["st"], o.get("sov"), str(o["n"])
+    if st == 34 and n == "Olmaz" and h >= o["skor"][0] and a >= o["skor"][1]:
+        return (h, a) == tuple(o["skor"])  # 29.12: ilk golü kimin attığı bilinmeyince bu bahis de sonuçsuz kalıyordu; gol olduysa yatmıştır
     if st == 34:
         ilk = gercek_ilk(o["skor"], (h, a), ilk)
         return None if ilk == "?" else {"Olmaz": ilk is None, "1": ilk == "1", "2": ilk == "2"}.get(n)
@@ -1324,7 +1326,13 @@ def hala_ayni(e, y_, m, n, od):
         if z.get("st") == m.get("st") and str(z.get("sov")) == str(m.get("sov")) and z.get("t") == m.get("t"):
             o_ = next((q.get("odd") or 0 for q in z.get("o") or [] if str(q.get("n")) == str(n)), 0)
             return z.get("s") == 1 and 0.97 * od <= o_ <= 1.15 * od
-    return True  # bahis yalnız maç sayfasında (kısa listede yok): skor ve maç sonucu oranı yerinde
+    # bahis kısa listede yok, yalnız maç sayfasında: oranı oradan yeniden okunur (29.12'ye dek bakılmadan gidiyordu)
+    try:
+        d_ = al(f"{SITE}/event/{e.get('i')}").get("data") or {}
+    except Exception:
+        return False
+    return any(z.get("st") == m.get("st") and str(z.get("sov")) == str(m.get("sov")) and z.get("t") == m.get("t") and z.get("s") == 1
+               and any(str(q.get("n")) == str(n) and 0.97 * od <= (q.get("odd") or 0) <= 1.15 * od for q in z.get("o") or []) for z in d_.get("m") or [])
 
 
 SICRAMA = 1.25
@@ -2047,9 +2055,10 @@ def espn_canli(simdi):
 
 # 27.12 (kullanıcı: "şut verisini bulup bulamayacağına bak"): ikinci kaynak, BSD (sports.bzzoiro.com, futbolu ücretsiz, günde 7.500 istek). ESPN'de
 # olmayan ligleri de veriyor: Fas, Tunus, Nijerya, Portekiz 3. Lig, İtalya Serie C, İngiltere Ulusal Lig... Anahtar BSD_ANAHTAR gizli değerinde; yoksa atlanır.
+ESKI_SAYI = 480  # saniye: kaynak bu kadardır okunamıyorsa eldeki sayı şimdikiymiş gibi kullanılmaz (29.12 okumasında bulundu: BSD ve PitchAPI'de süresizdi)
 BSD = "https://sports.bzzoiro.com/api/v2"
 BSD_GUNLUK = 6500
-_BSD = {"t": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": ""}
+_BSD = {"t": 0.0, "v": [], "ist": {}, "ok": {}, "gun": "", "n": 0, "hata": ""}
 
 
 def bsd_al(yol):
@@ -2112,10 +2121,12 @@ def bsd_istatistik(x):
                 if o_:  # en az bir kart yazılmışsa bu ligde kart veriyor demektir
                     say_ = lambda ev, kir: sum(1 for z in o_ if bool(z.get("is_home")) == ev and (str(z.get("card_type")) != "yellow") == kir)
                     kart = [say_(True, False), say_(False, False), say_(True, True), say_(False, True)]
+            _BSD["ok"][x["id"]] = time.time()
             v = {"sut": sut if sut and sum(sut) else None, "isabet": sayi_("shots_on_target"), "korner": sayi_("corner_kicks"),
                  "top": sayi_("ball_possession"), "kart": kart, "atak": sayi_("dangerous_attack"), "kaynak": "BSD"} if s_ else None
         except Exception:
-            pass
+            if time.time() - _BSD["ok"].get(x["id"], 0) > ESKI_SAYI:
+                v = None
         _BSD["ist"][x["id"]] = (time.time(), v)
     return {**v, "ad": x["ad"], "skor": x["skor"]} if v and (v["sut"] or v["kart"] or v["atak"]) else None
 
@@ -2124,7 +2135,7 @@ def bsd_istatistik(x):
 # ücretsiz hak günde 15.000, geçmiş toplayan pitch.yml 13.800'ünü kullanabiliyor). Listesi varsayılan olarak yalnız biten maçları verir: status=all gerekir.
 PITCH = "https://api.pitchapi.dev/v1"
 PITCH_GUNLUK = 1100
-_PITCH = {"t": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": ""}
+_PITCH = {"t": 0.0, "v": [], "ist": {}, "ok": {}, "gun": "", "n": 0, "hata": ""}
 PITCH_AD = {"totalshots": "sut", "shotsontarget": "isabet", "corners": "korner", "cornerkicks": "korner", "ballpossession": "top", "ballpossesion": "top",
             "yellowcards": "sari", "redcards": "kirmizi", "expectedgoals": "xg", "expectedgoalsxg": "xg"}
 
@@ -2195,7 +2206,10 @@ def pitch_istatistik(e, h, a, dk, simdi):
     if time.time() - t_ >= 170:
         try:
             v = pitch_sayilar(pitch_al(f"/matches/{x['id']}/live"))
+            _PITCH["ok"][x["id"]] = time.time()
         except Exception as h_:
+            if time.time() - _PITCH["ok"].get(x["id"], 0) > ESKI_SAYI:
+                v = None
             if _PITCH["hata"] != type(h_).__name__:
                 _PITCH["hata"] = type(h_).__name__
                 print(f"PitchAPI canlı özeti okunamadı: {type(h_).__name__}: {str(h_)[:80]}")
@@ -2686,7 +2700,10 @@ def piyasa_firsati(durum, e, anahtar, st, sov, n, od, ipi, dk, h, a, an):
         q = piyasa_ihtimali(pz, st, sov, n, dk, h, a)
         return q if q is not None and q * od >= PIYASA_ESIK and 0.02 <= q - ipi <= FARK_UST else None
     bek = durum.setdefault("pzbek", {})
-    if bak(piyasa(e, h, a)) is None:
+    pz = piyasa(e, h, a)
+    if not pz:
+        return None  # yabancı oran 3 dakikadan eski ya da skoru farklı: sayaç silinmez, yenisi beklenir
+    if bak(pz) is None:
         bek.pop(anahtar, None)
         return None
     no = e["_spk"]
@@ -2761,6 +2778,16 @@ def spk_istatistik(durum, e, h, a, dk):
         v = _SPK["ist"][x["id"]][1]
     spk_karne(durum, e, dk)
     return v
+
+
+def kaynak(ad, f, *a):
+    """Bir veri kaynağındaki beklenmedik yanıt o maçı verisiz bırakır, bütün turu düşürmez. Aynı hata bir kez yazılır."""
+    try:
+        return f(*a)
+    except Exception as h_:
+        if turlar_yaz(None, f"kaynak|{ad}|{type(h_).__name__}"):
+            print(f"{ad} yanıtı işlenemedi: {type(h_).__name__}: {str(h_)[:120]}")
+        return None
 
 
 def spk_karne(durum, e, dk):
@@ -2897,7 +2924,7 @@ def hl_istatistik(durum, e, h, a, dk, simdi):
             hl_hata(h_, "istatistiği")
             v = None
         _HL["ist"][x["id"]] = (time.time(), v)
-    return v if time.time() - _HL["ist"][x["id"]][0] < 420 else None
+    return v if time.time() - _HL["ist"].get(x["id"], (0,))[0] < 420 else None  # hak bittiyse ilk kez sorulan maçın kaydı yoktur (29.12: KeyError bütün turu düşürürdü)
 
 
 def af_sor(kid, dusuk=False):
@@ -3226,20 +3253,20 @@ def dongu(durum, simdi, konu):
         ist_ = mac_sutu(e, h, a, espn_)
         ek_ = atak_ = None  # ek_: şutu olmayan ama kartı ya da atağı bilinen maç
         if not ist_ and 5 <= dk <= 88:
-            pt_ = pitch_istatistik(e, h, a, dk, simdi)
+            pt_ = kaynak("PitchAPI", pitch_istatistik, e, h, a, dk, simdi)
             if pt_:
                 ist_ = {**pt_, **{k_: pt_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": pt_["kart"] or [0, 0, 0, 0]}
                 ek_ = None if pt_["kart"] else pt_  # kartı bilinmiyorsa sıfır sayılmasın
                 sayac["şutu PitchAPI'den"] += 1
         if not ist_ and 5 <= dk <= 88:
-            ss_ = sst_istatistik(e, h, a)
+            ss_ = kaynak("SStats", sst_istatistik, e, h, a)
             if ss_:
                 ist_ = {**ss_, **{k_: ss_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": ss_["kart"] or [0, 0, 0, 0]}
                 ek_, atak_ = None if ss_["kart"] else ss_, ss_["atak"]
                 sayac["şutu SStats'tan"] += 1
         if not ist_ and 5 <= dk <= 88:
             x_ = mac_sutu(e, h, a, bsd_canli())
-            ek_ = bsd_istatistik(x_) if x_ and "id" in x_ else None
+            ek_ = kaynak("BSD", bsd_istatistik, x_) if x_ and "id" in x_ else None
             if ek_:
                 atak_ = ek_["atak"]
                 if ek_["sut"]:
@@ -3247,7 +3274,7 @@ def dongu(durum, simdi, konu):
                 sayac["şutu BSD'den"] += bool(ist_)
                 sayac["atağı BSD'den"] += bool(atak_)
         if not ist_ and 5 <= dk <= 88:
-            sp_ = spk_istatistik(durum, e, h, a, dk)
+            sp_ = kaynak("SportScore", spk_istatistik, durum, e, h, a, dk)
             if sp_ and sp_["sut"]:
                 kart_ = (ek_ or {}).get("kart") or sp_["kart"]
                 ist_ = {**sp_, **{k_: sp_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": kart_ or [0, 0, 0, 0]}
@@ -3256,13 +3283,13 @@ def dongu(durum, simdi, konu):
             elif sp_ and (sp_["atak"] or sp_["kart"]):
                 ek_, atak_ = ek_ if (ek_ or {}).get("kart") else sp_, atak_ or sp_["atak"]
         if not ist_ and kid in _AF["iste"] and time.time() - _AF["iste"][kid][1] < 900:
-            hl_ = hl_istatistik(durum, e, h, a, dk, simdi)
+            hl_ = kaynak("Highlightly", hl_istatistik, durum, e, h, a, dk, simdi)
             if hl_:
                 ist_ = {**hl_, **{k_: hl_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": hl_["kart"] or (ek_ or {}).get("kart") or [0, 0, 0, 0]}
                 ek_ = ek_ or (None if hl_["kart"] else hl_)
                 sayac["şutu Highlightly'den"] += 1
         if not ist_ and kid in _AF["iste"] and time.time() - _AF["iste"][kid][1] < 900:
-            af_ = af_istatistik(durum, e, h, a)
+            af_ = kaynak("API-Football", af_istatistik, durum, e, h, a)
             if af_:
                 ist_ = {**af_, **{k_: af_[k_] or [0, 0] for k_ in ("isabet", "korner", "top")}, "kart": af_["kart"] or (ek_ or {}).get("kart") or [0, 0, 0, 0]}
                 ek_ = ek_ or (None if af_["kart"] else af_)
@@ -3292,6 +3319,8 @@ def dongu(durum, simdi, konu):
         except Exception as h_:
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         kart_dis = (ek_ or ist_ or {}).get("kart")  # ek_ kartı bilmiyorsa None: sıfır sayılmaz
+        if not kart_dis and time.time() - _SPK["ist"].get(e.get("_spk"), (0,))[0] < ESKI_SAYI:
+            kart_dis = (_SPK["ist"][e["_spk"]][1] or {}).get("kart")  # 29.12: şutu başka kaynaktan gelen maçta kartı SportScore biliyor olabilir
         kart_espn = kart_dis and any("rc" not in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
         if kart_espn:
             kh, ka = kart_dis[2:]
@@ -3682,7 +3711,7 @@ def dongu(durum, simdi, konu):
             except Exception as h_:
                 taze = {}
                 print(f"Göndermeden önce yeniden okunamadı: {type(h_).__name__}")
-        if spk_gol(e, h, a) or taze and not hala_ayni(e, taze.get(kid), m, n, od):
+        if spk_gol(e, h, a) or not hala_ayni(e, taze.get(kid), m, n, od):  # yeniden okunamadıysa da bir tur bekler
             sayac["gönderirken skor ya da oran değişmişti"] += 1
             continue  # kayda da girmez: o oran artık yok; hâlâ iyiyse bir dakika sonra yeniden çıkar
         dusuk_ = (kid, str(m.get("st")), str(m.get("sov")), str(n)) in dusuk_acik
@@ -3768,11 +3797,11 @@ def dongu(durum, simdi, konu):
     durum["_sayac"] = sayac
     durum["hak"] = {ad_: {"gun": k_["gun"], "n": k_["n"]} for ad_, k_ in (("bsd", _BSD), ("pitch", _PITCH), ("af", _AF), ("hl", _HL), ("spk", _SPK)) if k_["gun"]}
     try:
-        canli_surpriz(durum, aday100, simdi, konu)
+        canli_surpriz(durum, [x for x in aday100 if not piyasa_tersi(x)], simdi, konu)
     except Exception as h_:
         print(f"Canlı sürpriz kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
     try:
-        canli_beslik(durum, aday5, simdi, konu)
+        canli_beslik(durum, [x for x in aday5 if not piyasa_tersi(x)], simdi, konu)
     except Exception as h_:
         print(f"Canlı 5'lik kurulamadı: {type(h_).__name__}: {str(h_)[:80]}")
     return len(canli)
@@ -4098,12 +4127,19 @@ def acik_bahisler(durum):
         b for k in durum.get("surpriz", []) + durum.get("beslik", []) for b in k["b"] if b.get("sonuc") is None]
 
 
+def piyasa_tersi(x):
+    """Kupon bacağı adayı: yabancı şirketler bahse İddaa'dan da az ihtimal veriyor mu (tek öneride eleme sebebi; 29.12'ye dek kuponda bakılmıyordu)."""
+    _, _, _, ipi, e, m, n, (h, a, dk) = x
+    q = piyasa_ihtimali(piyasa(e, h, a), m.get("st"), m.get("sov"), n, dk, h, a)
+    return q is not None and q < ipi - 0.02
+
+
 def bacaklar_ayni(durum, c):
-    """Canlı kupon gönderilmeden hemen önce bütün bacakların skoru ve oranı yeniden okunur; okunamazsa engellemez."""
+    """Canlı kupon gönderilmeden hemen önce bütün bacakların skoru ve oranı yeniden okunur; okunamazsa kupon bir tur bekler."""
     try:
         t_ = {str(z.get("i")): z for z in canli_liste(durum.get("on", {}))}
     except Exception:
-        return True
+        return False
     return all(hala_ayni(x[4], t_.get(str(x[4].get("i"))), x[5], x[6], x[2]) and not spk_gol(x[4], *skor_oku(x[4]["sc"])[:2]) for x in c)
 
 
@@ -4226,11 +4262,11 @@ def canli_beslik(durum, aday, simdi, konu, alt=4.5, ust=8.0):
         b["arti"], b["eksi"] = yr(x)["arti"][:2], yr(x)["eksi"][:1]
     liste.append({"t": an, "gun": gun, "oran": round(o, 2), "p": round(p, 4), "iddaa_p": round(ip, 4), "b": bacak, "sonuc": None,
                   "dayanak": dayanak})
-    biten = [k for k in liste if k.get("sonuc") in (True, False)]
+    biten = [k for k in liste if k.get("sonuc") in (True, False) and k.get("dayanak", True)]
     metin = "\n".join(f"• {b['mac']} (dk {b['dk']}, {b['skor'][0]}-{b['skor'][1]}): {b['ad']} · {b['oran']:.2f}"
                       + "".join(f"\n   ✔ {bas_buyuk(y)}" for y in b["arti"]) + "".join(f"\n   ✖ {bas_buyuk(y)}" for y in b["eksi"]) for b in bacak) + (
         f"\nToplam oran {o:.2f}. Hesabıma göre tutma %{100 * p:.0f}, İddaa'ya göre %{100 * ip:.0f}."
-        + (f"\nŞimdiye dek {len(biten)} canlı 5'likten {sum(k['sonuc'] is True for k in biten)} tuttu." if biten else "")
+        + (f"\nŞimdiye dek telefona giden {len(biten)} canlı 5'likten {sum(k['sonuc'] is True for k in biten)} tuttu." if biten else "")
         + "\n" + gercek_olcum(durum))
     if konu and dayanak:
         try:
@@ -4383,7 +4419,7 @@ def gunluk_ozet(durum, simdi, konu):
         return False
     # yalnız telefona gidenler: 27.12 özeti gönderilmeyen üç öneriyi de saymıştı (13 öneri 2 tuttu yazdı; giden 10, tutan 1)
     yk = [o for o in durum.get("oneriler", []) if o.get("gun") == gun and o["oran"] >= 3.0 and o.get("bildirildi")]
-    kup = {a_: [k for k in durum.get(b_, []) if k.get("gun") == gun] for a_, b_ in (("Canlı 5'lik", "beslik"), ("Canlı sürpriz", "surpriz"))}
+    kup = {a_: [k for k in durum.get(b_, []) if k.get("gun") == gun and k.get("dayanak", True)] for a_, b_ in (("Canlı 5'lik", "beslik"), ("Canlı sürpriz", "surpriz"))}
     if any(x.get("sonuc") is None for x in yk + kup["Canlı 5'lik"] + kup["Canlı sürpriz"]) and (simdi.hour, simdi.minute) < (2, 45):
         return False
     if not yk and not any(kup.values()):
