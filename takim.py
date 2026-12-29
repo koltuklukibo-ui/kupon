@@ -418,7 +418,7 @@ def yorum(D, ev, dep, tarih=None):
         elif E[4] <= 0.8 * lo[0] and K[5] <= 0.8 * lo[0]:
             c_.append(f"{A['ad']} evinde az atıyor, {B['ad']} dışarıda az yiyor: ev sahibinin golü zor.")
         if K[4] >= 1.25 * lo[1] and E[5] >= 1.25 * lo[1]:
-            c_.append(f"{B['ad']} deplasmanda iyi atıyor, {A['ad']} evinde çok yiyor: konuk gol bulabilir.")
+            c_.append(f"Lig ortalamasına göre {B['ad']} deplasmanda iyi atıyor, {A['ad']} evinde çok yiyor: konuk gol bulabilir.")
         elif K[4] <= 0.75 * lo[1] and E[5] <= 0.8 * lo[1]:
             c_.append(f"{B['ad']} dışarıda az atıyor, {A['ad']} evinde az yiyor: konuğun golü zor.")
     for X in (A, B):
@@ -496,7 +496,7 @@ def sayfa(D, simdi, tr):
             z = datetime.fromtimestamp(t, tr)
             ic.append(f"<details><summary>{z:%H:%M}{'' if format(z, '%d.%m') == bugun else ' yarın'} · {ad(a)} - {ad(b)}</summary><div class='karne'><p><b>Görüşüm:</b> {e(y['gorus'])}</p><p><small><b>Karşı görüş:</b> {e(y['karsi'])}.</small></p>"
                       + "".join(f"<p>{e(c)}</p>" for c in y["cumle"]) + "</div></details>")
-        top.append(f"<h3>{e(D['lig'][s].get('ad') or s)}</h3>" + "".join(ic))
+        top.append(f"<p><b>{e(D['lig'][s].get('ad') or s)}</b></p>" + "".join(ic))
     if not lig:
         top.append("<p>Bugün ve yarın bu liglerde dosyası hazır maç yok.</p>")
     top.append("</section><section><h2>Liglerin takım tablosu</h2>")

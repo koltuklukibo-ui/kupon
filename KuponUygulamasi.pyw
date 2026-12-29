@@ -1944,6 +1944,102 @@ def korner_duzelt(md, mh, ma, ev, dep):
     return dict(md, ev=mh * top(c1, (1, lh, la) + ek), dep=ma * top(c2, (1, la, lh) + ek), phi_tek=KORNER_KAT["tek"], phi_top=KORNER_KAT["top"])
 
 
+# 29.12 (kullanıcı: "her takımın geçen sezon ve bu sezonki özelliklerini didik didik et"): takımın şut, isabetli şut, faul, korner ve kart eğilimi yalnız bu
+# sezondan ölçülüyordu. Geçen sezon %30 ağırlıkla katılınca 22 ligin 19-21 bin maçında beşinde de hata azaldı (maç toplamında z: şut 5.9, isabetli şut 10.3,
+# faul 5.2, korner 8.4, sarı 7.3; sezonun ilk 8 maçında üç dört kat fazla). %50 ve %70 daha kötü: eski sezon ancak tamamlayıcı.
+GECEN_PAY = 0.3
+GECEN = {}        # (ülke, takım) -> {tür: (yaptığı, beklenen, rakibin yaptığı, beklenen), "kart": (maç, oran toplamı), "faul": (maç, oran toplamı)}
+GECEN_ULKE = {}   # takım -> ülkeler
+GECEN_LIG = {}    # lig -> (maç, maç başına kart; kırmızı 2)
+GECEN_SEZON_DURUM = {}
+
+
+def gecen_sezon_isle(ulke, maclar, lig=None):
+    """Biten sezonun maçlarından takım eğilimleri. Küme düşen ya da çıkan takım ülke içindeki eski ligindeki eğilimiyle gelir (lig ortalamasına oranla)."""
+    for tur, (hs, as_) in {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST"), "S": ("HS", "AS"), "F": ("HF", "AF")}.items():
+        v = [(m["HomeTeam"], m["AwayTeam"], sayi(m.get(hs)), sayi(m.get(as_))) for m in maclar]
+        v = [x for x in v if x[2] is not None and x[3] is not None]
+        if len(v) < 100:
+            continue
+        mh, ma = (sum(x[k] for x in v) / len(v) for k in (2, 3))
+        if not mh or not ma:
+            continue
+        for t in {x[k] for x in v for k in (0, 1)}:
+            u = [(x[2], mh, x[3], ma) for x in v if x[0] == t] + [(x[3], ma, x[2], mh) for x in v if x[1] == t]
+            GECEN.setdefault((ulke, t), {})[tur] = tuple(sum(z[k] for z in u) for k in range(4))
+            GECEN_ULKE.setdefault(t, set()).add(ulke)
+    v = [(m, sayi(m["HY"]) + sayi(m["AY"]) + 2 * (sayi(m["HR"]) + sayi(m["AR"]))) for m in maclar if None not in (sayi(m.get("HY")), sayi(m.get("AY")), sayi(m.get("HR")), sayi(m.get("AR")))]
+    if len(v) >= 100:
+        ort = sum(k for _, k in v) / len(v)
+        if lig:
+            GECEN_LIG[lig] = (len(v), ort)
+        f = [(m, sayi(m["HF"]) + sayi(m["AF"])) for m, _ in v if sayi(m.get("HF")) is not None and sayi(m.get("AF")) is not None]
+        for ad, w in (("kart", v), ("faul", f if len(f) >= 100 else [])):
+            o_ = sum(k for _, k in w) / len(w) if w else 0
+            for m, k in w if o_ else []:
+                for t in (m["HomeTeam"], m["AwayTeam"]):
+                    e = GECEN.setdefault((ulke, t), {})
+                    e[ad] = (e.get(ad, (0, 0.0))[0] + 1, e.get(ad, (0, 0.0))[1] + k / o_)
+                    GECEN_ULKE.setdefault(t, set()).add(ulke)
+
+
+GECEN_FD = {"E4": "EC"}  # football-data kodu farklı olan lig
+GECEN_ALT = {"ESP": ("SP2",), "FRA": ("F2",), "SCO": ("SC2",)}  # kupon kurmadığımız ama yeni çıkan takımların geldiği ligler
+GECEN_AD = {"Göztepe": "Goztep", "Istanbul Basaksehir": "Buyuksehyr", "Preston North End": "Preston", "West Bromwich Albion": "West Brom", "West Ham United": "West Ham",
+            "Athletic Club": "Ath Bilbao", "Atlético de Madrid": "Ath Madrid", "R. Racing Club": "Santander", "RC Deportivo": "La Coruna", "Málaga CF": "Malaga",
+            "RCD Espanyol de Barcelona": "Espanol", "Eintracht Frankfurt": "Ein Frankfurt", "Hamburger SV": "Hamburg", "ESTAC Troyes": "Troyes", "Havre Athletic Club": "Le Havre",
+            "Le Mans FC": "Le Mans", "Stade Brestois 29": "Brest", "Stade Rennais FC": "Rennes", "ADO Den Haag": "Den Haag", "Fortuna Sittard": "For Sittard", "Deportivo de La Coruña": "La Coruna", "N.E.C. Nijmegen": "Nijmegen",
+            "PSV": "PSV Eindhoven", "KV Kortrijk": "Kortrijk", "OH Leuven": "Oud-Heverlee Leuven", "Sint-Truidense": "St Truiden", "Union St.-Gilloise": "St. Gilloise",
+            "Waasland-Beveren": "Waasland-Beveren", "Sporting CP": "Sp Lisbon", "Vitória SC": "Guimaraes", "AEK Athens": "AEK", "Asteras Tripoli": "Asteras Tripolis",
+            "Levadiakos": "Levadeiakos", "Olympiacos": "Olympiakos", "Heart of Midlothian": "Hearts", "MK Dons": "Milton Keynes Dons", "Peterborough United": "Peterboro",
+            "Bristol Rovers": "Bristol Rvs", "DSC Arminia Bielefeld": "Bielefeld", "Karlsruher SC": "Karlsruhe", "VfL Osnabrück": "Osnabruck", "Ayr United": "Ayr",
+            "Inverness Caledonian Thistle": "Inverness C", "Queen's Park": "Queens Park", "Raith Rovers": "Raith Rvs", "Boston United": "Boston Utd"}  # bu sezonun yazımı -> football-data
+GECEN_YOK = ("T2", "N2", "HR", "PL", "CH", "JP", "EG", "D3", "P2", "B2")  # football-data'da istatistiği olmayan ligler
+
+
+def gecen_sezon_yukle(ham, kod, klasor):
+    """Bugün maçı olan liglerin ülkelerindeki liglerin geçen sezonu (football-data.co.uk; bitmiş sezon bir kez iner, saklanır). Takım adları bu sezonkilerle
+    eşlenir. Alınamayan lig atlanır, hesap o ligde yalnız bu sezonla sürer."""
+    for z in (GECEN, GECEN_ULKE, GECEN_LIG, GECEN_SEZON_DURUM):
+        z.clear()
+    if klasor:
+        return
+    onceki = f"{(int(kod[:2]) - 1) % 100:02d}{(int(kod[2:]) - 1) % 100:02d}"
+    ulkeler = {KLASORLER[l_][:3] for l_ in ham if l_ not in AVRUPA}
+    for ulke, lig, fd in [(KLASORLER[l_][:3], l_, GECEN_FD.get(l_, l_)) for l_ in KLASORLER if l_ not in AVRUPA and l_ not in GECEN_YOK and KLASORLER[l_][:3] in ulkeler] + [
+            (u_, None, x) for u_ in sorted(ulkeler) for x in GECEN_ALT.get(u_, ())]:
+        try:
+            v = [r for r in _csv_coz(_saklanan_indir(f"{FDCO}/mmz4281/{onceki}/{fd}.csv", f"fdco_{fd}_{onceki}.csv", 300 * 86400)) if r.get("HomeTeam") and r.get("AwayTeam")]
+            gecen_sezon_isle(ulke, v, lig)
+            GECEN_SEZON_DURUM[fd] = len(v)
+        except Exception as h:
+            GECEN_SEZON_DURUM[fd] = type(h).__name__
+    eslesen = toplam = 0
+    for lig, maclar in ham.items():
+        ulke = KLASORLER[lig][:3]
+        adlar, eski = {m[k] for m in maclar for k in ("HomeTeam", "AwayTeam")}, [t for u_, t in GECEN if u_ == ulke]
+        if lig in AVRUPA or not eski:
+            continue
+        for t, d_ in {**ad_esle(adlar, eski), **{t: [GECEN_AD[t]] for t in adlar if GECEN_AD.get(t) in eski}}.items():
+            if d_ and t not in eski:
+                GECEN[(ulke, t)] = GECEN[(ulke, d_[0])]
+                GECEN_ULKE.setdefault(t, set()).add(ulke)
+        toplam += len(adlar)
+        eslesen += sum((ulke, t) in GECEN for t in adlar)
+    print(f"Geçen sezon ({onceki}) takım eğilimlerine katıldı: {sum(isinstance(x, int) for x in GECEN_SEZON_DURUM.values())} lig; bu sezonun {toplam} takımının {eslesen}'i eşleşti"
+          + "".join(f"; {k}: {x}" for k, x in GECEN_SEZON_DURUM.items() if not isinstance(x, int)))
+
+
+def gecen_takim(ev, dep):
+    """İki takımın geçen sezonu: ({...}, {...}); aynı adlı takım iki ülkede varsa öbür takımın ülkesiyle ayrılır, ayrılamıyorsa boş."""
+    a, b = GECEN_ULKE.get(ev, set()), GECEN_ULKE.get(dep, set())
+    o_ = (a & b) if a and b else (a or b)
+    if len(o_) != 1:
+        return {}, {}
+    ulke = next(iter(o_))
+    return GECEN.get((ulke, ev), {}), GECEN.get((ulke, dep), {})
+
+
 def stat_modeli(maclar, ev, dep, tur):
     """tur: "C" korner (HC/AC), "Y" sarı kart (HY/AY), "T" isabetli şut (HST/AST)."""
     hs, as_ = {"C": ("HC", "AC"), "Y": ("HY", "AY"), "T": ("HST", "AST"), "S": ("HS", "AS"), "F": ("HF", "AF"),
@@ -1957,10 +2053,13 @@ def stat_modeli(maclar, ev, dep, tur):
         return None
     on, orta = STAT_ON[tur], (mh + ma) / 2
 
+    gec = dict(zip((ev, dep), gecen_takim(ev, dep)))
+
     def guc(takim):
-        """(ürettiği, rakibe verdirdiği): 1.0 lig ortalaması."""
+        """(ürettiği, rakibe verdirdiği): 1.0 lig ortalaması. Geçen sezon GECEN_PAY ağırlıkla."""
         u = [(x[2], mh, x[3], ma) for x in v if x[0] == takim] + [(x[3], ma, x[2], mh) for x in v if x[1] == takim]
-        oran = lambda k: (sum(z[k] for z in u) + on * orta) / (sum(z[k + 1] for z in u) + on * orta)
+        g_ = [GECEN_PAY * z for z in (gec.get(takim) or {}).get(tur, (0, 0, 0, 0))]
+        oran = lambda k: (sum(z[k] for z in u) + g_[k] + on * orta) / (sum(z[k + 1] for z in u) + g_[k + 1] + on * orta)
         ort = lambda k: sum(z[k] for z in u) / len(u) if u else 0
         return oran(0), oran(2), ort(0), ort(2)
 
@@ -18120,6 +18219,7 @@ KIRMIZI_SECILEN = set()
 KIRMIZI_DURUM = {}
 KART_W = (0.0977, -2.0315, -1.1799, -0.8932, -1.0118, 0.582, 0.438)
 _KART_LIG = {}
+GECEN_KART_PAY = 0.4  # 29.12: 23.952 maçta 0.5 +19.7 (z 3.6), 0.7 +15.7 (z 2.5) (x1e-4 log-kayıp); sezonun ilk 8 maçında +48
 
 
 def kart_modeli(m, ham):
@@ -18129,9 +18229,10 @@ def kart_modeli(m, ham):
         oyn = [r for r in ham.get(lig, []) if None not in (sayi(r.get("HY")), sayi(r.get("AY")), sayi(r.get("HR")), sayi(r.get("AR")))]
         oyn.sort(key=lambda r: tarih(r.get("Date") or "") or date.min)
         n_, top, fn, ftop, takim, tf = 0, 0.0, 0, 0.0, {}, {}
+        on_ = GECEN_LIG.get(lig, (0, 4.2))[1]  # sezon başında lig ortalaması geçen sezonunkinden başlar
         for r in oyn:
             kart = sayi(r["HY"]) + sayi(r["AY"]) + 2 * (sayi(r["HR"]) + sayi(r["AR"]))
-            o_ = kart / max((top + 4.2 * 20) / (n_ + 20), 0.5)
+            o_ = kart / max((top + on_ * 20) / (n_ + 20), 0.5)
             for t in (r["HomeTeam"], r["AwayTeam"]):
                 v = takim.setdefault(t, [0, 0.0]); v[0] += 1; v[1] += o_
             n_ += 1; top += kart
@@ -18141,12 +18242,17 @@ def kart_modeli(m, ham):
                 for t in (r["HomeTeam"], r["AwayTeam"]):
                     v = tf.setdefault(t, [0, 0.0]); v[0] += 1; v[1] += of
                 fn += 1; ftop += hf + af
-        _KART_LIG[lig] = (n_, (top + 4.2 * 20) / (n_ + 20), takim, tf, fn)
+        _KART_LIG[lig] = (n_, (top + on_ * 20) / (n_ + 20), takim, tf, fn)
     n_, lam, takim, tf, fn = _KART_LIG[lig]
     if n_ < 60:
         return None
-    eg = lambda d, t: (d.get(t, (0, 0.0))[1] + 6) / (d.get(t, (0, 0.0))[0] + 6)
     ev, dep = m["HomeTeam"], m["AwayTeam"]
+    gec = dict(zip((ev, dep), gecen_takim(ev, dep)))
+
+    def eg(d, t):  # kart ya da faul eğilimi; geçen sezon GECEN_KART_PAY ağırlıkla
+        n0, k0 = (gec.get(t) or {}).get("kart" if d is takim else "faul", (0, 0.0))
+        n1, k1 = d.get(t, (0, 0.0))
+        return (k1 + GECEN_KART_PAY * k0 + 6) / (n1 + GECEN_KART_PAY * n0 + 6)
     lt = math.log(eg(takim, ev)) + math.log(eg(takim, dep))
     lf = math.log(eg(tf, ev)) + math.log(eg(tf, dep)) if fn >= 20 else 0.0
     lh = math.log(max(0.5, min(2.0, m.get("hakem_carpan", 1.0))))
@@ -19821,6 +19927,10 @@ def calistir(a):
                 golcu_ekle(detay, lig, kod, a.klasor)
         except Exception as h:
             UYARILAR.append(f"{LIGLER[lig]} atlandı: {h}")
+    try:
+        gecen_sezon_yukle(ham, kod, a.klasor)
+    except Exception as h:
+        print(f"Geçen sezon yüklenemedi, yalnız bu sezonla hesaplanıyor: {type(h).__name__}: {h}")
     KOMB_ONCE[0] = None if a.klasor else komb_oku(simdi)
     try:
         sonuc_deposu_kur(ham, kod, a.klasor, simdi)
@@ -20575,7 +20685,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612291930"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612291953"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
