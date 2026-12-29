@@ -3055,7 +3055,8 @@ def tablo_acik(durum):
 
 
 def tablo_nedeni(st, n, h, a, dk, ev, dep, od, E, ipi, karne_):
-    """Bildirimdeki sade gerekçe."""
+    """Bildirimdeki sade gerekçe. 30.12 00.55 (kullanıcı: "yatan bahisler şanssızlık mı"): 29.12 gecesi biten 16 önerinin 10'u tuttu, sistem 8.4 bekliyordu; yatanlarda gözden
+    kaçan veri yoktu. Ama ihtimali yarının altında olanlara da "Sağlam" deniyordu: eski kayıtta 93'te 61 (%66) ve 53'te 21 (%40), o gece 10'da 7 ve 6'da 3."""
     c_ = bahis_durumu(st, n, h, a)
     y = {"kalan berabere": "kalan sürede kimse atmasa da, iki takım birer tane atsa da tutar. İddaa bu dakikada \"biri daha atar, öne geçer\" tarafını olduğundan olası gösteriyor",
          "berabere eşit": "skor eşit ve bahis şu an tutuyor. İddaa bu dakikada galibiyet taraflarını olduğundan olası gösteriyor",
@@ -3065,8 +3066,8 @@ def tablo_nedeni(st, n, h, a, dk, ev, dep, od, E, ipi, karne_):
                        else "aynı skor ve dakikada İddaa bu bahse hep olduğundan az ihtimal veriyor")
     k, tut, gerek = karne_
     return (f"Neden: {y}.\nİddaa'nın oranı %{100 * ipi:.0f} demek; bu skor ve dakikada gerçeği %{100 * E:.0f}. 100 TL'den beklenen ortalama {100 * E * od:.0f} TL.\n"
-            + (f"Bu seçicinin gerçek kaydı: {k} öneride {tut} tuttu (başa baş için {gerek:.0f} gerekiyordu)." if k >= 10
-               else "Yeni seçici (29.12): eski maçlarda 178 öneride 100'ü tuttu (%56).") + " Kâr kanıtlı değil.")
+            + ("Tutma ihtimali yarının üstünde: eski maçlarda böylelerinin %66'sı tuttu." if E >= 0.5 else "RİSKLİ: tutma ihtimali yarının altında, oranı yüksek. Eski maçlarda böylelerinin %40'ı tuttu.")
+            + (f" Bu seçicinin gerçek kaydı: {k} öneride {tut} tuttu (başa baş için {gerek:.0f} gerekiyordu)." if k >= 10 else "") + " Kâr kanıtlı değil.")
 
 
 def fark_acik(durum):
@@ -4407,7 +4408,7 @@ def dongu(durum, simdi, konu):
         gonder = (od >= 3.0 or dusuk_ or orta_) and not engel(yrm) and not ayni and bugun_gonderilen < GUNLUK_EN_COK
         if konu and gonder:
             try:
-                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'İddaa geç kaldı {od:.2f}' if orta_ == PIYASA_AD else f'Sağlam {od:.2f}' if orta_ == TABLO_AD else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
+                u.bildirim_gonder(dusuk_konu(konu) if od < 3.0 else konu, f"{f'Düşük oran {od:.2f}' if dusuk_ else f'İddaa geç kaldı {od:.2f}' if orta_ == PIYASA_AD else f"{'Sağlam' if p >= 0.5 else 'Riskli'} {od:.2f} (%{100 * p:.0f})" if orta_ == TABLO_AD else f'Orta oran {od:.2f}' + (' (başa baş)' if orta_ == ORTA['yakın'] else '') if orta_ else 'DENEME'} · {ev} - {dep} ({dk}')", metin, oncelik(simdi), "stopwatch")
                 kayit["bildirildi"] = True
                 bugun_gonderilen += 1
             except Exception as h_:
