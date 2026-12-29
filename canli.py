@@ -5073,21 +5073,28 @@ def sonuc_bildir(durum, simdi, konu):
             return f"{duz}{'✅ tuttu' if o['sonuc'] else '❌ yattı'}: {o['mac']}\n  {o['ad']} · {o['oran']:.2f} ({o['dk']}. dakikada {o['skor'][0]}-{o['skor'][1]} iken{sk})"
         gun = f"{simdi:%Y-%m-%d}"
         bg = [o for _, o in hepsi if o.get("gun") == gun and (o["oran"] < 3.0) == dusuk and o.get("sonuc") in (True, False)]
-        metin = "\n".join(satir(*x) for x in v[:12]) + (f"\n… ve {len(v) - 12} öneri daha (sayfada)" if len(v) > 12 else "")
+        # 30.12 00.46 (kullanıcı): 14 sonucun son ikisi "ve 2 öneri daha" diye kesilmişti; şimdi hepsi yazılır, uzun liste 10'arlık mesajlara bölünür
+        parca = [v[i:i + 10] for i in range(0, len(v), 10)]
+        ozet_ = ""
         if bg:
-            metin += (f"\n\nBugün bu sekmede: {len(bg)} sonuç, {sum(o['sonuc'] for o in bg)} tuttu; her birine 100 TL konsa ortalama "
+            ozet_ = (f"\n\nBugün bu sekmede: {len(bg)} sonuç, {sum(o['sonuc'] for o in bg)} tuttu; her birine 100 TL konsa ortalama "
                       f"{100 * sum(o['oran'] * o['sonuc'] for o in bg) / len(bg):.0f} TL dönerdi.")
-        o = v[0][1]
+        o, giden = v[0][1], 0
         baslik = (f"{'Tuttu ✅' if o['sonuc'] else 'Yattı ❌'} {o['oran']:.2f} · {v[0][0] or o['mac']}" if len(v) == 1
-                  else f"Sonuçlar: {len(v)} öneri, {sum(x['sonuc'] for _, x in v)} tuttu")
-        try:
-            u.bildirim_gonder(dusuk_konu(konu) if dusuk else konu, baslik, metin, min(3, oncelik(simdi)), "checkered_flag")
-        except Exception as h_:
-            print(f"Sonuç bildirimi gönderilemedi: {type(h_).__name__}")
-            continue  # işaretlenmez, sonraki turda yeniden denenir
-        for _, o in v:
-            o["sb"] = o["sonuc"]
-        n += len(v)
+                  else f"Sonuçlar: {len(v)} öneri, {sum(x['sonuc'] for _, x in v)} tuttu, {sum(not x['sonuc'] for _, x in v)} yattı")
+        for i, p_ in enumerate(parca):
+            try:
+                u.bildirim_gonder(dusuk_konu(konu) if dusuk else konu, baslik + (f" ({i + 1}/{len(parca)})" if len(parca) > 1 else ""),
+                                  "\n".join(satir(*x) for x in p_) + (ozet_ if p_ is parca[-1] else ""), min(3, oncelik(simdi)), "checkered_flag")
+            except Exception as h_:
+                print(f"Sonuç bildirimi gönderilemedi: {type(h_).__name__}")
+                break  # işaretlenmez, sonraki turda yeniden denenir
+            giden += len(p_)
+            for _, o in p_:
+                o["sb"] = o["sonuc"]
+        n += giden
+        if giden < len(v):
+            continue
         print(f"{simdi:%H:%M} sonuç bildirimi ({'düşük' if dusuk else 'yüksek'}): {len(v)} öneri, {sum(x['sonuc'] for _, x in v)} tuttu")
     return n
 
