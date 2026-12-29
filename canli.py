@@ -18,6 +18,7 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -32,6 +33,7 @@ from pathlib import Path
 KOK = Path(__file__).resolve().parent
 sys.path.insert(0, str(KOK))
 import arsiv  # noqa: E402  kayıt defteri
+import dunya  # noqa: E402  dünya defteri
 
 _y = SourceFileLoader("kupon_uygulamasi", str(KOK / "KuponUygulamasi.pyw"))
 u = module_from_spec(spec_from_loader("kupon_uygulamasi", _y))
@@ -41,6 +43,7 @@ KLASOR = Path(os.environ.get("CANLI_KLASOR") or (Path.home() / "KuponCanli"))
 DOSYA = KLASOR / "canli.json"
 OLCUM = KLASOR / "olcum.json"      # her maçta 9 ana ait bütün canlı oranlar, hesabım ve sonuç (60 gün)
 DEFTER = KLASOR / "defter.json"    # maç defteri: her canlı maçın gol/korner/kart dakikaları ve dakika dakika baskısı
+DUNYA = KLASOR / "dunya.json"      # İddaa'da olmayanlar dahil bütün canlı maçlardan beş an (dunya.py)
 PROFIL = KLASOR / "profil.json"    # defterden çıkan takım dakika profilleri (kupon uygulaması da okur)
 DILIM = (15, 30, 46, 60, 75, 200)  # 0-15, 15-30, 30-45+, 45-60, 60-75, 75-90+
 TABAN_PAY = [0.14, 0.15, 0.18, 0.16, 0.17, 0.20]  # gollerin dilimlere yayılımı (defter yeterince dolana dek)
@@ -1167,6 +1170,22 @@ def hayalet_isaretle(durum):
     if n_:
         print(f"Eski ölçümlerde oranı az sonra yazılan gole ait {n_} an ayıklandı")
     return n_
+
+
+def kart_geri(durum):
+    """21-28.12'de kart bilgisi olmadan ölçülen maçlar: SportScore'da sonradan bakılan ilk kırmızı kart dakikasıyla (kart_gecmis.json: maç no -> dakika, 0 yok)
+    kart bilinen sayılır; kırmızıdan 3 dakika öncesine kadar olan anlar. Hesap o anlarda kartsız kurulmuştu, yani doğru."""
+    try:
+        g = json.loads((Path(__file__).resolve().parent / "kart_gecmis.json").read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    n = 0
+    for kid, dk in g.items():
+        for x in (durum.get("_olcum", {}).get(kid) or {}).get("s") or []:
+            if x.get("rc") == 0 and (not dk or x["dk"] < dk - 3):
+                x["rc"] = 1
+                n += 1
+    return n
 
 
 def olcum_cevir(durum):
@@ -2589,7 +2608,9 @@ def af_sayilar(r, ev_id):
 # Mali, Mısır, Portekiz, İsrail B Ligi, dakika dakika değişiyor. Yanıt 30-60 saniye önbellekli. Skoru, golün İddaa'da yazılıp yazılmadığına da bakmaya yarar
 SPK = "https://sportscore.com"
 SPK_GUNLUK = 8000
-_SPK = {"t": 0.0, "ok": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": "", "dur": 0.0, "gor": set(), "pz": {}}
+_SPK = {"t": 0.0, "ok": 0.0, "v": [], "ist": {}, "gun": "", "n": 0, "hata": "", "dur": 0.0, "gor": set(), "pz": {}, "son": 0.0, "ceza": 0, "D": {}}
+SPK_ARA = 0.5  # iki istek arası en az saniye
+_SPK_KILIT = threading.Lock()
 SPK_AD = {"shots on target": "isabet", "shots off target": "disari", "blocked shots": "blok", "corners": "korner", "corner kicks": "korner", "ball possession": "top",
           "yellow cards": "sari", "red cards": "kirmizi", "dangerous attacks": "atak"}
 
@@ -2600,13 +2621,28 @@ def spk_al(yol):
         _SPK.update(gun=gun, n=0)
     if _SPK["n"] >= SPK_GUNLUK or time.time() < _SPK["dur"]:
         raise RuntimeError("SportScore hakkı doldu ya da bekletiliyor")
-    _SPK["n"] += 1
+    with _SPK_KILIT:
+        # 29.12: üç koldan ardı ardına 60 istekte servis durdurdu; istekler artık en az yarım saniye arayla başlar
+        time.sleep(max(0.0, min(SPK_ARA, _SPK["son"] + SPK_ARA - time.time())))
+        _SPK["son"] = time.time()
+        _SPK["n"] += 1
+    if _SPK["son"] < _SPK["dur"]:
+        raise RuntimeError("SportScore bekletiliyor")
     try:
         with urllib.request.urlopen(urllib.request.Request(SPK + yol, headers={"User-Agent": "kupon-uygulamasi (kisisel kullanim)", "Accept": "application/json"}), timeout=15) as r:
-            return json.loads(r.read())
+            y = json.loads(r.read())
+        _SPK["ceza"] = 0
+        return y
     except urllib.error.HTTPError as h_:
-        if h_.code in (401, 403, 429):
-            _SPK["dur"] = time.time() + 1800  # "yavaşla" dedi: yarım saat hiç sorulmaz
+        if h_.code in (401, 403, 429) and time.time() >= _SPK["dur"]:
+            # "yavaşla" dedi: söylediği süre, söylemediyse 3 dakika; üst üste gelirse katlanır, en çok yarım saat
+            try:
+                sure = int(h_.headers.get("Retry-After") or 0)
+            except (AttributeError, TypeError, ValueError):
+                sure = 0
+            _SPK["dur"] = time.time() + min(1800, max(sure, (180 if h_.code == 429 else 900) * 2 ** _SPK["ceza"]))
+            _SPK["ceza"] += 1
+            print(f"SportScore yavaşlattı (HTTP {h_.code}, Retry-After {sure}); {_SPK['dur'] - time.time():.0f} sn sorulmayacak, bugünkü istek {_SPK['n']}")
         raise
 
 
@@ -2642,7 +2678,8 @@ def spk_liste():
 
 
 def spk_sayilar(m):
-    """Maç ayrıntısı -> bsd_istatistik biçimi. Kart sayısı ancak kaynak bu maçta kart yazdığını göstermişse alınır; boş, sıfır sayılmaz."""
+    """Maç ayrıntısı -> bsd_istatistik biçimi. Kart yazmıyorsa sıfır: 21-28.12'nin 402 biten maçının 396'sında kart
+    yazıyordu, yazmadığı 4 maçta İddaa da 0-0 diyordu; İddaa'nın kırmızı gördüğü 47 maçın hepsini gördü (29.12). Başka sayısı da olmayan maçta kart bilinmez."""
     y = {SPK_AD.get(str(z.get("label")).strip().lower()): [z.get("home"), z.get("away")] for z in (m or {}).get("stats") or []}
     y = {k: [int(float(q)) for q in v] for k, v in y.items() if k and None not in v}
     if not y:
@@ -2650,7 +2687,7 @@ def spk_sayilar(m):
     sut = [sum(z) for z in zip(*(y[k] for k in ("isabet", "disari", "blok") if k in y))] if "isabet" in y or "disari" in y else None
     olay = [(str(z.get("type")).lower(), z.get("side")) for z in m.get("incidents") or []]
     kir = [sum(1 for t_, y_ in olay if y_ == yan and ("red" in t_ or "second yellow" in t_)) for yan in ("home", "away")]
-    kart = None
+    kart = [0, 0, 0, 0] if len(y) >= 3 else None
     if "sari" in y or "kirmizi" in y or any("card" in t_ or "yellow" in t_ for t_, _ in olay):
         kart = y.get("sari", [0, 0]) + y.get("kirmizi", kir)  # kırmızı yalnız varsa yazılıyor; yazmıyorsa olaylara bakılır
     return {"sut": sut if sut and sum(sut) else None, "isabet": y.get("isabet") or ([0, 0] if sut else None), "korner": y.get("korner"), "top": y.get("top"), "kart": kart,
@@ -2770,7 +2807,7 @@ def piyasa_firsati(durum, e, anahtar, st, sov, n, od, ipi, dk, h, a, an):
 
 
 def spk_topla(canli):
-    """Turun başında, sırası gelen maçların ayrıntısını (sayılar ve yabancı oranlar) dört koldan birden okur; tek tek okumak turu uzatıyordu."""
+    """Turun başında, sırası gelen maçların ayrıntısını (sayılar ve yabancı oranlar) yarım saniye arayla okur."""
     sira = []
     for e in canli:
         sk = skor_oku(e.get("sc"))
@@ -2783,17 +2820,41 @@ def spk_topla(canli):
             if time.time() - t_ >= ((140 if _SPK["n"] < 5500 else 240) if v or not t_ or _SPK["pz"].get(x["id"]) else 480):
                 sira.append((t_, x["id"]))
     if sira:
-        h_ = ThreadPoolExecutor(max_workers=4)
+        h_ = ThreadPoolExecutor(max_workers=3)  # yanıt beklerken sıradaki sorulabilsin; hızı spk_al sınırlar
         wait([h_.submit(spk_ayrinti, i) for _, i in sorted(sira)[:40]], timeout=25)
         h_.shutdown(wait=False, cancel_futures=True)
 
 
-def spk_ayrinti(no):
+def dunya_tur(kalan):
+    """Öneri maçlarının okuması bitince, artan hakla: İddaa'da olmayan canlı maçlardan da sayı ve yabancı oran, biten maçların sonucu (dunya.py)."""
+    if _SPK["n"] >= SPK_GUNLUK * 0.7 or time.time() < _SPK["dur"]:
+        return 0
+    D, an, n = _SPK["D"], time.time(), 0
+    spk_liste()
+    if an - _SPK["ok"] > 150:
+        return 0  # liste okunamadı: listede olmayan maç bitmiş sayılmasın
+    for no, lig in dunya.sira(D, spk_liste(), {k: v[0] for k, v in _SPK["ist"].items()}, an):
+        if time.time() - an > kalan:
+            break
+        biten = no in D and all(z["id"] != no for z in spk_liste())
+        if spk_ayrinti(no, lig):
+            n += 1
+        if biten and not D[no].get("son"):
+            D[no]["d"], D[no]["b"] = D[no].get("d", 0) + 1, time.time()
+    return n
+
+
+def spk_ayrinti(no, lig=None):
     """Bir maçın ayrıntısı: _SPK["ist"][no] = (an, sayılar), _SPK["pz"][no] = (an, yabancı oranlar)."""
     try:
         m = (spk_al(f"/api/widget/match/?sport=football&id={no}") or {}).get("match")
         _SPK["ist"][no] = (time.time(), spk_sayilar(m))
         pz = spk_piyasa(m)
+        try:
+            lig = lig or next((z["lig"] for z in _SPK["v"] if z["id"] == no), None)
+            dunya.bitir(_SPK["D"], no, m, _SPK["ist"][no][1], pz) or lig and dunya.an_yaz(_SPK["D"], no, lig, m, _SPK["ist"][no][1], pz)
+        except Exception as h_:
+            spk_hata(h_, "dünya defteri")
         if pz:
             _SPK["pz"][no] = (time.time(), pz)
         else:
@@ -3371,11 +3432,16 @@ def dongu(durum, simdi, konu):
         except Exception as h_:
             print(f"Defter yazılamadı: {type(h_).__name__}: {str(h_)[:80]}")
         kart_dis = (ek_ or ist_ or {}).get("kart")  # ek_ kartı bilmiyorsa None: sıfır sayılmaz
-        if not kart_dis and time.time() - _SPK["ist"].get(e.get("_spk"), (0,))[0] < ESKI_SAYI:
-            kart_dis = (_SPK["ist"][e["_spk"]][1] or {}).get("kart")  # 29.12: şutu başka kaynaktan gelen maçta kartı SportScore biliyor olabilir
+        spk_kart = (_SPK["ist"][e["_spk"]][1] or {}).get("kart") if time.time() - _SPK["ist"].get(e.get("_spk"), (0,))[0] < ESKI_SAYI else None
+        kart_dis = kart_dis or spk_kart  # 29.12: şutu başka kaynaktan gelen maçta kartı SportScore biliyor olabilir
         kart_espn = kart_dis and any("rc" not in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
         if kart_espn:
             kh, ka = kart_dis[2:]
+        elif spk_kart:  # iki kaynak da biliyor: oynanırken de aynı mı, kaydı tutulur [karşılaştırma, kırmızısı aynı, SportScore'da eksik]
+            kk_ = durum.setdefault("spk_kart", [0, 0, 0])
+            for i_, x_ in enumerate((1, spk_kart[2:] == [kh, ka], sum(spk_kart[2:]) < kh + ka)):
+                kk_[i_] += int(x_)
+        kart_celiski = bool(spk_kart) and (spk_kart[2] > kh or spk_kart[3] > ka)
         onceki = son.get(kid)
         son[kid] = [h, a, dk, simdi.timestamp(), str(e.get("mpi") or ""), kh, ka, durum_kodu if dk == sk[2] else 3]
         if onceki and len(onceki) > 7 and onceki[7] == 2 and durum_kodu in (3, 4) and simdi.timestamp() - onceki[3] < 360 and kid in durum.get("_olcum", {}):
@@ -3422,8 +3488,10 @@ def dongu(durum, simdi, konu):
         b_["n"] = max(b_["n"], sum(len(m.get("o") or []) for m in (e.get("m") or []) + (e.get("_ek") or []) if m.get("st") in TEMEL or m.get("st") in TUR))
         lh, la = lb
         kupa = u.kupa_mi(bilgi.get("lig") or "")
-        kart_var = bool(kart_espn) or all("rc" in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at"))
+        # biri kırmızı kart görüyor, öbürü görmüyor: takımların kaç kişi olduğu belli değil (28.12'ye dek 215 maçın 5'i)
+        kart_var = not kart_celiski and (bool(kart_espn) or all("rc" in ((e.get("sc") or {}).get(y_) or {}) for y_ in ("ht", "at")))
         sayac["kartı dış kaynaktan"] += bool(kart_espn)
+        sayac["kırmızı kartta kaynaklar çelişiyor"] += kart_celiski
         lig_ = bilgi.get("lig") or ""
         try:
             kd = kadro_oku(kid, mp)
@@ -3494,7 +3562,7 @@ def dongu(durum, simdi, konu):
         if not kart_var:
             sayac["kart bilgisi yok"] += 1
             say("kartsiz", kid)
-            b_["neden"] = "İddaa bu maçta kırmızı kart bilgisi vermiyor"
+            b_["neden"] = "kırmızı kartta kaynaklar çelişiyor" if kart_celiski else "İddaa bu maçta kırmızı kart bilgisi vermiyor"
             if dk >= ORTA_DAKIKA:
                 for m in e.get("m") or []:
                     sec_ = [(str(y_.get("n")), y_.get("odd") or 0) for y_ in m.get("o") or []]
@@ -4531,6 +4599,10 @@ def main():
     print("Veri kaynağı anahtarları: " + ", ".join(f"{a_} {'var' if os.environ.get(k_, '').strip() else 'YOK'}" for a_, k_ in (
         ("BSD", "BSD_ANAHTAR"), ("PitchAPI", "PITCH_ANAHTAR"), ("API-Football", "APIF_ANAHTAR"), ("Highlightly", "RAPIDAPI_ANAHTAR"))) + ("; SStats kişisel anahtarla" if os.environ.get("SSTATS_ANAHTAR", "").strip() else "; SStats anahtarsız") + f"; API-Football ligleri [ad, sorulan, şutu gelen]: {list((durum.get('af_lig') or {}).values())}; Highlightly ligleri [sorulan, şutu gelen]: {durum.get('hl_lig') or {}}, bugünkü istek {((durum.get('hak') or {}).get('hl') or {}).get('n', 0)}")
     try:
+        print(f"Kart bilgisi sonradan öğrenilen ölçüm anı: {kart_geri(durum)}")
+    except Exception as h_:
+        print(f"Eski ölçümlere kart bilgisi işlenemedi: {type(h_).__name__}: {str(h_)[:80]}")
+    try:
         olcum_cevir(durum)
     except Exception as h_:
         print(f"Eski ölçümler çevrilemedi: {type(h_).__name__}: {str(h_)[:80]}")
@@ -4558,6 +4630,7 @@ def main():
     son_on = son_sonuc = 0.0
     turlar = 0
     kd_ = arsiv.guvenli("açılış", arsiv.Defter, KLASOR, "canli")
+    _SPK["D"] = dunya.oku(DUNYA)
     while time.time() - bas < sure:
         simdi, tur_bas = datetime.now(TR), time.time()
         durum["_canli"] = None
@@ -4594,6 +4667,10 @@ def main():
         karne(durum)
         durum["son_tur"] = simdi.timestamp()
         kaydet(durum, simdi)
+        if konu is not None:
+            arsiv.guvenli("dünya defteri", dunya_tur, 20)
+            if turlar % 5 == 0:
+                arsiv.guvenli("dünya defteri", dunya.yaz, DUNYA, _SPK["D"], time.time())
         turlar += 1
         if turlar % 30 == 0:
             durum["_profil"] = profil_kur(durum["_defter"])
@@ -4635,6 +4712,8 @@ def main():
     print(f"Maç defteri bu nöbette: {sum(1 for v in df_.values() if v.get('st', 0) >= bas)} maç izlendi, "
           f"{sum(len(v['o']) for v in df_.values() if v.get('st', 0) >= bas)} olay (gol/korner/kart) yazıldı, "
           f"{sum(1 for v in df_.values() if v.get('bitti') and v.get('baski') and v.get('st', 0) >= bas)} maçın dakika dakika baskısı alındı")
+    arsiv.guvenli("dünya defteri", dunya.yaz, DUNYA, _SPK["D"], time.time())
+    print("Dünya defteri: " + str(arsiv.guvenli("dünya defteri", dunya.ozet, _SPK["D"])) + f"; SportScore bugünkü istek {_SPK['n']}")
     print(f"Canlı nöbet bitti: {turlar} tur, bugünkü öneri "
           f"{sum(1 for o in durum.get('oneriler', []) if o.get('gun') == f'{datetime.now(TR):%Y-%m-%d}')}; karne: "
           + f"{durum.get('karne_mac', 0)} ayrı maç; " + "; ".join(f"{a}: {n} sonuçlanan, {t} tuttu (hesap {e:.1f} bekliyordu), 100 TL'den {100 * d / n:.0f}"
