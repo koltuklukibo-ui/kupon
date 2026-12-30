@@ -7,6 +7,9 @@
 - Seçim (oran ≥ 1.25, ihtimal ≥ %58, ihtimal x oran ≥ 0.86, en olası tek bahis): 214 maçta 152 tuttu (%71, söylenen %66), oran 1.33, 100 TL'den 94 ± 4. İddaa'nın sıradan bahsi 82.
   Bizim kaynağımızda olmayan 135 maçta 88 (%65, söylenen %65). Oranı ≥ 1.40 olanlar 102'de 62 (%61). Her günün ihtimali en yüksek 10'u: 34 maçta 27.
 - Kâr yok: İddaa'nın payı %17-20 ve Pinnacle doğru olduğundan ihtimal x oran 0.93'ü geçmiyor.
+- Tek maç basamakları (30.12, kullanıcı: "çok az geri dönüş"): İddaa her maçta ayrı pay keser. Aynı 447 maçta hesaplanan dönüş (100 TL'den): 2.5 orana tek maçla 88, iki maçla 80,
+  üç maçla 71, dört maçla 63; 5 orana 83, 78, 71, 64, beş maçla 57. O güne dek kuponlarımız ortalama 75 idi. Değeri .87-.90 olan bahisler 162 maçta gerçekten 93 ± 8 döndü, .80 altı 74 ± 5.
+  tek_isle: her oran basamağında payı en düşük, tek oynanabilen (MBS 1) bahisler.
 - Toplu özel bahisler ("haftanın 10 maçı", "salı maçları") tuzak: 47 seçeneğin hesaplanan değeri 21-99, ortalama ~60."""
 import html
 import math
@@ -16,6 +19,7 @@ from datetime import datetime, timedelta
 
 ORAN, IHTIMAL, DEGER = 1.25, 0.58, 0.86
 SINAMA = (214, 152)
+BASAMAK, TEK_DEGER, TEK_UST, TEK_SAYI = ((1.40, 1.75), (1.75, 2.30), (2.30, 3.20), (3.20, 4.50), (4.50, 6.50)), 0.87, 1.10, 3
 AY_YARI = ("2_60", "2_88", "2_77", "2_722", "2_723", "2_36")
 
 
@@ -73,6 +77,38 @@ def sec(satir):
     return max(v, key=lambda x: (x[4], x[3])) if v else None
 
 
+def tek_aday(satir):
+    """{basamak: en az pay kesilen, tek başına oynanabilen bahis}. Değeri 1.10'u geçen satır eşleştirme hatası sayılır."""
+    d = {}
+    for x in satir:
+        if x[5] <= 1 and TEK_DEGER <= x[3] * x[4] <= TEK_UST:
+            b = next((i for i, (a, u_) in enumerate(BASAMAK) if a <= x[3] < u_), None)
+            if b is not None and (b not in d or x[3] * x[4] > d[b][3] * d[b][4]):
+                d[b] = x
+    return d
+
+
+def tek_isle(durum, maclar, simdi, tz=None):
+    """durum["tek"]: günün her oran basamağında en çok TEK_SAYI tek maç; başlamayanlar her turda yeniden seçilir, başlayan kilitlenir. Bir maç günde bir basamakta."""
+    an, D = simdi.timestamp(), durum.get("tek", {})
+    D = {k: v for k, v in D.items() if an - 150 * 86400 < v["bas"] <= an}
+    gun = lambda t: f"{datetime.fromtimestamp(t, tz):%Y-%m-%d}"
+    dolu, sayi = {(gun(v["bas"]), k.split("|")[0]) for k, v in D.items()}, defaultdict(int)
+    for v in D.values():
+        sayi[gun(v["bas"]), v["b"]] += 1
+    aday = [(x[3] * x[4], b, x, m) for m in maclar if m["bas"] > an for b, x in tek_aday(m["satir"]).items()]
+    for _, b, x, m in sorted(aday, key=lambda z: (-z[0], -z[2][4], str(z[3]["i"]))):
+        g = gun(m["bas"])
+        if (g, str(m["i"])) in dolu or sayi[g, b] >= TEK_SAYI:
+            continue
+        dolu.add((g, str(m["i"])))
+        sayi[g, b] += 1
+        D[f"{m['i']}|{b}"] = {"ev": m["ev"], "dep": m["dep"], "lig": m["lig"], "bas": m["bas"], "kod": x[0], "c": x[1], "n": x[2], "oran": x[3], "p": round(x[4], 4), "mbs": 1, "b": b,
+                              "gol": m.get("gol"), "an": round(an), "s": None}
+    durum["tek"] = D
+    return sum(v["bas"] > an for v in D.values())
+
+
 def isle(durum, maclar, simdi):
     """maclar: [{"i", "mpi", "ev", "dep", "lig", "bas", "gol", "satir"}]. Her maçın seçimi maç başlayana dek güncellenir; bahis artık uymuyorsa düşer (sayılan, son hali)."""
     D, an = durum.setdefault("saglam", {}), simdi.timestamp()
@@ -95,27 +131,33 @@ def isle(durum, maclar, simdi):
 def sonuclandir(durum, u, simdi):
     """Biten maçların sonucu İddaa'nın sonuç servisinden; 3 gün gelmezse sayılmaz."""
     an = simdi.timestamp()
-    acik = {k: v for k, v in durum.get("saglam", {}).items() if v["s"] is None and v["bas"] < an - 110 * 60}
+    acik = defaultdict(list)
+    for d_ in ("saglam", "tek"):
+        for k, v in durum.get(d_, {}).items():
+            if v["s"] is None and v["bas"] < an - 110 * 60:
+                acik[k.split("|")[0]].append(v)
+    hepsi = [v for w in acik.values() for v in w]
     yeni = 0
-    for g in sorted({datetime.fromtimestamp(v["bas"], u.TR).date() for v in acik.values()}):
+    for g in sorted({datetime.fromtimestamp(v["bas"], u.TR).date() for v in hepsi}):
         u._IDDAA_SONUC.pop(f"{g:%Y%m%d}", None)
         for _, _, sc in u._iddaa_gun_sonuclari(g):
-            v = acik.get(str(sc.get("id")))
-            if not v or v["s"] is not None or not u.iddaa_bitti(sc):
+            w = [v for v in acik.get(str(sc.get("id")), []) if v["s"] is None]
+            if not w or not u.iddaa_bitti(sc):
                 continue
             h, a = sc.get("ht") or {}, sc.get("at") or {}
             top = lambda z: h[z] + a[z] if h.get(z) is not None and a.get(z) is not None and (h.get("co") or 0) + (a.get("co") or 0) else None
-            r = tut(v["kod"], v["c"], v["n"], [h.get("r"), a.get("r"), h.get("ht"), a.get("ht"), top("co"), top("hco")])
-            if r is not None:
-                v["s"], v["skor"], yeni = bool(r), f"{h['r']}-{a['r']}", yeni + 1
-    for v in acik.values():
+            for v in w:
+                r = tut(v["kod"], v["c"], v["n"], [h.get("r"), a.get("r"), h.get("ht"), a.get("ht"), top("co"), top("hco")])
+                if r is not None:
+                    v["s"], v["skor"], yeni = bool(r), f"{h['r']}-{a['r']}", yeni + 1
+    for v in hepsi:
         if v["s"] is None and v["bas"] < an - 3 * 86400:
             v["s"] = "yok"
     return yeni
 
 
-def karne(durum):
-    v = [x for x in durum.get("saglam", {}).values() if x["s"] in (True, False)]
+def karne(durum, hangi="saglam"):
+    v = [x for x in durum.get(hangi, {}).values() if x["s"] in (True, False)]
     return {"n": len(v), "tut": sum(x["s"] for x in v), "bek": sum(x["p"] for x in v), "don": sum(x["oran"] * x["s"] for x in v), "oran": sum(x["oran"] for x in v)}
 
 
@@ -150,6 +192,34 @@ def neden(x, D, dizin, benzerlik):
                     c_.append(f"Bu bahis bu sezon {x['ev']} evindeyken {n1} maçta {t1} kez, {x['dep']} deplasmandayken {n2} maçta {t2} kez tuttu.")
                 break
     return " ".join(c_)
+
+
+def tek_bolumu(durum, satir, simdi, zaman):
+    """Sayfa: her oran basamağında, 100 TL'den en çok dönen tek maçlar; en yakın gün."""
+    an, T = simdi.timestamp(), durum.get("tek", {})
+    v = [x for x in T.values() if x["bas"] > an and x["s"] is None]
+    g = min((zaman(x["bas"]).date() for x in v), default=None)
+    v = [x for x in v if zaman(x["bas"]).date() == g]
+    k = karne(durum, "tek")
+    if not v and not k["n"]:
+        return ""
+    y = [f"<section><h2>Her orana tek maç</h2><p>İddaa her maçta ayrı pay keser; kupona maç ekledikçe geri dönüş düşer. 447 maçta hesaplandı, <b>toplam 2.5 oranda</b> 100 TL'den ortalama dönen: "
+         "tek maç <b>88</b>, iki maç 80, üç maç 71, dört maç 63 TL. Burada her oran için payı en az kesilen, tek başına oynanabilen maçlar var.</p>"]
+    if k["n"]:
+        y.append(f"<p><b>Karnesi (30 Aralık'tan beri): {k['n']} maçta {k['tut']} tuttu</b>; {k["bek"]:.1f} bekliyorduk. 100 TL'den ortalama {100 * k['don'] / k['n']:.0f} TL.</p>")
+    if g:
+        y.append(f"<h3>{'Bugün' if g == simdi.astimezone(zaman(an).tzinfo).date() else f'{g:%d.%m}'}</h3>")
+    for b, (a, c) in enumerate(BASAMAK):
+        w = sorted((x for x in v if x["b"] == b), key=lambda x: -x["oran"] * x["p"])
+        if w:
+            o = sum(x["oran"] * x["p"] for x in w) / len(w)
+            y.append(f"<p><b>{a:.2f}-{c:.2f} oran</b> <small>100 TL'den ortalama {100 * o:.0f} TL</small></p><ul class='ms-liste'>{''.join(map(satir, w))}</ul>")
+    son = sorted((x for x in T.values() if x["s"] in (True, False)), key=lambda x: -x["bas"])[:30]
+    if son:
+        y.append("<details><summary><b>Son sonuçlar</b></summary><ul class='ms-liste'>" + "".join(
+            f"<li>{'✅' if x['s'] else '❌'} {html.escape(x['ev'])} - {html.escape(x['dep'])} {html.escape(x.get('skor', ''))}: "
+            f"{html.escape(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
+    return "".join(y) + "<p><small>100'ün altı uzun vadede kayıp demek. Bu liste kaybı en aza indirir, kâr ettirmez.</small></p></section>"
 
 
 def sayfa(durum, D, u, simdi):
@@ -189,4 +259,4 @@ def sayfa(durum, D, u, simdi):
             f"<li>{'✅' if x['s'] else '❌'} {e(x['ev'])} - {e(x['dep'])} {e(x.get('skor', ''))}: {e(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
     if D:
         top.append("<p><small>Takım verisi: <a href='https://sportscore.com' rel='nofollow noopener' target='_blank'>Powered by SportScore</a></small></p>")
-    return "".join(top) + "</section>"
+    return tek_bolumu(durum, satir, simdi, zaman) + "".join(top) + "</section>"

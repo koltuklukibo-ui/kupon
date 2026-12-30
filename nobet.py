@@ -777,16 +777,18 @@ def saglam_isle(durum, eslesme, by_id, simdi):
                 if p and (o.get("odd") or 0) > 1.01:
                     satir.append((kod, sov, str(o.get("n")), o["odd"], p, p_.get("mbc") or ie.get("mbc") or 1))
         gol = None
-        if saglam.sec(satir):
+        if saglam.sec(satir) or saglam.tek_aday(satir):
             try:
                 gol = beklenti(P, ie, f"s{len(maclar)}")
             except Exception:
                 pass
         maclar.append({"i": i_, "ev": ie.get("hn"), "dep": ie.get("an"), "lig": lig, "bas": ie.get("d"), "gol": [round(x, 2) for x in gol[:2]] if gol else None, "satir": satir})
-    say, biten = saglam.isle(durum, maclar, simdi), saglam.sonuclandir(durum, u, simdi)
-    k = saglam.karne(durum)
+    say, tek_, biten = saglam.isle(durum, maclar, simdi), saglam.tek_isle(durum, maclar, simdi, u.TR), saglam.sonuclandir(durum, u, simdi)
+    k, kt = saglam.karne(durum), saglam.karne(durum, "tek")
     print(f"En sağlam: {len(maclar)} maçtan {say} seçim, yeni sonuçlanan {biten}; karne {k['n']} maçta {k['tut']} tuttu (beklenen {k['bek']:.1f}, dönüş "
-          f"{100 * k['don'] / max(1, k['n']):.0f})")
+          f"{100 * k['don'] / max(1, k['n']):.0f}); her orana tek maç: {tek_} bekleyen, basamaklar "
+          f"{[sum(v['b'] == b for v in durum['tek'].values() if v['bas'] > simdi.timestamp()) for b in range(len(saglam.BASAMAK))]}, tek oynanabilen bahis "
+          f"{sum(x[5] <= 1 for m in maclar for x in m['satir'])}/{sum(len(m['satir']) for m in maclar)}, karne {kt['n']} maçta {kt['tut']} (beklenen {kt['bek']:.1f}, dönüş {100 * kt['don'] / max(1, kt['n']):.0f})")
 
 
 def main():

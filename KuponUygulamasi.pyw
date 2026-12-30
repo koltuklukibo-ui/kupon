@@ -9817,7 +9817,7 @@ def rahat_kupon(havuz, detay, alt=1.5, ust=2.3):
     return (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
 
 
-DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 2-3 bahis (hedef: 3 denemede 1)"
+DENGELI_BASLIK = "Dengeli kupon: 2.5-3.5 oran, en sık tutan 1-3 bahis (hedef: 3 denemede 1)"
 DENGELI2_BASLIK = "Dengeli kupon 2: başka maçlarla 2.5-3.5 oran (hedef: 3 denemede 1)"
 TEK_BASLIK = "Tek maç, 5 oran: tek bahisle 4.7-6.5 oran (hedef: 6 denemede 1)"
 TEK2_BASLIK = "Tek maç, 5 oran 2: başka maç, tek bahisle 4.7-6.5 oran"
@@ -10273,7 +10273,20 @@ def kupon_listesi(havuz, detay=None):
     # Artık ilk seçim hakkı ana kuponun, sonra rahat kupon (kullanıcı isteği 20.12: "gönül rahatlığıyla oynayayım")
     rahat = kaydet(rahat_kupon(uyumlu(bos(havuz)), detay))
     deger_ = kaydet(degerli_kupon(uyumlu(bos(havuz)), detay))
-    dengeli = kaydet(en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5))
+    # 30.12 (kullanıcı: "çok az geri dönüş"): her maç İddaa'ya ayrı pay demek. 447 maçta 2.5 orana tek maçla 100 TL'den 88, iki maçla 80, üç
+    # maçla 71 dönüyor; bizim 2.5-3.5'lik kuponlar 78-80 idi. Aynı oranı daha sık tutan tek bahis varsa kupon odur
+    def tek_ya_da(k_, ad_):
+        try:
+            t_ = tek_mac_bes([(m, sec) for m, sec in tam if mac_no(m) not in kullanilan], detay, 2.5, 3.5, 0.22, 0.45) if IDDAA else []
+        except Exception as h:
+            print(f"{ad_}: tek maç denenemedi: {type(h).__name__}: {h}")
+            t_ = []
+        yeni_ = (math.log(t_[0][0]), t_[0][1], [(t_[0][2], t_[0][3])]) if t_ else None
+        if not ARG_KLASOR_TEST():
+            yaz_ = lambda z: f"{len(z[2])} maç, oran {z[1]:.2f}, tutma %{100 * math.exp(z[0]):.0f}, 100 TL'den {100 * z[1] * math.exp(z[0]):.0f}" if z else "yok"
+            print(f"{ad_}: kombine {yaz_(k_)}; tek maç {yaz_(yeni_)} ({len(t_)} aday)")
+        return yeni_ if yeni_ and (not k_ or yeni_[0] > k_[0]) else k_
+    dengeli = kaydet(tek_ya_da(en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5), "Dengeli kupon"))
     # Yorumcu kuponu (21.12): kayıtlarımızda oranları geçen tek bilgi kaynağı maç önü yorumcuları (216 tahminde 120
     # tuttu, oranlar 110 bekliyordu). Yalnız yorumcuların desteklediği, karşı yorumu olmayan bahislerden 2-3 bacak.
     yorumcu_k = None
@@ -10298,7 +10311,7 @@ def kupon_listesi(havuz, detay=None):
                      if yorumcu_k else "kurulamadı"))
     # Kupon karnesi (21.12): 5+ oranlı ek kuponlar 14'te 0 tuttu. Kalan maçlardan ikinci bir 2.5-3.5 oranlı kupon
     # (en az %25 tutma) daha çok tutan kupon demek; 5+ ek kuponlar ondan sonra kalan maçlarla kurulur
-    dengeli2 = bos(ana_havuz) and en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5)
+    dengeli2 = tek_ya_da(bos(ana_havuz) and en_iyi_yapi(uyumlu(bos(ana_havuz)), 2.5, 3.5) or None, "Dengeli kupon 2")
     dengeli2 = kaydet(dengeli2 if dengeli2 and math.exp(dengeli2[0]) >= 0.25 else None)
     if not ana and detay is not None and not ARG_KLASOR_TEST():
         print(f"Ana kupon kurulamadı: süzgeçten sonra {len(bos(havuz))} maç; süzgeçsiz kurulabilir miydi: "
@@ -10945,7 +10958,7 @@ def karma_kuponlar(havuzlar, detay, adet=2):
     return sonuc
 
 
-def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
+def tek_mac_bes(tam, detay, alt=4.7, ust=6.5, p_alt=0.12, p_ust=0.30):
     """Kullanıcı isteği (22.12): "5 oranlı kuponları tutturmak için". 5 orana 3-4 maç birleştirerek çıkmak İddaa'nın
     payını 3-4 kez ödemek demek: gerçek 5+ kuponlarımız 56'da 7 (%12.5) tuttu. Aynı orana tek maçta, tek bahisle
     ("Beraberlik ve KG Var", "Ev sahibi tam 1 farkla" gibi) çıkınca pay bir kez ödenir. Sonuçlanan İddaa kayıtlarında
@@ -10953,7 +10966,7 @@ def tek_mac_bes(tam, detay, alt=4.7, ust=6.5):
     ihtimaller %18.3 diyordu). Aday: tek başına oynanabilen (MBS 1), gerçek İddaa oranı olan gol/taraf bahisleri;
     oranı yükselen ya da yorumcuların ters olduğu bahis alınmaz. Döner: tutma ihtimaline göre sıralı [(p, oran, m, s)]."""
     v = []
-    for m, sec in fiyatli_adaylar(tam, detay, 0.12, 0.30, alt, ust, 0.84, 1):
+    for m, sec in fiyatli_adaylar(tam, detay, p_alt, p_ust, alt, ust, 0.84, 1):
         sec = [s_ for s_ in sec if detay is None or not (gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_))]
         if not sec:
             continue
@@ -20832,7 +20845,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612300406"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612301011"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
