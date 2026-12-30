@@ -49,3 +49,5 @@
 - **İki takım karşılaştırması** (30.12 17.21; saglam.py gollu_isle/gollu_bolumu, durum["gollu"], test t73): "En sağlam" sekmesinin en başında; 30 saatlik maçlar, Premier Lig ayrı. 15.631 maçta tutarlı (gece29/gol77.py).
 - Erken gol sınırı GOL_ERKEN .7875 (dk ≤46): karışık 200'de 136 (98), gol isteyen 58'de 38. Araç gece29/karisik785.py, erken_gol.py.
 - Günün kombinesi: "oynamam" denen bacak artık kurarken de elenir (30.12'de Kilmarnock bacağı yüzünden kilitlenmedi, gün kombinesiz kaldı).
+- **Orta oran** (30.12 17.41; canli.py orta_oran_mi/orta_oran_acik, test t74): seçicinin ihtimali %40-55 olan önerisi 1.60-2.35 orandaysa ve değer ≥ .84 ise telefona "Orta oran" başlığıyla gider. Oynatma: tek başına 82'de 45, karışık 207'de 135 (98). Kendi freni var. Araç gece29/orta2.py.
+- **Maç okuması** (mac_okuma): bildirimde "Maçı okuyunca: ..."; kayıtta "okuma" puanı, karara katılmaz (oynatmada tutanı ayırmadı: destek 20'de 14, ters 38'de 28; gece29/okuma_sina.py). 1-2 hafta sonra canlı kayıttan yeniden bak.
