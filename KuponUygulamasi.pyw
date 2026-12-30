@@ -4074,6 +4074,45 @@ def nobet_html(simdi):
     return "".join(yazi)
 
 
+PL_PARCA = []  # bu çalışmada yazılan Premier Lig kombinesi (kilitli ya da yeni): Kuponlar sekmesinin üstüne alınır
+
+
+def premier_bolumu(simdi):
+    """30.12 17.56 (kullanıcı: "kupon sekmesinde Premier Lig kuponu yok"): kombine "Öbür kuponlar" adlı kapalı bölümün içinde kalıyordu. Maç olan en yakın günün Premier Lig
+    maçları tek tek: beklenen gol, tutması en olası bahis ve daha yüksek oranlı tek maç (nöbetin listeleri; saglam.py)."""
+    try:
+        import saglam
+        d = nobet_durumu() or {}
+        an, e = simdi.timestamp(), html.escape
+        pl = lambda x: (x.get("lig") or "").startswith("İngiltere Premier") and x["bas"] > an
+        M = {}
+        for x in d.get("gollu", []):
+            if pl(x) and min(x["gol"]) > 0:
+                M.setdefault((x["bas"], x["ev"], x["dep"]), {})["gol"] = x["gol"]
+        for ad_, liste in (("s", d.get("saglam", {})), ("t", d.get("tek", {}))):
+            for x in liste.values():
+                if pl(x) and x.get("s") is None:
+                    M.setdefault((x["bas"], x["ev"], x["dep"]), {})[ad_] = x
+        if not M:
+            return ""
+        gun = min(datetime.fromtimestamp(k[0], TR).date() for k in M)
+        satir = []
+        for (bas, ev, dep), v in sorted(M.items()):
+            t_ = datetime.fromtimestamp(bas, TR)
+            if t_.date() != gun or not (v.get("s") or v.get("t")):
+                continue
+            b_ = lambda x: f"<b>{e(saglam.ad(x['kod'], x['c'], x['n'], ev, dep))}</b> · oran {x['oran']:.2f} · tutma %{100 * x['p']:.0f}" + (f" · en az {x['mbs']} maçlık kuponda" if x["mbs"] > 1 else "")
+            satir.append(f"<li><b>{e(ev)} - {e(dep)}</b> <small>{t_:%H:%M}" + (f", beklenen gol {v['gol'][0]:.1f} - {v['gol'][1]:.1f}".replace(".", ",") if v.get("gol") else "") + "</small>"
+                         + (f"<br>Sağlam: {b_(v['s'])}" if v.get("s") else "") + (f"<br>Daha yüksek oran: {b_(v['t'])}" if v.get("t") else "") + "</li>")
+        if not satir:
+            return ""
+        return (f"<section><h2>Premier Lig: maç maç bahisler ({'bugün' if gun == simdi.astimezone(TR).date() else f'{gun:%d.%m}'})</h2><ul class='ms-liste'>{''.join(satir)}</ul>"
+                "<p><small>Her maçtan en olası bahis ve payı az kesilen daha yüksek oran. Maç başlayana dek yenilenir. Uzun vadede kâr ettirmez.</small></p></section>")
+    except Exception as h:
+        print(f"Premier Lig bölümü yazılamadı: {type(h).__name__}: {str(h)[:100]}")
+        return ""
+
+
 def nobet_kutusu(simdi):
     """Kuponlar sekmesinin başında: oran nöbetinin hâlâ değerli görünen açık uyarıları (kısa)."""
     d = nobet_durumu() or {}
@@ -11312,6 +11351,8 @@ def kilitli_kuponlar(bolum_adi, detay, kayit, simdi, kaynak=None, an=None):
                 if b["ad"] not in SECILEN.setdefault((b["no"], b["tarih"]), []):
                     SECILEN[(b["no"], b["tarih"])].append(b["ad"])
             parca.append(kilitli_metin(baslik, x, simdi, an))
+            if b_ == PL_BASLIK:
+                PL_PARCA.append(parca[-1])
             continue
         k = (sum(math.log(s[2]) for _, s in sec), math.prod(s[1] for _, s in sec), sec)
         if not any(z in b_ for z in KARNESIZ):
@@ -11319,6 +11360,8 @@ def kilitli_kuponlar(bolum_adi, detay, kayit, simdi, kaynak=None, an=None):
         not_ = (f"<p class='fis-not'><small>🔒 Saat {e(an or KUPON_KILIT_AN[0])} itibarıyla sabit: bacakları gün içinde değişmez, oran ve ihtimal güncellenir (o andaki toplam {x['oran']:.2f})."
                 + (f" <b>Sonradan zayıflayan:</b> {e(' | '.join(uyari))} Karar senin." if uyari else "") + "</small></p>")
         parca.append(tablo(b_, k, detay).replace("<div class='delik'></div>", not_ + "<div class='delik'></div>", 1))
+        if b_ == PL_BASLIK:
+            PL_PARCA.append(parca[-1])
         if x.get("sis"):
             try:
                 sis_ = sistem_kuponu([(KILIT_MAC[b["no"]][0], [kilit_secenek(detay, *KILIT_MAC[b["no"]], b)]) for b in x["sis"]])
@@ -11340,6 +11383,7 @@ def kuponlar(havuz, detay, bolum_adi, kayit):
     # yan kuponlar kurulamadıysa boş kutuları gösterilmez
     liste = [(b, k) for b, k in liste if k or b not in (PL_BASLIK, DENGELI2_BASLIK, TEK_BASLIK, TEK2_BASLIK, YORUMCU_BASLIK)]
     parcalar = [tablo(b, k, detay) for b, k in liste]
+    PL_PARCA.extend(p_ for (b, k), p_ in zip(liste, parcalar) if b == PL_BASLIK and k)
     # sistem kuponu kupon_listesi içinde, ana kupondan hemen sonra kuruldu (ana kuponun bacaklarını kullanabilir)
     ana_mac = {mac_no(m) for b, k in liste if k and b.startswith("Ana kupon") for m, _ in k[2]}
     sis = SISTEM_SONUC.pop(id(havuz), None)
@@ -20561,6 +20605,7 @@ def calistir(a):
     TEKK_HAVUZ.clear()
     TUR_SAYI.clear()
     KUPON_HEPSI.clear()
+    PL_PARCA.clear()
     SISTEM_HEPSI.clear()
     KILIT_MAC.clear()
     KILIT_MAC.update({mac_no(m_): (m_, sec_) for m_, sec_ in havuz})
@@ -20703,11 +20748,21 @@ def calistir(a):
         print(f"Geniş havuz bölümü yazılamadı: {type(h).__name__}: {h}")
     # 27.12 (kullanıcı: "en sağlamından 1 tane koysun"): en üstte tek kupon, öbür kuponlar kapalı bölümde
     ober_ = genis_ + degisenler(havuz, a.klasor, simdi) + iddaa_tekleri(havuz, detay) + govde
+    # 30.12 17.56: Premier Lig kombinesi kapalı bölümde kalmaz; altına maçların tek tek bahisleri yazılır
+    pl_ = ""
+    for p_ in PL_PARCA:
+        if ober_.count(p_) == 1:
+            ober_, pl_ = ober_.replace(p_, ""), pl_ + p_
+    pl_acik = bool(pl_)
+    n_ober -= pl_acik
+    pl_ += premier_bolumu(simdi) if not a.klasor else ""
+    if not a.klasor:
+        print(f"Premier Lig açıkta: kombine {'yukarı alındı' if pl_acik else 'YERİNDE KALDI' if PL_PARCA else 'bugün yok'}, maç maç {pl_.count('<br>Sağlam')} maç")
     if tekk_:
         ober_ = ("<details class='oburleri'><summary><b>Öbür kuponlar ve seçenekler</b>" + (f" <small>({n_ober} kupon, daha riskli)</small>" if n_ober else "")
                  + "</summary>" + gunun_onerisi([x for x in kayit if not x[0].endswith((TEKK_BASLIK, BES_BASLIK))]) + ober_ + "</details>")
     alt_ = nobet_kutusu(simdi) + gec_kalan_oranlar(havuz, a.klasor, simdi, detay) + gunun_yorumu(havuz, ozet, kayit, detay)
-    govde = tekk_ + ober_ + alt_ if tekk_ else gunun_onerisi(kayit) + alt_ + ober_
+    govde = tekk_ + pl_ + ober_ + alt_ if tekk_ else gunun_onerisi(kayit) + pl_ + alt_ + ober_
     # her çalışmada kendi kendini denetler: kuponlardaki hiçbir bahis senaryosuyla çelişmemeli, gerekçesiz olmamalı
     denetim_ = [(b_, m, s_) for b_, k_ in kayit for m, s_ in (k_[2] if k_ else [])
                 if gerekcesiz_bahis(detay, m, s_) or senaryo_karsiti(detay, m, s_)]
@@ -20872,7 +20927,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612301448"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612301502"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
