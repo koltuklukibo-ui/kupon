@@ -2938,7 +2938,7 @@ def taraf_acik(durum):
 
 TABLO_AD = "maçın gidişine göre en sağlam bahis"
 TABLO_ESIK, TABLO_EN_AZ, TABLO_SINAV = 0.83, 1.40, 30
-TABLO_TELEFON = 0.55  # 30.12 (kullanıcı: "%61-63'e çıkacak"): telefona yalnız ihtimali en az bu olan gider. Kayıtta ≥.55: 117'de 82 (%70, oran 1.46); .50 altı: 53'te 21 (%40)
+TABLO_TELEFON = 0.55  # 30.12 (kullanıcı: "%61-63'e çıkacak"): telefona yalnız ihtimali en az bu olan gider. Kayıtta ≥.55: 180'de 120 (%67, oran 1.46, dönüş 97); eşik seçildikten sonraki, hiç görmediği 63 maçta 38 (%60, dönüş 88 ± 9). .50 altı: 53'te 21 (%40)
 TABLO_TUR = (4, 14, 23, 34, 131)
 TABLO_DILIM = (32, 46, 58, 66, 72, 78, 99)
 TABLO0 = {  # 29.12 23.24'te dondurulan ilk tablo (377 maç); sonra sistem kendi kaydından yeniler
@@ -3067,7 +3067,7 @@ def tablo_nedeni(st, n, h, a, dk, ev, dep, od, E, ipi, karne_):
                        else "aynı skor ve dakikada İddaa bu bahse hep olduğundan az ihtimal veriyor")
     k, tut, gerek = karne_
     return (f"Neden: {y}.\nİddaa'nın oranı %{100 * ipi:.0f} demek; bu skor ve dakikada gerçeği %{100 * E:.0f}. 100 TL'den beklenen ortalama {100 * E * od:.0f} TL.\n"
-            + "Eski maçlarda bu kadar sağlam bulduğumuz 117 bahsin 82'si tuttu (%70)."
+            + "Bugüne dek bu kadar sağlam bulduğumuz 180 bahsin 120'si tuttu (%67)."
             + (f" Bu seçicinin gerçek kaydı: {k} öneride {tut} tuttu (başa baş için {gerek:.0f} gerekiyordu)." if k >= 10 else "") + " Kâr kanıtlı değil.")
 
 
