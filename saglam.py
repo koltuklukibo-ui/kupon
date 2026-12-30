@@ -194,6 +194,50 @@ def neden(x, D, dizin, benzerlik):
     return " ".join(c_)
 
 
+PAY77 = 0.782  # 77. dakikaya kadar atılan gollerin payı (207 bin gol)
+
+
+def gollu_isle(durum, maclar, simdi):
+    """durum["gollu"]: önümüzdeki 30 saatin maçları, iki takımın gol beklentisiyle (30.12 17.21, kullanıcı: "iki takımı karşılaştıracaksın, 77'ye kadar olan golleri söyle").
+    15.631 maçta doğru çıktı: en gollü beşte birde 77'ye kadar en az 1 gol %93 dedik, %94 oldu; en az 2 gol %75 / %77; en golsüzde %83 / %84 ve %53 / %54."""
+    an = simdi.timestamp()
+    durum["gollu"] = [{"ev": m["ev"], "dep": m["dep"], "lig": m["lig"], "bas": m["bas"], "gol": m["gol"], "o15": m.get("o15")}
+                      for m in sorted(maclar, key=lambda m: m["bas"]) if m.get("gol") and an < m["bas"] < an + 30 * 3600]
+    return len(durum["gollu"])
+
+
+def gol77(a, b):
+    """(77'ye kadar en az 1 gol, en az 2 gol, ilk golü ev sahibinin atması - gol olursa)"""
+    m = (a + b) * PAY77
+    return 1 - math.exp(-m), 1 - math.exp(-m) * (1 + m), a / (a + b)
+
+
+def gollu_bolumu(durum, simdi, zaman):
+    e, v = html.escape, [x for x in durum.get("gollu", []) if x["bas"] > simdi.timestamp() and min(x["gol"]) > 0]
+    if not v:
+        return ""
+    bug = min(zaman(x["bas"]).date() for x in v)
+    v = [x for x in v if zaman(x["bas"]).date() == bug]
+
+    def satir(x):
+        b1, b2, ev_ = gol77(*x["gol"])
+        ilk = f"{x['ev']} %{100 * ev_:.0f}" if ev_ >= .55 else f"{x['dep']} %{100 * (1 - ev_):.0f}" if ev_ <= .45 else "ortada"
+        g = [f"{z:.1f}".replace(".", ",") for z in x["gol"]]
+        return (f"<li><b>{e(x['ev'])} - {e(x['dep'])}</b> <small>{e(x['lig'] or '')}, {zaman(x['bas']):%H:%M}</small><br>Beklenen gol {g[0]} - {g[1]} · 77'ye kadar en az 1 gol <b>%{100 * b1:.0f}</b>, "
+                f"en az 2 gol <b>%{100 * b2:.0f}</b> · ilk gol: {e(ilk)}" + (f" · İddaa 1.5 Üst {x['o15']:.2f}" if x.get("o15") else "") + "</li>")
+    pl = [x for x in v if (x["lig"] or "").startswith("İngiltere Premier")]
+    ob = sorted((x for x in v if x not in pl), key=lambda x: -sum(x["gol"]))
+    y = ["<section><h2>İki takım karşılaştırması: gol beklentisi</h2><p>Her maç için iki takımın atması beklenen gol. 15.631 maçta denendi: 77. dakikaya kadar en az 2 gol için "
+         "%75 dediğimizde %77, %53 dediğimizde %54 çıktı.</p>"]
+    if pl:
+        y.append(f"<h3>Premier Lig ({bug:%d.%m})</h3><ul class='ms-liste'>{''.join(map(satir, sorted(pl, key=lambda x: -sum(x['gol']))))}</ul>")
+    if ob:
+        y.append(f"<h3>Öbür liglerde en gollü {min(10, len(ob))} maç</h3><ul class='ms-liste'>{''.join(map(satir, ob[:10]))}</ul>")
+    if len(ob) > 14:
+        y.append(f"<details><summary><b>En az gol beklenen 5 maç</b></summary><ul class='ms-liste'>{''.join(map(satir, ob[:-6:-1]))}</ul></details>")
+    return "".join(y) + "<p><small>İlk gol yüzdesi, maçta gol olursa diye okunur. İddaa oranı bu beklentiyi zaten içerir; liste bilgi içindir.</small></p></section>"
+
+
 def tek_bolumu(durum, satir, simdi, zaman):
     """Sayfa: her oran basamağında, 100 TL'den en çok dönen tek maçlar; en yakın gün."""
     an, T = simdi.timestamp(), durum.get("tek", {})
@@ -259,4 +303,4 @@ def sayfa(durum, D, u, simdi):
             f"<li>{'✅' if x['s'] else '❌'} {e(x['ev'])} - {e(x['dep'])} {e(x.get('skor', ''))}: {e(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
     if D:
         top.append("<p><small>Takım verisi: <a href='https://sportscore.com' rel='nofollow noopener' target='_blank'>Powered by SportScore</a></small></p>")
-    return tek_bolumu(durum, satir, simdi, zaman) + "".join(top) + "</section>"
+    return gollu_bolumu(durum, simdi, zaman) + tek_bolumu(durum, satir, simdi, zaman) + "".join(top) + "</section>"

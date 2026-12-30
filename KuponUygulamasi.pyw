@@ -10661,11 +10661,22 @@ def gunun_kombinesi(havuzlar, detay, once=None):
         for n, v in s_.items():
             secili.setdefault(n, set()).update(v)
     eski_ = {(b["no"], b["ad"]) for b in once or ()}
-    aday, kalan = [], []
+    aday, kalan, kotular = [], [], set()
+
+    def kotu_mu(m, x):
+        try:
+            r = detay is not None and benim_gorusum(detay, m, x)[0] == "kotu"
+        except Exception:
+            r = False
+        if r:
+            kotular.add((mac_no(m), x[0]))
+        return r
     for h, _, _ in havuzlar:
         for m, sec in h:
             n_ = mac_no(m)
             for x in sec:
+                if (n_, x[0]) in eski_ and kotu_mu(m, x):  # 30.12: Kilmarnock bacağı "oynamam"a düşünce kombine kilitlenmedi, o gün kuponsuz kaldı; bacak değişir, kupon kalır
+                    continue
                 if (n_, x[0]) in eski_:  # yayımlanmış bacak: küçük oran oynamaları kuponu değiştirmez
                     if 1.20 <= x[1] <= 2.4 and (korner_firsati(x) or x[2]) >= 0.50 and x[2] * x[1] >= 0.80 and (n_, x[0]) not in HAREKET_KOTU and iddaa_mbs(m, x) <= 4 and not any(
                             b_ != x[0] and celisir(detay, m, x[0], b_) for b_ in secili.get(n_, ())) and all(z[3] != n_ for z in kalan):
@@ -10682,7 +10693,7 @@ def gunun_kombinesi(havuzlar, detay, once=None):
                     continue
                 g_ = guven_sinyalleri(detay, m, x)
                 arti, eksi = sum(ok for _, ok in g_), sum(not ok for _, ok in g_)
-                if arti < 1 or eksi > 2:
+                if arti < 1 or eksi > 2 or kotu_mu(m, x):
                     continue
                 pay = 0.05 if m["Div"] in BUYUK else 0.02 if m["Div"] in KOMB_TANIDIK else 0.0
                 aday.append((math.log(kf_ or x[2]) + pay - 0.015 * eksi - cesit_ceza(x) / 2, x[2], x[1], n_, _komb_tur(x[0]), eksi, m, x))
@@ -10690,7 +10701,7 @@ def gunun_kombinesi(havuzlar, detay, once=None):
     en = None
     if once:
         for b in once:
-            if all(z[3] != b["no"] for z in kalan) and (z_ := kilitli_bacak(detay, b)):
+            if (b["no"], b["ad"]) not in kotular and all(z[3] != b["no"] for z in kalan) and (z_ := kilitli_bacak(detay, b)):
                 kalan.append(z_)
         KOMB_NOT["cikan"] = [f"{b['mac']} {b['ad']}" for b in once if (b["no"], b["ad"]) not in {(z[3], z[7][0]) for z in kalan}]
         if len(kalan) == len(once):
@@ -20861,7 +20872,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612301343"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612301428"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -2941,8 +2941,10 @@ TABLO_ESIK, TABLO_EN_AZ, TABLO_SINAV = 0.83, 1.40, 30
 TABLO_TELEFON = 0.55  # 30.12 (kullanıcı: "%61-63'e çıkacak"): telefona yalnız ihtimali en az bu olan gider. Kayıtta ≥.55: 180'de 120 (%67, oran 1.46, dönüş 97); eşik seçildikten sonraki, hiç görmediği 63 maçta 38 (%60, dönüş 88 ± 9). .50 altı: 53'te 21 (%40)
 # 30.12 16.37 (kullanıcı: "hiç üst gelmiyor"): telefona gelen 180 önerinin 179'u "gol olmasın" bahsiydi, çünkü İddaa üstte hep biraz daha çok kesiyor ve .83 sınırını
 # yalnız 1'i geçiyordu. Üst ve KG Var, ihtimali yine en az %55 ise .79'dan da gider (dk 20-70). 425 maçta oynatınca: karışık liste 185'te 126 (%68, dönüş 99), eskisi 180'de 120
-# (%67, 97); üst olan 20'nin 15'i tuttu. .78'e inilirse üst 153 olur ama toplam %63'e, dönüş 90'a düşüyor
-GOL_ESIK, GOL_SON_DK = 0.79, 70
+# (%67, 97); üst olan 20'nin 15'i tuttu. .78'e inilirse toplam %63'e, dönüş 90'a düşüyor.
+# 17.21 (kullanıcı: "77'ye kadar olan golleri veri söylemez mi"): 46. dakikaya kadar sınır .7875. Karışık liste 200'de 136 (%68, dönüş 98); gol isteyen 20 yerine 58, 38'i tuttu
+# (%66, 93). Takım karşılaştırması ayrıca denendi: hesabımızın İddaa'dan 3+ puan fazla gol gördüğü 78 maçta %62 dedik, İddaa %57, gerçek %51; seçime katılmadı
+GOL_ESIK, GOL_ERKEN, GOL_SON_DK = 0.79, 0.7875, 70
 TABLO_TUR = (4, 14, 23, 34, 131)
 TABLO_DILIM = (32, 46, 58, 66, 72, 78, 99)
 TABLO0 = {  # 29.12 23.24'te dondurulan ilk tablo (377 maç); sonra sistem kendi kaydından yeniler
@@ -3046,7 +3048,7 @@ def tablo_sec(durum, v, h, a, dk):
     for od, m, n, p, ipi in v:
         if m.get("st") in TABLO_TUR and TABLO_EN_AZ <= od < 3.0 and abs(p - ipi) <= FARK_UST:
             E = tablo_ihtimali(durum, m["st"], n, h, a, dk, ipi)
-            sinir = GOL_ESIK if gol_ister(m["st"], n) and dk <= GOL_SON_DK and E is not None and E >= TABLO_TELEFON else TABLO_ESIK
+            sinir = (GOL_ERKEN if dk <= 46 else GOL_ESIK) if gol_ister(m["st"], n) and dk <= GOL_SON_DK and E is not None and E >= TABLO_TELEFON else TABLO_ESIK
             if E is not None and E * od >= sinir and (not en or E * od > en[0]):
                 en = (E * od, E, ipi)
     return en and en[1:]
@@ -3078,7 +3080,7 @@ def tablo_nedeni(st, n, h, a, dk, ev, dep, od, E, ipi, karne_):
     k, tut, gerek = karne_
     if gol_ister(st, n) and E * od < TABLO_ESIK:
         return (f"Neden: gol isteyen bahis. Tutma ihtimali öbür sağlam bahisler kadar, %{100 * E:.0f}; İddaa da %{100 * ipi:.0f} diyor. 100 TL'den beklenen ortalama {100 * E * od:.0f} TL.\n"
-                "Eski kayıtta bu türden 20 bahsin 15'i tuttu; sayı az, uzun vadede 10'da 6 bekle. Kâr kanıtlı değil.")
+                "Eski kayıtta bu türden 58 bahsin 38'i tuttu (%66); uzun vadede 10'da 6 bekle. Kâr kanıtlı değil.")
     return (f"Neden: {y}.\nİddaa'nın oranı %{100 * ipi:.0f} demek; bu skor ve dakikada gerçeği %{100 * E:.0f}. 100 TL'den beklenen ortalama {100 * E * od:.0f} TL.\n"
             + "Bugüne dek bu kadar sağlam bulduğumuz 180 bahsin 120'si tuttu (%67)."
             + (f" Bu seçicinin gerçek kaydı: {k} öneride {tut} tuttu (başa baş için {gerek:.0f} gerekiyordu)." if k >= 10 else "") + " Kâr kanıtlı değil.")

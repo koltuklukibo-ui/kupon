@@ -46,3 +46,6 @@
   29.12 22.50'den beri yatan 14'ün 11'i ihtimali %55 altı önerilerdi; onlar 30.12 07.07'den beri telefona gitmiyor.
 - Yatan önerinin sonuç mesajında "Neden: 88. dakikaya kadar tutuyordu, X golü bozdu" satırı (yatma_nedeni, t71).
 - **Üst / KG Var telefona** (kullanıcı 30.12 16.37 "hiç üst gelmiyor"): GOL_ESIK .79 (öbürleri .83), ihtimal ≥%55, dk 20-70. Oynatma: karışık 185'te 126 (99), eski 180'de 120 (97); üst 20'de 15. .78'de üst 153'e çıkar, toplam %63/90'a iner. Araç gece29/ust3.py, test t72.
+- **İki takım karşılaştırması** (30.12 17.21; saglam.py gollu_isle/gollu_bolumu, durum["gollu"], test t73): "En sağlam" sekmesinin en başında; 30 saatlik maçlar, Premier Lig ayrı. 15.631 maçta tutarlı (gece29/gol77.py).
+- Erken gol sınırı GOL_ERKEN .7875 (dk ≤46): karışık 200'de 136 (98), gol isteyen 58'de 38. Araç gece29/karisik785.py, erken_gol.py.
+- Günün kombinesi: "oynamam" denen bacak artık kurarken de elenir (30.12'de Kilmarnock bacağı yüzünden kilitlenmedi, gün kombinesiz kaldı).
