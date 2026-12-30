@@ -39,4 +39,9 @@
 - **En az 1.60 bacak** (kullanıcı 30.12; BACAK_ALT, yedek 1.40): toplamı 2.5+ olan bütün kuponlar, Günün tek kuponu, karma, kombine (artık 3-4 maç), nöbet kuponları. Az kayıplı ve Rahat dışında.
 - **Takım simülasyonu denendi, eklenmedi** (is/sim): 86 bin maçla öğrenip 28.839 maçta sınandı. Stil verisi (şut, isabet, korner, devre golleri, öndeyken/gerideyken) orana eklenince hata payı %0.04 iyileşiyor (gürültü).
   Oransız takım simülasyonu orandan 15+ puan iyimserken %48 diyor, gerçek %28 (oran %29): ayrıştıkları yerde oran haklı.
-- **Canlıda alt sınır 1.60 denendi**: 79'da 49 (%62) ama sistemin beklediği %51, son üçte birde 27'de 12. 1.40 sınırı kaldı.
+- **Canlıda alt sınır 1.60 denendi**: aynı son maçlarda 1.40 sınırı 60'ta 40 (dönüş 97), 1.60 sınırı 33'te 17 (85). 1.40 kaldı; kullanıcı isterse değişir.
+- **Yatanlar incelendi (30.12 16.05)**: Newroz-Al Mosul KG Yok 1.46 (69. dk, 0-1, 90'da bozuldu) ve Buriram-BG Pathum X 1.49 (78. dk, 0-0, 86-89'da bozuldu). Tekrarlanabilir hata yok.
+  15.631 maçlık arşivde 78'de 0-0 biten %64 berabere; yatanların %56'sı 86'dan sonra. 180 telefon önerisinde tür, dakika, güç, şut, "hesap ile karar ayrışması" yatanı ayırmıyor.
+  dagilim'i sınarken tempo_carpani'yı uygulamayı unutma: onsuz "gollü maçta gol eksik" gibi görünür, düzeltme zaten var. Tür başına otomatik fren denendi: durdurduğu 10-13 maçın 8-9'u tutuyordu, konmadı.
+  29.12 22.50'den beri yatan 14'ün 11'i ihtimali %55 altı önerilerdi; onlar 30.12 07.07'den beri telefona gitmiyor.
+- Yatan önerinin sonuç mesajında "Neden: 88. dakikaya kadar tutuyordu, X golü bozdu" satırı (yatma_nedeni, t71).

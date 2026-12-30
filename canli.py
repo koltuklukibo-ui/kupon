@@ -5051,6 +5051,39 @@ def yeni_surum_var():
         return False
 
 
+def yatma_nedeni(o, mac):
+    """Kullanıcı isteği (30.12 16.05): "son gönderdiklerin neden tutmadı bak". Yatan önerinin sonuç mesajına tek satır: bahsi hangi dakikada kimin golü bozdu, ya da
+    beklenen gol gelmedi. Goller maçın defterinden; bitiş skoruyla uyuşmuyorsa boş döner, uydurulmaz."""
+    g = sorted(((x[0], x[2]) for x in (mac or {}).get("o") or [] if x[1] == "g"), key=lambda x: x[0])
+    son, (h, a) = o.get("son_skor"), o["skor"]
+    if o.get("sonuc") is not False or not son or [sum(y == i for _, y in g) for i in (0, 1)] != list(son):
+        return ""
+    sonra = g[h + a:]
+    if [sum(y == i for _, y in g[:h + a]) for i in (0, 1)] != [h, a]:
+        return ""
+    kim = lambda y: mac.get("dep" if y else "ev") or ("deplasman" if y else "ev sahibi")
+    if str(o["st"]) == "34":
+        tutar = (lambda H, A: H + A == h + a) if str(o["n"]) == "Olmaz" else None
+    else:
+        tutar = kosul(int(o["st"]), o.get("sov") or None, o["n"], h, a)
+    if not tutar:
+        return ""
+    skor, iyi = [h, a], bool(tutar(h, a))
+    ilk = iyi
+    bozan = None
+    for dk, y in sonra:
+        skor[y] += 1
+        yeni = bool(tutar(*skor))
+        if iyi and not yeni:
+            bozan = (dk, y)
+        iyi = yeni
+    if iyi:
+        return ""
+    if bozan:
+        return f"Neden: {bozan[0]}. dakikaya kadar tutuyordu, {kim(bozan[1])} golü bozdu."
+    return "" if ilk else "Neden: beklenen gol gelmedi." if not sonra else "Neden: gereken skor çıkmadı."
+
+
 def sonuc_bildir(durum, simdi, konu):
     """Kullanıcı isteği (29.12 20.57): telefona giden her canlı önerinin sonucu maç bitince yazılır, tutan da yatan da. "sb": bildirilen sonuç; sonradan
     düzelirse düzeltme gider. İlk çalıştırmada eskiler sessizce işaretlenir. Aynı turda bitenler sekme başına tek mesajda toplanır."""
@@ -5071,13 +5104,20 @@ def sonuc_bildir(durum, simdi, konu):
         if not v:
             continue
 
+        def neden_(o):
+            try:
+                return yatma_nedeni(o, (durum.get("_defter") or {}).get(str(o.get("canli"))))
+            except Exception as h_:
+                print(f"Yatma nedeni yazılamadı: {type(h_).__name__}")
+                return ""
+
         def satir(ad_, o):
             duz = "Düzeltme: " if "sb" in o else ""
             if ad_:
                 return f"{duz}{'✅ tuttu' if o['sonuc'] else '❌ yattı'}: {ad_}, oran {o['oran']:.2f}\n" + "\n".join(
                     f"  {({True: '✅', False: '❌'}).get(b.get('sonuc'), '⏳')} {b['mac']}: {b['ad']} · {b['oran']:.2f}" for b in o["b"])
             sk = f", maç {o['son_skor'][0]}-{o['son_skor'][1]} bitti" if o.get("son_skor") else ""
-            return f"{duz}{'✅ tuttu' if o['sonuc'] else '❌ yattı'}: {o['mac']}\n  {o['ad']} · {o['oran']:.2f} ({o['dk']}. dakikada {o['skor'][0]}-{o['skor'][1]} iken{sk})"
+            return f"{duz}{'✅ tuttu' if o['sonuc'] else '❌ yattı'}: {o['mac']}\n  {o['ad']} · {o['oran']:.2f} ({o['dk']}. dakikada {o['skor'][0]}-{o['skor'][1]} iken{sk})" + (f"\n  {nd}" if (nd := neden_(o)) else "")
         gun = f"{simdi:%Y-%m-%d}"
         bg = [o for _, o in hepsi if o.get("gun") == gun and (o["oran"] < 3.0) == dusuk and o.get("sonuc") in (True, False)]
         # 30.12 00.46 (kullanıcı): 14 sonucun son ikisi "ve 2 öneri daha" diye kesilmişti; şimdi hepsi yazılır, uzun liste 10'arlık mesajlara bölünür
