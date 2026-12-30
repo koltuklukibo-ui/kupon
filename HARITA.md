@@ -45,3 +45,4 @@
   dagilim'i sınarken tempo_carpani'yı uygulamayı unutma: onsuz "gollü maçta gol eksik" gibi görünür, düzeltme zaten var. Tür başına otomatik fren denendi: durdurduğu 10-13 maçın 8-9'u tutuyordu, konmadı.
   29.12 22.50'den beri yatan 14'ün 11'i ihtimali %55 altı önerilerdi; onlar 30.12 07.07'den beri telefona gitmiyor.
 - Yatan önerinin sonuç mesajında "Neden: 88. dakikaya kadar tutuyordu, X golü bozdu" satırı (yatma_nedeni, t71).
+- **Üst / KG Var telefona** (kullanıcı 30.12 16.37 "hiç üst gelmiyor"): GOL_ESIK .79 (öbürleri .83), ihtimal ≥%55, dk 20-70. Oynatma: karışık 185'te 126 (99), eski 180'de 120 (97); üst 20'de 15. .78'de üst 153'e çıkar, toplam %63/90'a iner. Araç gece29/ust3.py, test t72.
