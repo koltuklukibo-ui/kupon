@@ -9534,14 +9534,14 @@ def surpriz_kupon(havuz, detay):
                   or (s[2] < 0.5 and yuksek_oran_kaniti(detay, m, s)[0]))]
         if v:
             secilebilir.append((m, v))
-    return kupon_kur(secilebilir, 100, 200, 1.4, 6.0, 5, 8, onay=False)
+    return kupon_kur(secilebilir, 100, 200, BACAK_ALT, 6.0, 5, 8, onay=False)
 
 
 def saglam_kupon(havuz, adet=5):
     """Oran hedefi olmadan: her maçtan kontrolleri geçen en güçlü seçim, en güçlü maçlar."""
     adaylar_ = []
     for m, secenekler in havuz:
-        uygun = [s for s in secenekler if onayli(s) and 1.45 <= s[1] <= 2.6]
+        uygun = [s for s in secenekler if onayli(s) and BACAK_ALT <= s[1] <= 2.6]
         if uygun:
             adaylar_.append((m, sorted(uygun, key=lambda s: -s[2])))
     sec, sayac = [], {}
@@ -9823,8 +9823,12 @@ TEK_BASLIK = "Tek maç, 5 oran: tek bahisle 4.7-6.5 oran (hedef: 6 denemede 1)"
 TEK2_BASLIK = "Tek maç, 5 oran 2: başka maç, tek bahisle 4.7-6.5 oran"
 PL_BASLIK = "Premier Lig kombinesi: yalnız Premier Lig maçları, toplam 5-10 oran"
 PL_DURUM = {"ortak": False}
-KOMB_BASLIK = "Günün kombinesi: 4-5 maç, 6-7 oran"
-PL_ALT = 1.25  # yalnız kuponu kalabalıklaştıran çok düşük oranlar dışarıda; oranı kural değil, tutma ihtimali seçer
+KOMB_BASLIK = "Günün kombinesi: 3-4 maç, 6-7 oran"
+# 30.12 (kullanıcı: "minimum 1.60 orandan bahis kuponlara"): sınandı, geçti. 31.390 maçta 5.5 orana 1.45-1.60'lık 4 bacakla çıkan kombine %8.5, 1.60-1.80'lik 3 bacakla %10.1,
+# 2.10 üstü 2 bacakla %12 tutuyor (ORTA_ORAN). Pinnacle ihtimaliyle 447 maçta 2.5-3.5 oranda dönüş 70'ten 79'a, 5-6.5 oranda 62'den 72'ye çıkıyor: dolgu bacak yalnız İddaa'nın
+# payını bir kez daha ödetir. Toplam 2.5 ve üstü bütün kuponlarda geçerli; kurulamazsa 1.40'a iner. Az kayıplı ve Rahat kupon tanımı gereği düşük oranlıdır, dışında
+BACAK_ALT, BACAK_YEDEK = 1.60, 1.40
+PL_ALT = BACAK_ALT
 YORUMCU_BASLIK = "Yorumcu kuponu: yorumcuların desteklediği 2-3 bahis, 2-4.5 oran"
 RAHAT_EN_AZ = 0.55  # sabah kontrolü (21.12): rahat kupon %44 tutma ile kurulmuştu; rahat kupon, tutma ihtimali
 #                     yatma ihtimalinden belirgin yüksek olmalı (gönül rahatlığıyla oynanacak kupon); yoksa kurulmaz
@@ -9950,10 +9954,13 @@ def en_iyi_yapi(havuz, alt=5, ust=10, kart_sinir=1):
     tutanı seçilir (19.12.2026 ölçümü: 3 maç %30-34, 4 maç %22-25, 5 maç %19-21). Kârlı kart bacağı kuponu güçlendirir:
     bu kuponda 3 kart bahsi olabilir (seçilen kart bahisleri gerçekte zarar ettirirse emniyet kart bahislerini kapatır)."""
     en = None
-    for n in (2, 3, 4, 5):
-        k = kupon_kur(havuz, alt, ust, 1.15, 6.0, n, n, kart_sinir=kart_sinir)
-        if k and len(k[2]) == n and (not en or _denge(k, alt) > _denge(en, alt) + 1e-9):
-            en = k
+    for taban in (BACAK_ALT, BACAK_YEDEK) if alt >= 2.4 else (1.15,):
+        for n in (2, 3, 4, 5):
+            k = kupon_kur(havuz, alt, ust, taban, 6.0, n, n, kart_sinir=kart_sinir)
+            if k and len(k[2]) == n and (not en or _denge(k, alt) > _denge(en, alt) + 1e-9):
+                en = k
+        if en:
+            break
     return en
 
 
@@ -10301,7 +10308,7 @@ def kupon_listesi(havuz, detay=None):
             if v:
                 yh.append((m, v))
         for n_ in (2, 3):
-            k_ = kupon_kur(uyumlu(yh), 2.0, 4.5, 1.15, 3.0, n_, n_)
+            k_ = kupon_kur(uyumlu(yh), 2.0, 4.5, BACAK_ALT, 3.0, n_, n_)
             if k_ and len(k_[2]) == n_ and (not yorumcu_k or k_[0] > yorumcu_k[0] + 1e-9):
                 yorumcu_k = k_
         yorumcu_k = kaydet(yorumcu_k)
@@ -10496,14 +10503,20 @@ def fiyatli_adaylar(maclar, detay, p_alt, p_ust, o_alt, o_ust, deger, mbs):
 
 
 def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
+    """Önce bütün bacaklar en az 1.60; kurulamazsa 1.40 (30.12)."""
+    x = _premier_kombine(tam, havuz, detay, ana, kural, PL_ALT)
+    return x if x[0] or PL_ALT <= BACAK_YEDEK else _premier_kombine(tam, havuz, detay, ana, kural, BACAK_YEDEK)
+
+
+def _premier_kombine(tam, havuz, detay, ana, kural, alt_):
     """Kullanıcı isteği (24.12): "Premier Lig sevdiğim lig, düşük oran veriyor; daha güzel oranlarla kombine versin". Düşük
     oranlı (1.25 altı) bahis girmez (24.12 öğleden sonra: "ne dersem sadece o olacakmış gibi kodluyorsun, ortası olsun": katı sınır yerine ORTA_ORAN ölçümü); 5 orana 2-4 maçla çıkılır. Süzgeçler öbür kuponlarla aynıdır (çizgiden uzak, fiyatı
     İddaa ortalamasından iyi, maç önü yorumlarıyla çelişmeyen). Önce ana kuponda olmayan maçlardan; olmazsa ana kuponla ortak
     maç kullanılır ve sayfada yazılır. Tutması %12'nin altındaysa gösterilmez. Döner: (kupon, ortak mı, aday sayısı, maç sayısı)."""
     e0 = [(m, sec) for m, sec in tam if m["Div"] == "E0"]
-    aday = {mac_no(m): (m, {s[0]: s for s in sec if s[1] >= PL_ALT}) for m, sec in havuz if m["Div"] == "E0"}
+    aday = {mac_no(m): (m, {s[0]: s for s in sec if s[1] >= alt_}) for m, sec in havuz if m["Div"] == "E0"}
     if detay is not None:
-        for m, v in fiyatli_adaylar(e0, detay, 0.25, 0.72, PL_ALT, 4.5, 0.84, 4):
+        for m, v in fiyatli_adaylar(e0, detay, 0.25, 0.72, alt_, 4.5, 0.84, 4):
             for s in v:
                 if kural(m, s):
                     aday.setdefault(mac_no(m), (m, {}))[1].setdefault(s[0], s)
@@ -10514,7 +10527,7 @@ def premier_kombine(tam, havuz, detay, ana, kural=lambda m, s: True):
         for n in (2, 3, 4):
             if len(h) < n:
                 continue
-            k = kupon_kur(h, 5, 10, PL_ALT, 4.5, n, n, p_min=0.25)
+            k = kupon_kur(h, 5, 10, alt_, 4.5, n, n, p_min=0.25)
             if k and len(k[2]) == n and (not en or _denge(k, 5) > _denge(en, 5) + 1e-9):
                 en = k
         if en and math.exp(en[0]) >= 0.12:
@@ -10639,6 +10652,7 @@ def gunun_kombinesi(havuzlar, detay, once=None):
     Fiyatı bayat, rotasyonlu ya da yorumcu çoğunluğunun ters dediği bahis zaten süzgeçte elenir. Büyük ligler, sonra tanıdık ligler
     önceliklidir (küçük pay; belirgin daha sık tutan bahis yine seçilir). Öbür kuponlarda aynı maça ters bahis alınmaz.
     27.12: gün içinde yayımlanan kombine (once) korunur; bacak ancak bültenden kalkarsa, fiyatı bozulursa ya da kontrole takılırsa değişir.
+    30.12: her bacak en az 1.60 (BACAK_ALT); 6-7 oran bu yüzden 3-4 maçla, bacak ihtimali en az %38.
     Ölçüm (18-24.12, gerçek İddaa oranı ve sonucu): 4 maç 5-7.5 oran, bilinen ve %55+ bacaklarla %11.3 beklenen / %14.7 tutan; karışık bahislerle
     %8.9 / %8.5. Döner: (kupon, aday sayısı, maç sayısı)."""
     KOMB_NOT.clear()
@@ -10658,7 +10672,7 @@ def gunun_kombinesi(havuzlar, detay, once=None):
                         kalan.append((math.log(x[2]), x[2], x[1], n_, _komb_tur(x[0]), sum(not ok for _, ok in guven_sinyalleri(detay, m, x)), m, x))
                     continue
                 kf_ = korner_firsati(x)  # korner: puanlamada hesabımızla İddaa'nın ortalaması; sayfada temkinli olan yazar
-                if ((not kf_ and not GUN_BILINEN.fullmatch(x[0])) or not 1.30 <= x[1] <= 2.0 or (kf_ or x[2]) < 0.53 or x[2] < 0.48 or x[7] or x[2] * x[1] < 0.84
+                if ((not kf_ and not GUN_BILINEN.fullmatch(x[0])) or not BACAK_ALT <= x[1] <= 2.4 or (kf_ or x[2]) < 0.38 or x[2] < 0.36 or x[7] or x[2] * x[1] < 0.84
                         or iddaa_mbs(m, x) > 4 or (n_, x[0]) in HAREKET_KOTU or m["Div"] in AVRUPA):
                     continue
                 if any(b_ != x[0] and celisir(detay, m, x[0], b_) for b_ in secili.get(n_, ())):
@@ -10688,10 +10702,10 @@ def gunun_kombinesi(havuzlar, detay, once=None):
             if z[5] <= ters and say_[z[3]] < 2 and sum(q[4] == z[4] for q in v) < 12 and all(z[3] != q[3] for q in sabit):
                 v.append(z)
                 say_[z[3]] += 1
-        for n in (4, 5):
+        for n in (3, 4):
             if n < len(sabit):
                 continue
-            for c in itertools.combinations(v[:38 if n == 4 else 28], n - len(sabit)):
+            for c in itertools.combinations(v[:60 if n == 3 else 34], n - len(sabit)):
                 c = tuple(sabit) + c
                 o = math.prod(z[2] for z in c)
                 if not 5.8 <= o <= 7.6:
@@ -10744,7 +10758,7 @@ def tekk_korner_acik():
     return len(s_) < 25 or tut > bek, len(s_), tut, bek
 
 
-def tek_kupon(havuz, detay, simdi, alt=TEKK_ALT, ust=TEKK_UST, en_az=TEKK_EN_AZ, adet=(1, 2, 3), kacin=()):
+def tek_kupon(havuz, detay, simdi, alt=TEKK_ALT, ust=TEKK_UST, en_az=TEKK_EN_AZ, adet=(1, 2, 3), kacin=(), bacak=None):
     """Kullanıcı isteği (27.12): "benim kurallarım işe yarıyor mu bak, oluyorsa en sağlamından 1 tane koysun ama tutma ihtimali artsın"; "sadece
     oran farkından seçme, ayırt edici bir şey yap; yüksek oranda da kuvvetli olduğunu düşündüğünü ver".
     Sınama 1 (24.939 maç, 620 gün, günde tek kupon, gerçek oran ve sonuç, İddaa'nın ölçülen payı). 5-6 oranda tutma: 2 maç %17.4, 3 maç %14.8, 4 maç
@@ -10769,7 +10783,7 @@ def tek_kupon(havuz, detay, simdi, alt=TEKK_ALT, ust=TEKK_UST, en_az=TEKK_EN_AZ,
             continue
         for x in sec:
             io, kf_ = IDDAA.get((n_, x[0])), korner_firsati(x) if korner_ else None
-            if not io or not kf_ and (not (BILINEN_BAHIS if bes_ else GUN_BILINEN).fullmatch(x[0]) or x[7] or x[3] in ("korner", "oyuncu", "kart", "takım", "özel")) or not 1.12 <= io[0] <= min(ust, 3.2) or (n_, x[0]) in HAREKET_KOTU:
+            if not io or not kf_ and (not (BILINEN_BAHIS if bes_ else GUN_BILINEN).fullmatch(x[0]) or x[7] or x[3] in ("korner", "oyuncu", "kart", "takım", "özel")) or not (bacak or BACAK_ALT) <= io[0] <= min(ust, 3.2) or (n_, x[0]) in HAREKET_KOTU:
                 continue
             if re.search(r"(sonucu|Maç sonucu|/)\s?X|X/", x[0]) or not kf_ and x[5] == KATEGORI_YARI and not devre_[m["Div"]]:  # beraberlik oynamıyor
                 continue
@@ -10855,6 +10869,8 @@ def tekk_bolumu(detay, kayit, simdi):
         else:
             tek_mac = {b["no"] for b in (yeni.get(TEKK_BASLIK) or {}).get("sec", ())} if bes else ()
             k, n_ = tek_kupon(TEKK_HAVUZ, detay, simdi, *sinir, tek_mac) if IDDAA else (None, 0)
+            if not k and IDDAA:
+                k, n_ = tek_kupon(TEKK_HAVUZ, detay, simdi, *sinir, tek_mac, BACAK_YEDEK)
             if not k:
                 print(f"{baslik} kurulamadı: {n_} aday bahis")
                 if IDDAA and simdi.hour >= 10:
@@ -10910,7 +10926,7 @@ def karma_kuponlar(havuzlar, detay, adet=2):
         for m, sec in h:
             n_, tur = mac_no(m), {}
             for x in sec:
-                if not 1.25 <= x[1] <= 4.5 or x[2] < 0.22 or x[7] and (n_, x[0]) not in IDDAA or iddaa_mbs(m, x) > 3 or (n_, x[0]) in HAREKET_KOTU:
+                if not BACAK_ALT <= x[1] <= 4.5 or x[2] < 0.22 or x[7] and (n_, x[0]) not in IDDAA or iddaa_mbs(m, x) > 3 or (n_, x[0]) in HAREKET_KOTU:
                     continue
                 if n_ in dolu and x[0] not in secili.get(n_, ()):
                     continue
@@ -10985,7 +11001,7 @@ def degerli_kupon(havuz, detay, alt=3.0, ust=8.0):
         v = []
         for s in sec:
             o = IDDAA.get((mac_no(m), s[0]), (None,))[0]
-            if not o or not 1.40 <= o <= 3.20 or (mac_no(m), s[0]) in UYARILI:
+            if not o or not BACAK_ALT <= o <= 3.20 or (mac_no(m), s[0]) in UYARILI:
                 continue
             p = gercekci_p(s)
             if p < 0.40 or p * o < 0.98:
@@ -19053,7 +19069,7 @@ def iddaa_karnesi_html():
 
 
 def iddaa_kuponu(havuz):
-    """Toplam İDDAA oranı en az 5, 3-5 maç; MBS kuralına uyar; her bahis %50+ tutar. İddaa'nın kestiği pay pazara
+    """Toplam İDDAA oranı en az 5, 3-5 maç; MBS kuralına uyar; her bahis en az 1.60 oranlı ve %42+ tutar. İddaa'nın kestiği pay pazara
     göre değişiyor (ana pazarlarda ~%21, handikap ve birleşik bahislerde %27-31): günün tipik payından 2 puandan
     fazla pay kesilen pazarlar bu kupona alınmaz. Kalanlar arasında aynı toplam oranda en yüksek tutma ihtimali,
     İddaa'da en az beklenen kayıp demektir."""
@@ -19069,7 +19085,7 @@ def iddaa_kuponu(havuz):
                 h.append((m, v))
         if len(h) < n:
             continue
-        k = kupon_kur(h, 5, 60, 1.2, 4.0, n, n, p_min=0.5, deger=True)
+        k = kupon_kur(h, 5, 60, BACAK_ALT, 4.0, n, n, p_min=0.42, deger=True)
         if k and len(k[2]) == n and (not en or k[0] + math.log(k[1]) > en[0] + math.log(en[1])):
             en = k  # aynı kurallarla 100 TL'den en çok geri dönmesi beklenen
     return en
@@ -20641,8 +20657,8 @@ def calistir(a):
             komb_metin = ("Günün kombinesi başladı", "Bugünkü kupon: " + "; ".join(f"{b['mac']} ({b['saat']}) {b['ad']} {b['oran']:.2f}" for b in komb_once)
                           + f". Toplam {math.prod(b['oran'] for b in komb_once):.2f}. Sonucu “Geçmiş kuponlar”da görünür; yenisi yarın kurulur.")
         elif not komb_ and IDDAA:
-            komb_metin = ("Bugün 4-5 maçlık kombine yok", f"Kontrollerden geçen {kn_} bahis ({km_} maç) var ama bunlarla tek başına en az %53 tutan, farklı "
-                          "türlerden 4-5 bacakla 6-7 orana çıkılamadı. Oranı tutturmak için zayıf bahis eklenmedi.")
+            komb_metin = ("Bugün 3-4 maçlık kombine yok", f"Kontrollerden geçen {kn_} bahis ({km_} maç) var ama bunlarla her biri en az 1.60 oranlı, farklı "
+                          "türlerden 3-4 bacakla 6-7 orana çıkılamadı. Oranı tutturmak için zayıf bahis eklenmedi.")
         if not a.klasor and not KUPON_KILIT:
             print(f"Günün kombinesi: {kn_} aday bahis, {km_} maç; " + (f"{len(komb_[2])} maç, oran {komb_[1]:.2f}, tutma %{100 * math.exp(komb_[0]):.1f}" if komb_ else "kurulamadı"))
         karma_ = ([(KOMB_BASLIK, komb_)] if komb_ else []) + (karma_kuponlar(KARMA_HAVUZ, detay) if IDDAA and not KUPON_KILIT else [])
@@ -20845,7 +20861,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612301047"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612301126"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

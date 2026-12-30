@@ -31,8 +31,12 @@
 - Maç öncesi hiçbir pazarda ihtimal x oran 0.93'ü geçmiyor (8.943 bahis + 16.211 türev bahis); toplu özel bahisler ("haftanın 10 maçı") ortalama 60.
 
 ## 30.12 öğle ek
-- **Her orana tek maç** (saglam.py: tek_aday, tek_isle, tek_bolumu; durum["tek"]): 5 oran basamağı, basamak başına günde en çok 3, yalnız MBS 1, değer .84-1.10. "En sağlam" sekmesinin başında, kendi karnesi var. Test t70.
+- **Her orana tek maç** (saglam.py: tek_aday, tek_isle, tek_bolumu; durum["tek"]): 5 oran basamağı (1.60'tan başlar), basamak başına günde en çok 3, yalnız MBS 1, değer .84-1.10. "En sağlam" sekmesinin başında, kendi karnesi var. Test t70.
 - Dengeli kupon (2.5-3.5) ve ikincisi: aynı oranda tek maç daha sık tutuyorsa kupon o olur (tek_ya_da).
 - Neden: 447 maçta 2.5 orana 1/2/3/4 maçla hesaplanan dönüş 88/80/71/63; 5 orana 1-5 maçla 83/78/71/64/57. Tahmin değil, maç sayısı geri dönüşü düşürüyor.
 - **Spor Toto** denendi, konmadı: 38 haftanın gerçek ikramiyeleri. Ortalama kolon devirsiz haftada .70, devirlide .85 (en yüksek .99); en değerli 50 kolonda ikramiye ihtimali haftada %1.3; geçmişte ilk 100 bin değerli kolon hesapta 1.62, gerçekte .19. 66.935 TL üstü ikramiyeden %20 kesinti de var.
 - "Önde olan kazanır, ama kalanda rakip güçlü" (kullanıcı 30.12): kesilmez. Telefon listesinde 24'te 18; benzer 61'de 40 (beklenen %55). 14.000 devre arasında model %59.0 / gerçek %60.2: fiyat bunu zaten içeriyor.
+- **En az 1.60 bacak** (kullanıcı 30.12; BACAK_ALT, yedek 1.40): toplamı 2.5+ olan bütün kuponlar, Günün tek kuponu, karma, kombine (artık 3-4 maç), nöbet kuponları. Az kayıplı ve Rahat dışında.
+- **Takım simülasyonu denendi, eklenmedi** (is/sim): 86 bin maçla öğrenip 28.839 maçta sınandı. Stil verisi (şut, isabet, korner, devre golleri, öndeyken/gerideyken) orana eklenince hata payı %0.04 iyileşiyor (gürültü).
+  Oransız takım simülasyonu orandan 15+ puan iyimserken %48 diyor, gerçek %28 (oran %29): ayrıştıkları yerde oran haklı.
+- **Canlıda alt sınır 1.60 denendi**: 79'da 49 (%62) ama sistemin beklediği %51, son üçte birde 27'de 12. 1.40 sınırı kaldı.

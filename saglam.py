@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 ORAN, IHTIMAL, DEGER = 1.25, 0.58, 0.86
 SINAMA = (214, 152)
-BASAMAK, TEK_DEGER, TEK_UST, TEK_SAYI = ((1.40, 1.75), (1.75, 2.30), (2.30, 3.20), (3.20, 4.50), (4.50, 6.50)), 0.84, 1.10, 3  # .84: iki maçlı kuponun ortalaması .80; .87 ile üst basamaklar boş kalıyordu (30.12: tek oynanabilen bahis 1303'te 364)
+BASAMAK, TEK_DEGER, TEK_UST, TEK_SAYI = ((1.60, 1.90), (1.90, 2.40), (2.40, 3.20), (3.20, 4.50), (4.50, 6.50)), 0.84, 1.10, 3  # .84: iki maçlı kuponun ortalaması .80; .87 ile üst basamaklar boş kalıyordu (30.12: tek oynanabilen bahis 1303'te 364)
 AY_YARI = ("2_60", "2_88", "2_77", "2_722", "2_723", "2_36")
 
 

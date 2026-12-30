@@ -176,7 +176,7 @@ def firsat_kuponlari(satirlar, simdi, alt=4.8, ust=7.5, adet=1):
     olay = {}
     for x in satirlar:
         g, p, odd, mbs, ie, kod, sov, n = x
-        if (kod in FIRSAT_KOD or kod in TUREV_KOD) and 1.25 <= odd <= ust and g >= 0.85 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
+        if (kod in FIRSAT_KOD or kod in TUREV_KOD) and u.BACAK_ALT <= odd <= ust and g >= 0.85 and t0 + 900 <= (ie.get("d") or 0) <= t0 + 10 * 3600:
             olay.setdefault(ie.get("i"), []).append(x)
     aday = sorted((x for v in olay.values() for x in sorted(v, key=lambda z: -z[0])[:4]), key=lambda z: -z[0])[:70]
     ks = []
