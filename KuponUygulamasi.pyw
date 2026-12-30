@@ -4029,7 +4029,7 @@ def nobet_html(simdi):
     d = nobet_durumu()
     yazi = ["<section><h2>Oran nöbeti</h2><p>Her gün 09:00-23:45 arası 15 dakikada bir İddaa'daki bütün maçların "
             "oranları (maç sonucu, çifte şans, bütün alt/üst çizgileri, takım golleri, ilk yarı, korner) Pinnacle'ın o "
-            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse telefona bildirim gelir.</p>"]
+            "anki adil oranıyla karşılaştırılır. İddaa'nın oranı adil oranı en az %3 geçerse Kuponlar sekmesinin başında kutu olarak çıkar (telefona gelmez, maç önü bildirimleri kapalı).</p>"]
     if not d or not d.get("ozet"):
         yazi.append("<p><small>Nöbet henüz çalışmadı.</small></p>")
     else:
@@ -20832,7 +20832,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612300400"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612300406"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
