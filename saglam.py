@@ -201,9 +201,35 @@ def gollu_isle(durum, maclar, simdi):
     """durum["gollu"]: önümüzdeki 30 saatin maçları, iki takımın gol beklentisiyle (30.12 17.21, kullanıcı: "iki takımı karşılaştıracaksın, 77'ye kadar olan golleri söyle").
     15.631 maçta doğru çıktı: en gollü beşte birde 77'ye kadar en az 1 gol %93 dedik, %94 oldu; en az 2 gol %75 / %77; en golsüzde %83 / %84 ve %53 / %54."""
     an = simdi.timestamp()
-    durum["gollu"] = [{"ev": m["ev"], "dep": m["dep"], "lig": m["lig"], "bas": m["bas"], "gol": m["gol"], "o15": m.get("o15")}
+    durum["gollu"] = [{"ev": m["ev"], "dep": m["dep"], "lig": m["lig"], "bas": m["bas"], "gol": m["gol"], "oran": m.get("oran") or {}}
                       for m in sorted(maclar, key=lambda m: m["bas"]) if m.get("gol") and an < m["bas"] < an + 30 * 3600]
+    durum["gollu_t"] = an
     return len(durum["gollu"])
+
+
+GOL_ORAN = {("2_101", "1.5", "Üst"): "u15", ("2_101", "2.5", "Üst"): "u25", ("2_101", "2.5", "Alt"): "a25", ("2_101", "3.5", "Üst"): "u35", ("2_89", "", "Var"): "kg",
+            ("1_1", "", "1"): "1", ("1_1", "", "0"): "0", ("1_1", "", "2"): "2"}
+
+
+def gol_oranlari(ie, sov_):
+    """Maçın İddaa oranları, doğrudan bültenden. 31.12 (kullanıcı: "en gollü maçların oranı yazmıyor, yazsın"): eskiden yalnız Pinnacle'la eşleşen 1.5 Üst yazılıyordu;
+    İddaa en gollü maçlarda onu kapatıyor (30 saatteki 71 maçın 37'sinde açık; 2.5 Üst 66, KG Var 70). 1.00 kapalı demek, yazılmaz."""
+    r = {}
+    for p in ie.get("m") or []:
+        kod, sov = f"{p.get('t')}_{p.get('st')}", sov_(p.get("sov")) if p.get("sov") not in (None, "") else ""
+        for o in p.get("o") or []:
+            k = GOL_ORAN.get((kod, sov, str(o.get("n"))))
+            if k and (o.get("odd") or 0) > 1.01:
+                r[k] = o["odd"]
+    return r
+
+
+def oran_satiri(o, az=False):
+    """'2.5 Üst 1.36 · 3.5 Üst 2.04 · KG Var 1.50 · 1.5 Üst 1.12 · maç sonucu 1: 1.28, 0: 4.07, 2: 5.16'; az: az gollü liste (2.5 Alt önde)."""
+    y = [f"{a} <b>{o[k]:.2f}</b>" for k, a in ((("a25", "2.5 Alt"), ("u25", "2.5 Üst"), ("u15", "1.5 Üst"), ("kg", "KG Var")) if az else
+                                               (("u15", "1.5 Üst"), ("u25", "2.5 Üst"), ("u35", "3.5 Üst"), ("kg", "KG Var"))) if o.get(k)]
+    ms = [f"{k}: <b>{o[k]:.2f}</b>" for k in "102" if o.get(k)]
+    return " · ".join(y + (["maç sonucu " + ", ".join(ms)] if ms else []))
 
 
 def gol77(a, b):
@@ -219,12 +245,12 @@ def gollu_bolumu(durum, simdi, zaman):
     bug = min(zaman(x["bas"]).date() for x in v)
     v = [x for x in v if zaman(x["bas"]).date() == bug]
 
-    def satir(x):
+    def satir(x, az=False):
         b1, b2, ev_ = gol77(*x["gol"])
         ilk = f"{x['ev']} %{100 * ev_:.0f}" if ev_ >= .55 else f"{x['dep']} %{100 * (1 - ev_):.0f}" if ev_ <= .45 else "ortada"
         g = [f"{z:.1f}".replace(".", ",") for z in x["gol"]]
         return (f"<li><b>{e(x['ev'])} - {e(x['dep'])}</b> <small>{e(x['lig'] or '')}, {zaman(x['bas']):%H:%M}</small><br>Beklenen gol {g[0]} - {g[1]} · 77'ye kadar en az 1 gol <b>%{100 * b1:.0f}</b>, "
-                f"en az 2 gol <b>%{100 * b2:.0f}</b> · ilk gol: {e(ilk)}" + (f" · İddaa 1.5 Üst {x['o15']:.2f}" if x.get("o15") else "") + "</li>")
+                f"en az 2 gol <b>%{100 * b2:.0f}</b> · ilk gol: {e(ilk)}" + (f"<br>İddaa oranları: {oran_satiri(x['oran'], az) or 'şu an hepsi kapalı'}" if "oran" in x else "") + "</li>")
     pl = [x for x in v if (x["lig"] or "").startswith("İngiltere Premier")]
     ob = sorted((x for x in v if x not in pl), key=lambda x: -sum(x["gol"]))
     y = ["<section><h2>İki takım karşılaştırması: gol beklentisi</h2><p>Her maç için iki takımın atması beklenen gol. 15.631 maçta denendi: 77. dakikaya kadar en az 2 gol için "
@@ -234,8 +260,9 @@ def gollu_bolumu(durum, simdi, zaman):
     if ob:
         y.append(f"<h3>Öbür liglerde en gollü {min(10, len(ob))} maç</h3><ul class='ms-liste'>{''.join(map(satir, ob[:10]))}</ul>")
     if len(ob) > 14:
-        y.append(f"<details><summary><b>En az gol beklenen 5 maç</b></summary><ul class='ms-liste'>{''.join(map(satir, ob[:-6:-1]))}</ul></details>")
-    return "".join(y) + "<p><small>İlk gol yüzdesi, maçta gol olursa diye okunur. İddaa oranı bu beklentiyi zaten içerir; liste bilgi içindir.</small></p></section>"
+        y.append(f"<details><summary><b>En az gol beklenen 5 maç</b></summary><ul class='ms-liste'>{''.join(satir(x, True) for x in ob[:-6:-1])}</ul></details>")
+    ne = f"Oranların okunduğu saat: {zaman(durum['gollu_t']):%H:%M}. " if durum.get("gollu_t") else ""
+    return "".join(y) + f"<p><small>{ne}1.5 Üst yazmayan maçta İddaa o bahsi açmamış ya da kapatmış. İlk gol yüzdesi, maçta gol olursa diye okunur. İddaa oranı bu beklentiyi zaten içerir; liste bilgi içindir.</small></p></section>"
 
 
 def tek_bolumu(durum, satir, simdi, zaman):

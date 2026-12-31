@@ -783,7 +783,7 @@ def saglam_isle(durum, eslesme, by_id, simdi):
             except Exception:
                 pass
         maclar.append({"i": i_, "ev": ie.get("hn"), "dep": ie.get("an"), "lig": lig, "bas": ie.get("d"), "gol": [round(x, 2) for x in gol[:2]] if gol else None, "satir": satir,
-                       "o15": next((x[3] for x in satir if x[:3] == ("2_101", "1.5", "Üst")), None)})
+                       "oran": saglam.gol_oranlari(ie, u._sov)})
     say, tek_, biten = saglam.isle(durum, maclar, simdi), saglam.tek_isle(durum, maclar, simdi, u.TR), saglam.sonuclandir(durum, u, simdi)
     k, kt = saglam.karne(durum), saglam.karne(durum, "tek")
     print(f"Gol karşılaştırması: {saglam.gollu_isle(durum, maclar, simdi)} maç (30 saat), Premier Lig {sum((x['lig'] or '').startswith('İngiltere Premier') for x in durum['gollu'])}")
