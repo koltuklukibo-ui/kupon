@@ -4101,12 +4101,12 @@ def premier_bolumu(simdi):
             t_ = datetime.fromtimestamp(bas, TR)
             if t_.date() != gun or not (v.get("s") or v.get("t")):
                 continue
-            b_ = lambda x: f"<b>{e(saglam.ad(x['kod'], x['c'], x['n'], ev, dep))}</b> · oran {x['oran']:.2f} · tutma %{100 * x['p']:.0f}" + (f" · en az {x['mbs']} maçlık kuponda" if x["mbs"] > 1 else "")
-            satir.append(f"<li><b>{e(ev)} - {e(dep)}</b> <small>{t_:%H:%M}" + (f", beklenen gol {v['gol'][0]:.1f} - {v['gol'][1]:.1f}".replace(".", ",") if v.get("gol") else "") + "</small>"
-                         + (f"<br>Sağlam: {b_(v['s'])}" if v.get("s") else "") + (f"<br>Daha yüksek oran: {b_(v['t'])}" if v.get("t") else "") + "</li>")
+            b_ = lambda x, et: saglam.bahis_kutusu(saglam.ad(x['kod'], x['c'], x['n'], ev, dep), x['oran'], x['p'], x["mbs"], et)
+            satir.append(f"<li class='mk'><div class='mk-ust'><b>{t_:%H:%M}</b>" + (f"<span class='mk-sag'>beklenen gol {v['gol'][0]:.1f} - {v['gol'][1]:.1f}</span>".replace(".", ",") if v.get("gol") else "")
+                         + f"</div><div class='mk-ad'>{e(ev)} - {e(dep)}</div>" + (b_(v['s'], "Sağlam") if v.get("s") else "") + (b_(v['t'], "Daha yüksek oran") if v.get("t") else "") + "</li>")
         if not satir:
             return ""
-        return (f"<section><h2>Premier Lig: maç maç bahisler ({'bugün' if gun == simdi.astimezone(TR).date() else f'{gun:%d.%m}'})</h2><ul class='ms-liste'>{''.join(satir)}</ul>"
+        return (f"<section class='liste-bolum'><h2>Premier Lig: maç maç bahisler ({'bugün' if gun == simdi.astimezone(TR).date() else f'{gun:%d.%m}'})</h2><ul class='ms-liste'>{''.join(satir)}</ul>"
                 "<p><small>Her maçtan en olası bahis ve payı az kesilen daha yüksek oran. Maç başlayana dek yenilenir. Uzun vadede kâr ettirmez.</small></p></section>")
     except Exception as h:
         print(f"Premier Lig bölümü yazılamadı: {type(h).__name__}: {str(h)[:100]}")
@@ -9475,6 +9475,86 @@ SEKMELER = (("kupon", "Kuponlar"), ("gun", "Günün maçları"), ("canli", "Canl
             ("kuponum", "Kuponum ve takip"), ("oyuncu", "Oyuncu bahisleri"),
             ("takim", "Takımlar"), ("hakem", "Hakemler"), ("puan", "Puan durumu"))
 
+# 31.12 (kullanıcı: "arayüzü değiştirelim, kaliteli görünsün, kutucuklu, modern siteler gibi"): her sekmenin simgesi (24'lük çizgi), telefonda kısa ad
+IKON = {
+    "kupon": "<path d='M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z'/><path d='M14 6v2M14 11v2M14 16v2'/>",
+    "gun": "<rect x='4' y='5' width='16' height='15' rx='2'/><path d='M4 10h16M8 3v4M16 3v4'/>",
+    "canli": "<circle cx='12' cy='12' r='2.5'/><path d='M7.5 16.5a6.4 6.4 0 0 1 0-9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.6 19.4a10.5 10.5 0 0 1 0-14.8M19.4 4.6a10.5 10.5 0 0 1 0 14.8'/>",
+    "saglam": "<path d='M12 3l7 3v5.5c0 4.4-3 7.8-7 9.5-4-1.7-7-5.1-7-9.5V6z'/><path d='M8.8 12l2.3 2.3 4.2-4.6'/>",
+    "hareket": "<path d='M3 17l6-6 4 4 8-9'/><path d='M15 6h6v6'/>",
+    "tahmin": "<path d='M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'/>",
+    "kuponum": "<path d='M7 4h10v16l-5-3.500L7 20z'/>",
+    "oyuncu": "<circle cx='12' cy='8' r='4'/><path d='M4.500 20.500a7.500 7.500 0 0 1 15 0'/>",
+    "takim": "<path d='M8 4L3 7l2 4 2-1v10h10V10l2 1 2-4-5-3a4 4 0 0 1-8 0z'/>",
+    "hakem": "<rect x='5' y='4' width='9' height='13' rx='1.500'/><path d='M17 7.500l2.500.7-3 11.300-7-1.900'/>",
+    "puan": "<path d='M5 20v-7h4v7M10 20V5h4v15M15 20v-10h4v10M3 20h18'/>",
+    "diger": "<rect x='4' y='4' width='6' height='6' rx='1.500'/><rect x='14' y='4' width='6' height='6' rx='1.500'/><rect x='4' y='14' width='6' height='6' rx='1.500'/><rect x='14' y='14' width='6' height='6' rx='1.500'/>",
+    "gol": "<circle cx='12' cy='12' r='8.500'/><path d='M12 8l3.600 2.600-1.400 4.200H9.800l-1.400-4.200zM12 8V3.700M15.600 10.600l4.200-1.300M14.200 14.800l2.600 3.600M9.800 14.800l-2.600 3.600M8.400 10.600L4.200 9.300'/>",
+}
+KISA_AD = {"gun": "Maçlar", "kuponum": "Kuponum"}
+
+
+def ikon(k, boy=20):
+    return (f"<svg viewBox='0 0 24 24' width='{boy}' height='{boy}' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+            f"{IKON[k]}</svg>")
+
+
+def ozet_kutulari(havuz, simdi):
+    """Kuponlar sekmesinin başında dört kutu: canlının son 24 saati, en sağlam seçimlerin karnesi, günün maçları, en gollü maç. Basınca ilgili sekme açılır."""
+    e, an, y = html.escape, simdi.timestamp(), []
+    kutu_ = lambda k, ik, ad, buyuk, alt: y.append(f"<button type='button' onclick=\"sekme('{k}')\"><span class='oz-ad'>{ikon(ik, 18)}{ad}</span><b>{e(buyuk)}</b><small>{e(alt)}</small></button>")
+    try:
+        d = json.loads((Path.home() / "KuponCanli" / "canli.json").read_text(encoding="utf-8"))
+        v = [o for o in d.get("oneriler", []) if o.get("bildirildi") and an - 86400 <= o["t"]]
+        b = [o for o in v if o.get("sonuc") in (True, False)]
+        if v:
+            kutu_("canli", "canli", "Canlı", f"{len(b)}'{_iyelik(len(b))} {sum(o['sonuc'] for o in b)}" if b else f"{len(v)} öneri",
+                  "tuttu, son 24 saat" + (f" ({len(v) - len(b)} maç sürüyor)" if len(v) > len(b) else "") if b else "son 24 saatte telefona giden")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        d = nobet_durumu() or {}
+        import saglam
+        k, n = saglam.karne(d), sum(1 for x in d.get("saglam", {}).values() if x["bas"] > an and x["s"] is None)
+        if n or k["n"]:
+            kutu_("saglam", "saglam", "En sağlam", f"{n} maç", f"karnesi {k['n']} maçta {k['tut']} tuttu" if k["n"] else "sıradaki seçimler")
+    except Exception as h:
+        print(f"Özet kutusu (en sağlam) yazılamadı: {type(h).__name__}")
+        d = {}
+    g_ = [t for t in (tarih(m["Date"]) for m, _ in havuz) if t and t >= simdi.date()]
+    if g_:
+        g0 = min(g_)
+        kutu_("gun", "gun", "Günün maçları", f"{g_.count(g0)} maç", "bugün" if g0 == simdi.date() else "yarın" if g0 == simdi.date() + timedelta(days=1) else f"{g0:%d.%m.%Y}")
+    try:
+        x = max((x for x in d.get("gollu", []) if an < x["bas"] < an + 86400 and min(x["gol"]) > 0), key=lambda x: sum(x["gol"]), default=None)
+        if x:
+            kutu_("saglam", "gol", "En gollü maç", f"{sum(x['gol']):.1f} gol".replace(".", ","), f"{x['ev']} - {x['dep']}, {'' if datetime.fromtimestamp(x['bas'], TR).date() == simdi.date() else 'yarın '}{datetime.fromtimestamp(x['bas'], TR):%H:%M}")
+    except (KeyError, TypeError, ValueError):
+        pass
+    return f"<div class='ozet'>{''.join(y)}</div>" if len(y) >= 2 else ""
+
+
+def _iyelik(n):
+    """9'da, 6'da, 15'te, 13'te, 20'de: bulunma eki."""
+    if n % 10 == 0:
+        return {0: "da", 1: "da", 2: "de", 3: "da", 4: "ta", 5: "de", 6: "ta", 7: "te", 8: "de", 9: "da"}[n // 10 % 10]
+    return {1: "de", 2: "de", 3: "te", 4: "te", 5: "te", 6: "da", 7: "de", 8: "de", 9: "da"}[n % 10]
+
+
+NOT_ACIK = ("Henüz son hali", "Son hali", "İlk maçı", "birini oyna", "denemede", "Karnesi", "zayıf", "En zayıf", "İddaa notu")
+
+
+def notlari_topla(h):
+    """Kupon kartındaki art arda gelen küçük notlar "Kupon notları" altında toplanır; uyarılar ve karne açıkta kalır, hiçbir yazı silinmez."""
+    def cevir(m):
+        v = re.findall(r"<p class='fis-not'>.*?</p>", m[0], re.S)
+        kapali = [x for x in v if x.startswith("<p class='fis-not'><small>") and not any(a in x for a in NOT_ACIK)]
+        if len(kapali) < 2:
+            return m[0]
+        return "".join(x for x in v if x not in kapali) + "<details class='fis-notlar'><summary>Kupon notları</summary>" + "".join(x.replace(" class='fis-not'", "", 1) for x in kapali) + "</details>"
+    return re.sub(r"(?:<p class='fis-not'>(?:(?!</p>).)*</p>){2,}", cevir, h, flags=re.S)
+
+
 SEKME_BETIK = """
 var SECLIG='';
 function tabloAra(){
@@ -12972,7 +13052,7 @@ def dusuk_html(v, giden=""):
             "kendiliğinden sayılmaya başlar. 29 Aralık'tan beri şut ya da atak verisi olmayan maçta hiçbir öneri gitmez; yabancı şirketlerin canlı oranı bahse İddaa'dan da az ihtimal veriyorsa o öneri de gitmez. Kayıtta kendi hesabımız en çok alt/üst bahislerinde işe yaradı; zayıf takım, beraberlik ve karşılıklı golde ise 3.00 altında yabancı şirketlerin açık desteği (en az 2 puan) aranır. 29 Aralık akşamından beri 3.00 altında “şu takım kazanır, kalan maçı kazanır, sıradaki golü atar” gibi taraf bahisleri telefona gitmez: gidenlerin 27'sinden 8'i tuttu (gereken 13), gol sayısı ve karşılıklı golde 37'de 21 (gereken 19,5). Sessizce ölçülür, 20 sonuçta başa başı bulursa kendiliğinden açılır. Tersi de var: o şirketlerin ihtimaline göre İddaa'nın oranı başa başın üstündeyse ve bu en az bir dakika sürüyorsa sistem bunu sessizce kaydeder. 29 Aralık'ta bu kural sınanmadan telefona açılmış ve yanlış öneriler göndermişti; şimdi ancak 15 sonuçta en az başa baş isabet görürse “İddaa geç kaldı” diye gönderir.</small></p><p><small>1.50 oranda zarar etmemek için bahislerin %67'si tutmalı. "
             "Açık olanlar ayrı ntfy sekmesine düşer. Şimdiye kadar telefona gidenler başa başın biraz altında (28 Aralık: 51 öneriden 25 tuttu, 100 TL'den 93); her bildirimde güncel karne ve “gerçekçi ihtimal” yazar: hesabımız İddaa'dan ayrıldığında kayıtta farkın ne kadarı doğru çıktıysa o kadarı sayılır; "
             + (f"şu anki eşik hesap × oran {v['esik']:.2f}, kayıttan öğrenilir: " if v.get("esik") else "") + "kayıt bozulursa sıkılaşır ya da kapanır.</small></p>"
-            + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
+            + ("<p><b>Telefona gidenler</b></p><ul class='ms-liste'>" + giden + "</ul>" if giden else "" if giden is None else "<p><small>Telefona henüz öneri gitmedi.</small></p>")
             + (f"<details><summary><b>Son izlenenler</b></summary><ul class='ms-liste'>{sat}</ul></details>" if sat else "") + "</div>")
 
 
@@ -13112,15 +13192,18 @@ def canli_html(simdi):
     tekil_.sort(key=lambda o: -o["t"])
     bugun = [o for o in tekil_ if o.get("gun") == gun]
     isaret = {True: "✅", False: "❌", None: "⏳"}
+    hal_ = {True: ("iyi", "Tuttu"), False: ("kotu", "Yattı"), None: ("", "Bekliyor")}
     satir_ = lambda v: "".join(
-        f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
-        f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):{'%H:%M' if o.get('gun') == gun else '%d.%m %H:%M'}} · dk {o['dk']}, "
-        f"skor {o['skor'][0]}-{o['skor'][1]}{' → maç %s-%s bitti' % tuple(o['son_skor'][:2]) if o.get('son_skor') and o.get('sonuc') is not None else ''}</small><br>{e(bas_harf(o['ad']))} · İddaa <b>{o['oran']:.2f}</b> "
-        f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small>"
-        + ("" if o.get("dayanak") is None else "<br>" + "<br>".join(
-            [f"<small>✔ {e(bas_harf(y))}</small>" for y in o.get("arti") or []] + [f"<small>✖ {e(bas_harf(y))}</small>" for y in o.get("eksi") or []]
-            + ([] if o["dayanak"] else [f"<small>{'✖ Oran bu bahsin tersine gidiyor' if o.get('ters') else 'Yalnız oran farkı var, maç yorumu desteklemiyor'}.</small>"])))
-        + (f"<br><small>{e(o['kadro'])}</small>" if o.get("kadro") else "") + "</li>" for o in v[:60])
+        f"<li class='mk canli-oneri'><div class='mk-ust'><span class='hal {hal_[o.get('sonuc')][0]}'>{hal_[o.get('sonuc')][1]}</span>"
+        f"<span class='mk-sag'>{datetime.fromtimestamp(o['t'], TR):{'%H:%M' if o.get('gun') == gun else '%d.%m %H:%M'}}</span></div>"
+        f"<div class='mk-ad'>{e(o['mac'])}</div><div class='mk-bahis'><span>{e(bas_harf(o['ad']))}</span><b>{o['oran']:.2f}</b></div>"
+        f"<div class='kutular'><span><small>{o['dk']}. dk</small>{o['skor'][0]}-{o['skor'][1]}</span>"
+        f"<span><small>maç sonu</small>{'%s-%s' % tuple(o['son_skor'][:2]) if o.get('son_skor') and o.get('sonuc') is not None else '–'}</span>"
+        f"<span><small>hesabımız</small>%{100 * o['p']:.0f}</span><span><small>İddaa</small>%{100 * o.get('iddaa_p', 0):.0f}</span></div>"
+        + ("" if o.get("dayanak") is None or not o["dayanak"] and (o.get("kural") or "").startswith("maçın gidişine göre") and not o.get("arti") and not o.get("eksi") else "<p class='mk-not'>" + "<br>".join(
+            [f"✔ {e(bas_harf(y))}" for y in o.get("arti") or []] + [f"✖ {e(bas_harf(y))}" for y in o.get("eksi") or []]
+            + ([] if o["dayanak"] else [f"{'✖ Oran bu bahsin tersine gidiyor' if o.get('ters') else 'Yalnız oran farkı var, maç yorumu desteklemiyor'}."])) + "</p>")
+        + (f"<p class='mk-not'>{e(o['kadro'])}</p>" if o.get("kadro") else "") + "</li>" for o in v[:60])
     # kullanıcı isteği (23.12): düşük oranlılar öneri olarak öne çıkmasın, yalnız ölçülsün
     # kullanıcı isteği (24.12): gün değişince liste boşalmasın, en son 5 öneri hep görünsün; yalnız telefona gidenler,
     # bildirim uygulamasıyla aynı liste (gönderilmeyenler kapalı listede durur)
@@ -13180,17 +13263,19 @@ def canli_html(simdi):
           "Verisi olmayan maçlar sessizce ölçülmeye devam eder.</small></p></details>")
     son_ = (f"Son kontrol: {datetime.fromtimestamp(d['son_tur'], TR):%d.%m %H:%M}." if d.get("son_tur") else
             "Canlı nöbet henüz çalışmadı.")
-    return ("<section><h2>Canlı öneriler</h2><p><small>Canlı nöbet günün her saati dakikada bir İddaa'nın canlı oranlarına "
+    return (f"<section class='liste-bolum'><h2>Canlı öneriler</h2><p>Dakikada bir İddaa'nın canlı oranlarına bakılır, telefona giden öneriler burada sonucuyla durur. <b>Deneme aşamasında:</b> hesabın İddaa'yı geçtiği kanıtlanmadı. {son_}</p>"
+            "<details class='bilgi'><summary>Nasıl çalışıyor?</summary><p><small>Canlı nöbet günün her saati dakikada bir İddaa'nın canlı oranlarına "
             "bakar. Maç öncesi güç, skor, dakika, kırmızı kart ve kadroyla (ilk 11, oyuncu değerleri, değişiklikler) kalan sürenin skor "
             "ihtimallerini hesaplar. Kupa maçında yalnız iki takımın ilk 11'i ve en az birinin kadro değeri biliniyorsa öneri verir. "
             "İddaa'nın oranı bu hesaptan belirgin yüksekse ve maçın kendisi de (kadro, değişiklikler, baskı, oranın gidişi) bahsi destekliyorsa "
             "burada sebebiyle yazar. Telefona avantajlı görünen ve maçın içinden verisi (şut, baskı, atak, kırmızı kart) olan yüksek oranlı öneriler gider (aynı maçtan birden çok olabilir); 3.00'ün altındakiler düşük oran sekmesine düşer; 28 Aralık'tan beri orada iki kural var: tutma ihtimali × oran en az 1.00 (kendi hesabımıza göre) ya da 0.96-1.00 ve maçın şutu ya da tehlikeli atağı biliniyorsa (başa baş, deneme). Bir maçta gönderilen öneri sonuçlanana kadar onunla çelişen başka öneri gitmez; ikisi aynı anda çıkarsa düşük oranlı olan gider. Günde en çok 2 canlı 5'lik ve 1 sürpriz de gelir, gece iki sekmeye de kendi özeti; 01.00-09.00 arasındakiler sessiz düşer. Hangi oranların "
             "telefona gideceğini sistem kendi ölçümünden öğrenir (aşağıda). <b>Deneme aşamasında, parasız izle:</b> bu hesabın İddaa'yı "
             "geçtiği henüz kanıtlanmadı. 22.12'den beri yalnız önerileri değil, izlenen her maçın bütün canlı oranlarını sonuçla "
-            f"karşılaştırıyor; her kuralın kendi karnesi var, kaydı kötüye giden kural kendiliğinden kapanır. {son_}</small></p>"
+            f"karşılaştırıyor; her kuralın kendi karnesi var, kaydı kötüye giden kural kendiliğinden kapanır.</small></p>"
             "<p><small>Şut, atak, korner ve kart sayıları: ESPN, PitchAPI, SStats, BSD, Highlightly ve <a href='https://sportscore.com/' target='_blank' rel='noopener'>Powered by SportScore</a> "
-            "(küçük ligler, 28 Aralık'tan beri).</small></p>"
-            + (f"<h3 class='ms-h'>Telefona gönderilen son {len(son5_)} öneri</h3><ul class='ms-liste'>{satir_(son5_)}</ul>" if son5_ else "<p>Telefona gönderilen canlı öneri henüz yok.</p>")
+            "(küçük ligler, 28 Aralık'tan beri).</small></p></details>"
+            + (f"<h3 class='ms-h'>Telefona giden son {len(giden_d)} düşük oran (3.00 altı)</h3><ul class='ms-liste'>{satir_(giden_d)}</ul>" if giden_d else "")
+            + (f"<h3 class='ms-h'>Telefona giden son {len(son5_)} yüksek oran (3.00 ve üstü)</h3><ul class='ms-liste'>{satir_(son5_)}</ul>" if son5_ else "" if giden_d else "<p>Telefona gönderilen canlı öneri henüz yok.</p>")
             + (f"<details><summary><b>Bugünün diğer önerileri ({len(kalan_)})</b></summary><ul class='ms-liste'>{satir_(kalan_)}</ul></details>" if kalan_ else "")
             + (f"<details><summary><b>Bugün telefona gönderilmeyenler ({len(sessiz_)})</b></summary><p><small>Oranı bahsin tersine giden ya da aynı "
                f"skorda zaten gönderilmiş bahisler. Yalnız ölçüm için.</small></p><ul class='ms-liste'>{satir_(sessiz_)}</ul></details>" if sessiz_ else "")
@@ -13208,7 +13293,7 @@ def canli_html(simdi):
             + bes_ + srp_
             + (f"<div class='karne'><p><b>Canlı karne</b>"
                + (f" ({d['karne_mac']} ayrı maç)" if d.get("karne_mac") else "") + f"</p><ul>{karne_}</ul></div>" if karne_ else "")
-            + ham_html(d.get("ham") or {}, gun, d.get("kk")) + dusuk_html(d.get("dusuk") or {}, satir_(giden_d)) + ogrenilen_html(d.get("esik_ogren") or {})
+            + ham_html(d.get("ham") or {}, gun, d.get("kk")) + dusuk_html(d.get("dusuk") or {}, None if giden_d else "") + ogrenilen_html(d.get("esik_ogren") or {})
             + canli_olcum_html(d.get("olcum_karne") or {})
             + mac_defteri_html()
             + "</section>")
@@ -13276,7 +13361,7 @@ def gunun_maclari(havuz, detay, simdi):
         if g and bugun <= g <= bugun + timedelta(days=1):
             gunler.setdefault(g, {}).setdefault(m["Div"], []).append(m)
     if not gunler:
-        return "<section><h2>Günün maçları</h2><p>Bugün ve yarın için maç bulunamadı.</p></section>"
+        return "<section class='liste-bolum'><h2>Günün maçları</h2><p>Bugün ve yarın için maç bulunamadı.</p></section>"
     sira = list(BUYUK) + list(AVRUPA)
     parca = []
     for g in sorted(gunler):
@@ -13404,324 +13489,399 @@ def sonuc_verisi(ham, bugun, ek_adlar=()):
 
 STIL = """
 :root{color-scheme:only light;
- --zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--cizgi:rgba(70,52,30,.12);--yazi:#2A2219;--metin2:#4A3F33;--soluk:#6F6253;
- --vurgu:#24675C;--vurgu-z:#DCEBE5;--iyi:#1F7A4D;--iyi-z:#E0EFDF;--orta:#94590C;--orta-z:#F6E6C8;--kotu:#B83A32;--kotu-z:#F6DED8;
- --golge:0 1px 2px rgba(60,40,20,.05),0 10px 30px rgba(60,40,20,.07);--ust:rgba(239,230,212,.86);
- --c1:#24675C;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;
+ --zemin:#EFE6D4;--yuzey:#FFFBF3;--yuzey2:#F6EEDF;--cizgi:rgba(70,52,30,.13);--cizgi-guclu:rgba(70,52,30,.2);--yazi:#241D14;--metin2:#4A3F33;--soluk:#6F6150;
+ --vurgu:#1F6153;--vurgu-z:#DDECE4;--iyi:#1B7347;--iyi-z:#DFF0E0;--orta:#8A5209;--orta-z:#F8E8C9;--kotu:#B2352D;--kotu-z:#F8DFD9;
+ --koyu:#173F36;--koyu-y:#F8F1E2;--koyu-s:#B4CDC2;--altin:#E3B457;
+ --golge:0 1px 2px rgba(60,40,20,.05);--golge-ust:0 18px 50px rgba(50,35,15,.22);--ust:rgba(239,230,212,.9);
+ --c1:#1F6153;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;--yan:232px;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
-.lig-sec{display:flex;gap:6px;margin:10px 0 8px}
-.lig-sec button{flex:1;padding:9px 10px;border-radius:11px;border:1px solid var(--cizgi);background:var(--yuzey);color:var(--metin2);font:600 13.5px var(--govde);cursor:pointer}
-.lig-sec button.secili{background:var(--vurgu);border-color:var(--vurgu);color:var(--ana-yazi)}
-.lig-sec button:focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
-.kart-neden{display:block;color:var(--soluk);font-size:12.5px;line-height:1.4;margin-top:4px;max-width:46ch}
-ul.karar{margin:6px 0 0;padding-left:18px;font-size:14px;line-height:1.45}
-.kilit{display:block;font-size:12.5px;line-height:1.4;margin-top:4px;max-width:44ch;font-weight:500}
-ul.kilit-liste{padding-left:18px}ul.kilit-liste li{margin:0 0 10px;line-height:1.45}
-ul.karar li{margin:2px 0}
-.orta-yazi{color:var(--orta);font-weight:600}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;font-family:var(--govde);font-size:16px;line-height:1.55;color:var(--yazi);background:var(--zemin);min-height:100vh;
+body{margin:0;font-family:var(--govde);font-size:15.5px;line-height:1.55;color:var(--yazi);background:var(--zemin);min-height:100vh;
  font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
-main,.ust-ic,nav .nav-dis,footer{max-width:none;margin:0;padding:0 clamp(8px,2.2vw,36px)}
+main,footer{max-width:none;margin:0;padding:0 clamp(12px,2.2vw,32px)}
 a{color:var(--vurgu)}
+svg{display:block}
 :focus-visible{outline:2px solid var(--vurgu);outline-offset:2px;border-radius:6px}
-/* başlık ve sekmeler */
+[hidden]{display:none!important}
+/* üst şerit (telefon) ve yan menü (bilgisayar) */
 .ust{position:sticky;top:0;z-index:5;background:var(--ust);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
-.ust-ic{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:12px;padding-bottom:8px}
-h1{margin:0;font-weight:700;font-size:24px;line-height:1.1;letter-spacing:-.02em}
-h1 small{display:block;font-size:12px;font-weight:500;color:var(--soluk);margin-top:3px;letter-spacing:0}
-.imza{font-family:'Dancing Script','Segoe Script',cursive;font-weight:700;font-size:25px;color:var(--vurgu);white-space:nowrap}
-nav .nav-dis{padding-bottom:10px}
-nav .nav-ic{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;background:var(--yuzey2);border-radius:14px;padding:4px}
+.ust-ic{display:flex;align-items:center;gap:8px;padding:10px clamp(12px,2.2vw,32px)}
+.marka{display:flex;align-items:center;gap:10px;margin-right:auto;min-width:0}
+.logo{flex:none;width:40px;height:40px;border-radius:12px;background:var(--koyu);color:var(--altin);display:grid;place-items:center}
+h1{margin:0;font-weight:700;font-size:20px;line-height:1.1;letter-spacing:-.02em}
+.imza{font-family:'Dancing Script','Segoe Script',cursive;font-weight:700;font-size:19px;line-height:1.15;color:var(--vurgu);white-space:nowrap}
+.saat-kutu{display:flex;flex-direction:column;align-items:flex-end;line-height:1;margin-right:4px}
+#saat{font:700 19px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
+.saat-kutu small{font-size:11px;margin-top:4px;white-space:nowrap}
+.ayar{display:flex;gap:6px}
+.ayar button{width:38px;height:38px;padding:0;border-radius:11px;font:700 14px var(--govde);color:var(--metin2);background:var(--yuzey);border:1px solid var(--cizgi);display:inline-flex;align-items:center;justify-content:center}
+.ayar .gunes{display:none}html[data-tema='koyu'] .ayar .gunes{display:block}html[data-tema='koyu'] .ayar .ay{display:none}
+nav button{font:500 14.5px var(--govde);color:var(--metin2);background:none;border:0;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+nav button svg,.diger-ic button svg{flex:none}
+nav .nav-ic{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
 nav .nav-ic::-webkit-scrollbar{display:none}
-nav button{flex:1 0 auto;font:500 14px var(--govde);color:var(--soluk);background:none;border:0;border-radius:10px;padding:8px 14px;cursor:pointer;white-space:nowrap}
-nav button:hover{color:var(--yazi)}
-nav button.secili{background:var(--yuzey);color:var(--yazi);box-shadow:0 1px 3px rgba(20,22,40,.12)}
-.duyuru,.hata-notu{margin:14px 0 0;padding:12px 16px;border-radius:14px;font-size:14px;line-height:1.5}
-.duyuru{background:var(--orta-z);color:var(--metin2)}
-.duyuru b{color:var(--orta)}
-.hata-notu{margin-top:8px;background:var(--kotu-z);color:var(--metin2)}
-/* genel bölümler */
-section{margin:16px 0;padding:20px;border-radius:20px;background:var(--yuzey);box-shadow:var(--golge)}
-h2{margin:0 0 8px;font-weight:650;font-size:19px;line-height:1.25;letter-spacing:-.01em}
-h3{margin:40px 0 2px;font-weight:700;font-size:26px;line-height:1.15;letter-spacing:-.02em}
+@media(min-width:1000px){
+ body{padding-left:var(--yan)}
+ .ust{position:fixed;left:0;top:0;bottom:0;width:var(--yan);display:flex;flex-direction:column;background:var(--yuzey);border-right:1px solid var(--cizgi);padding:18px 12px 16px;backdrop-filter:none;-webkit-backdrop-filter:none}
+ .ust-ic{display:contents}
+ .marka{order:1;margin:0;padding:0 8px 18px}
+ h1{font-size:22px}.imza{font-size:21px}
+ nav[aria-label='Sekmeler']{order:2;flex:1;overflow-y:auto;scrollbar-width:thin}
+ nav .nav-ic{flex-direction:column;gap:2px;overflow:visible}
+ nav .nav-ic button{display:flex;align-items:center;gap:11px;text-align:left;padding:10px 12px;border-radius:11px}
+ nav .nav-ic button:hover{background:var(--yuzey2);color:var(--yazi)}
+ nav .nav-ic button.secili{background:var(--vurgu);color:var(--ana-yazi);font-weight:600}
+ .saat-kutu{order:3;align-items:flex-start;margin:12px 0 0;padding:12px 12px 0;border-top:1px solid var(--cizgi)}
+ #saat{font-size:26px}
+ .ayar{order:4;padding:12px 12px 0}
+ main{padding-top:20px}
+}
+/* bölümler */
+section{margin:14px 0;padding:20px;border-radius:18px;background:var(--yuzey);border:1px solid var(--cizgi);box-shadow:var(--golge)}
+h2{margin:0 0 8px;font-weight:650;font-size:20px;line-height:1.25;letter-spacing:-.015em}
+h2 small{font-weight:500;font-size:13px;margin-left:6px;letter-spacing:0}
+h3{margin:24px 0 10px;font-weight:650;font-size:17px;line-height:1.25;letter-spacing:-.01em}
 h3+p{margin-top:2px}
-section p{margin:6px 0}
+section p{margin:6px 0;max-width:92ch}
 small{color:var(--soluk);font-size:13px}
+section.liste-bolum{background:none;border:0;box-shadow:none;padding:0;margin:26px 0}
+section.liste-bolum:first-child{margin-top:14px}
+section.liste-bolum>h2{font-size:22px}
+.duyuru,.hata-notu{margin:12px 0 0;padding:12px 16px;border-radius:14px;font-size:14px;line-height:1.5;color:var(--metin2)}
+.duyuru{background:var(--orta-z)}.duyuru b{color:var(--orta)}
+.hata-notu{background:var(--kotu-z)}
+.bilgi-notu{margin:12px 0 0;padding:11px 16px;border-radius:14px;font-size:14px;line-height:1.5;color:var(--metin2);background:var(--yuzey);border:1px solid var(--cizgi)}
+/* özet kutuları */
+.ozet{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0}
+.ozet button{display:flex;flex-direction:column;align-items:flex-start;gap:0;text-align:left;border-radius:16px;padding:14px 16px;background:var(--yuzey);border:1px solid var(--cizgi);box-shadow:var(--golge);font-weight:400;white-space:normal;transition:border-color .15s,transform .15s}
+.ozet button:hover{background:var(--yuzey);border-color:var(--vurgu);color:inherit}
+.ozet .oz-ad{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--metin2)}
+.ozet .oz-ad svg{color:var(--vurgu)}
+.ozet b{font-size:25px;font-weight:700;letter-spacing:-.025em;line-height:1.15;margin-top:10px}
+.ozet small{line-height:1.4;margin-top:3px}
+/* maç kutuları */
+ul.ms-liste,.gun-liste{list-style:none;padding:0;margin:12px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}
+ul.ms-liste>li,.gun-mac{background:var(--yuzey);border:1px solid var(--cizgi);border-radius:16px;padding:14px 16px;line-height:1.45;min-width:0;overflow-wrap:anywhere}
+section:not(.liste-bolum) ul.ms-liste>li,.karne ul.ms-liste>li,.panel ul.ms-liste>li{background:var(--yuzey2);border-color:transparent;border-radius:14px;padding:12px 14px}
+.karne section ul.ms-liste>li,.karne ul.ms-liste>li{background:var(--yuzey)}
+li.mk{display:flex;flex-direction:column}
+.mk-ust{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;font-size:12.5px;color:var(--soluk);line-height:1.3}
+.mk-ust>b{font-size:13.5px;color:var(--vurgu);font-variant-numeric:tabular-nums}
+.mk-sag{margin-left:auto}
+.mk-ad{font-weight:650;font-size:16.5px;line-height:1.3;letter-spacing:-.01em;margin:7px 0 0}
+.mk-bahis{display:flex;align-items:stretch;margin-top:10px;border-radius:11px;overflow:hidden;background:var(--vurgu-z);color:var(--vurgu)}
+.mk-bahis span{flex:1;padding:9px 12px;font-weight:600;font-size:14.5px;line-height:1.3;align-self:center}
+.mk-bahis b{display:grid;place-items:center;min-width:62px;padding:8px 12px;background:var(--vurgu);color:var(--ana-yazi);font-size:16.5px;font-variant-numeric:tabular-nums}
+.mk-bahis+.mk-bahis{margin-top:6px}
+.mk-etiket{font-size:12px;color:var(--soluk);margin:10px 0 -6px}
+.mk-olc{height:5px;border-radius:99px;background:var(--yuzey2);margin-top:10px;overflow:hidden}
+section:not(.liste-bolum) .mk-olc{background:var(--cizgi)}
+.mk-olc i{display:block;height:100%;border-radius:99px;background:var(--vurgu)}
+.mk-alt{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:13px;color:var(--metin2);margin-top:7px}
+.mk-not{font-size:13px;line-height:1.5;color:var(--soluk);margin:8px 0 0!important}
+.mk-skor{display:grid;grid-template-columns:1fr auto;gap:5px 12px;align-items:baseline;margin-top:9px}
+.mk-skor span{font-weight:650;font-size:16px;line-height:1.3;letter-spacing:-.01em}
+.mk-skor b{font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.1;text-align:right}
+.mk-skor .az{color:var(--soluk);font-weight:500}
+.kutular{display:grid;grid-template-columns:repeat(auto-fit,minmax(66px,1fr));gap:6px;margin-top:10px}
+.kutular>span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;text-align:center;border-radius:10px;padding:7px 4px;background:var(--yuzey2);font-weight:700;font-size:15px;line-height:1.25;color:var(--yazi);font-variant-numeric:tabular-nums}
+.kutular>span small{font-weight:500;font-size:11.5px;line-height:1.25;color:var(--soluk)}
+.kutular.oranlar>span{background:var(--vurgu-z);color:var(--vurgu)}
+.kutular.oranlar>span small{color:var(--vurgu);opacity:.85}
+.hal{display:inline-block;border-radius:7px;padding:2px 9px;font-weight:650;font-size:12px;background:var(--orta-z);color:var(--orta)}
+.hal.iyi{background:var(--iyi-z);color:var(--iyi)}.hal.kotu{background:var(--kotu-z);color:var(--kotu)}
+/* sonuç listeleri: ince satırlar */
+ul.sonuc-liste{list-style:none;padding:0;margin:8px 0 0;columns:340px;column-gap:28px;font-size:14px}
+ul.sonuc-liste>li{break-inside:avoid;padding:7px 0;border-bottom:1px solid var(--cizgi);line-height:1.4}
+/* tablo, form ögeleri, açılır bölümler */
 table{width:100%;border-collapse:collapse;margin-top:10px}
 .kaydir{overflow-x:auto;max-width:100%}
-.bacaklar td{overflow-wrap:anywhere}
-th{font-weight:500;font-size:12px;color:var(--soluk);text-align:left}
-td,th{padding:10px 6px;border-bottom:1px solid var(--cizgi);text-align:left;vertical-align:top}
-select,input{font:inherit;font-size:16px;padding:10px 14px;border-radius:12px;border:1px solid var(--cizgi);background:var(--yuzey2);color:inherit;margin:4px 8px 4px 0;max-width:100%}
-button{font:500 14px var(--govde);cursor:pointer;background:var(--yuzey2);color:var(--yazi);border:0;border-radius:999px;padding:7px 15px}
+th{font-weight:600;font-size:12px;color:var(--soluk);text-align:left}
+td,th{padding:10px 8px;border-bottom:1px solid var(--cizgi);text-align:left;vertical-align:top}
+tr:last-child>td{border-bottom:0}
+#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
+th[data-sirala]{cursor:pointer}
+select,input{font:inherit;font-size:16px;padding:11px 14px;border-radius:12px;border:1px solid var(--cizgi-guclu);background:var(--yuzey2);color:inherit;margin:4px 8px 4px 0;max-width:100%}
+input::placeholder{color:var(--soluk)}
+button{font:550 14px var(--govde);cursor:pointer;background:var(--yuzey2);color:var(--yazi);border:0;border-radius:11px;padding:9px 15px}
 button:hover{background:var(--vurgu-z);color:var(--vurgu)}
-button.ana{background:var(--vurgu);color:var(--ana-yazi);padding:10px 20px;font-weight:600}
-button.ana:hover{filter:brightness(1.08);color:var(--ana-yazi);background:var(--vurgu)}
+button.ana{background:var(--vurgu);color:var(--ana-yazi);padding:11px 20px;font-weight:600}
+button.ana:hover{filter:brightness(1.1);color:var(--ana-yazi);background:var(--vurgu)}
 summary{cursor:pointer;margin-top:10px;font-weight:550;font-size:15px;color:var(--yazi);list-style:none;display:flex;align-items:center;gap:8px}
 summary::-webkit-details-marker{display:none}
-summary::before{content:"";flex:none;width:7px;height:7px;border-right:2px solid var(--vurgu);border-bottom:2px solid var(--vurgu);transform:rotate(-45deg);transition:transform .15s;margin:0 3px}
-details[open]>summary::before{transform:rotate(45deg)}
+summary::after{content:"";flex:none;width:7px;height:7px;border-right:2px solid var(--soluk);border-bottom:2px solid var(--soluk);transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s;margin:0 4px 0 auto}
+details[open]>summary::after{transform:rotate(-135deg) translate(-2px,-2px)}
 details[open]>summary{margin-bottom:6px}
-.neden,.yorum{font-size:14px;line-height:1.6;color:var(--metin2)}
-.liste{max-height:420px;overflow:auto}
-.secenek{padding:12px 14px;margin-top:8px;border-radius:14px;background:var(--yuzey2)}
-[hidden]{display:none!important}
-.r{display:inline-block;font-weight:600;border-radius:999px;padding:1px 9px}
+section>details,.sekme>details,.bilgi{margin-top:10px;border-radius:14px;background:var(--yuzey2);padding:0 14px}
+section>details>summary,.sekme>details>summary,.bilgi>summary{margin:0;padding:12px 0}
+section>details[open],.sekme>details[open],.bilgi[open]{padding-bottom:12px}
+section.liste-bolum>details,.sekme>details{background:var(--yuzey);border:1px solid var(--cizgi)}
+.sekme>details.oburleri{background:none;border:0;padding:0;margin-top:18px}
+.oburleri>summary{background:var(--yuzey);border:1px solid var(--cizgi);border-radius:14px;padding:14px 16px!important}
+/* renk ve çipler */
+.r{display:inline-block;font-weight:650;border-radius:8px;padding:2px 9px}
 .r1{color:var(--iyi);background:var(--iyi-z)}.r2{color:var(--orta);background:var(--orta-z)}.r3{color:var(--kotu);background:var(--kotu-z)}
-/* Günün yorumu */
+.iyi-yazi{color:var(--iyi);font-weight:600}.kotu-yazi{color:var(--kotu);font-weight:600}.orta-yazi{color:var(--orta);font-weight:600}
+.etiket{display:inline-block;border-radius:8px;padding:3px 9px;font-size:12px;font-weight:550}
+.e-iyi{color:var(--iyi);background:var(--iyi-z)}.e-orta{color:var(--orta);background:var(--orta-z)}
+.e-kotu{color:var(--kotu);background:var(--kotu-z)}.e-soluk{color:var(--soluk);background:var(--yuzey2)}
+.cipler-s{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.cip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;font:600 12px/1.5 var(--govde);background:var(--yuzey2);color:var(--metin2)}
+.cip.iyi{background:var(--iyi-z);color:var(--iyi)}.cip.kotu{background:var(--kotu-z);color:var(--kotu)}.cip.orta{background:var(--orta-z);color:var(--orta)}
+.cip.soluk{font-weight:500;color:var(--soluk)}
+.cip b{font-weight:inherit;background:none!important;padding:0!important;color:inherit!important}
+.cipler{display:flex;gap:6px;overflow-x:auto;padding:4px 0 6px;scrollbar-width:none}
+.cipler::-webkit-scrollbar{display:none}
+.cipler button{flex:none;font-size:13px;padding:8px 13px}
+.cipler button.secili{background:var(--vurgu);color:var(--ana-yazi)}
+.durum:not(:empty){display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:7px;background:var(--orta-z);color:var(--orta);vertical-align:1px}
+tr.bitti .durum{background:var(--yuzey2);color:var(--soluk)}
+tr.bitti td{opacity:.55}
+tr.canli td:first-child{box-shadow:inset 3px 0 0 var(--orta)}
+/* günün yorumu */
 .tabela h2{margin-bottom:12px}
 .tabela-sayi{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.tabela-sayi div{padding:14px;border-radius:16px;background:var(--yuzey2)}
-.tabela-sayi div:first-child{background:var(--vurgu-z)}
-.tabela-sayi b{display:block;font-weight:700;font-size:28px;line-height:1;letter-spacing:-.02em}
-.tabela-sayi div:first-child b{color:var(--vurgu)}
-.tabela-sayi span{display:block;margin-top:6px;font-size:12px;line-height:1.35;color:var(--soluk)}
+.tabela-sayi div{padding:14px;border-radius:14px;background:var(--yuzey2)}
+.tabela-sayi b{display:block;font-weight:700;font-size:27px;line-height:1;letter-spacing:-.02em}
+.tabela-sayi span{display:block;margin-top:6px;font-size:12.5px;line-height:1.35;color:var(--soluk)}
 .tabela ul{margin:14px 0 0;padding:0 0 0 18px}
-.tabela li{margin:6px 0;font-size:15px;color:var(--metin2)}
+.tabela li{margin:6px 0;font-size:14.5px;color:var(--metin2)}
 .tabela li::marker{color:var(--vurgu)}
-/* Kupon fişi */
+/* kupon fişi */
 .fis{padding:0;overflow:hidden}
-.fis-ust{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px 12px}
+.fis-ust{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:18px 20px 14px}
 .fis h2{margin:0}
 .fis.genis{padding-bottom:14px}
-.fis-alt{font-size:13px;color:var(--soluk);margin:2px 0 0}
+.fis-alt{font-size:13px;color:var(--soluk);margin:3px 0 0!important}
 .fis-oran{text-align:right;flex:none}
 .fis-oran span{display:block;font-size:12px;color:var(--soluk)}
-.fis-oran b{font-weight:700;font-size:34px;line-height:1.05;letter-spacing:-.03em}
+.fis-oran b{font-weight:700;font-size:32px;line-height:1.05;letter-spacing:-.03em}
 .fis-risk{padding:0 20px 14px}
-.fis-risk p{margin:0 0 8px;font-size:14px;color:var(--soluk)}
+.fis-risk p{display:flex;justify-content:space-between;align-items:center;max-width:none;margin:0 0 8px;font-size:14px;color:var(--soluk)}
 .fis-risk .kriski .r{font-size:15px}
 .cubuk{height:6px;border-radius:99px;background:var(--yuzey2);overflow:hidden}
 .cubuk i{display:block;height:100%;border-radius:99px;background:currentColor}
 .cubuk i.r1,.cubuk i.r2,.cubuk i.r3{background-color:currentColor;padding:0}
-.delik{position:relative;height:0;border-top:1.5px dashed var(--cizgi);margin:0 18px}
-.delik::before,.delik::after{content:"";position:absolute;top:-10px;width:18px;height:18px;border-radius:50%;background:var(--zemin)}
-.delik::before{left:-27px}.delik::after{right:-27px}
+.fis-not{margin:0!important;padding:0 20px 8px;color:var(--metin2)}
+.fis>details{margin:2px 20px 12px}
+/* günün kuponu: koyu yeşil koçanlı bilet */
+.tek-kupon{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:0 16px;align-items:start}
+.tek-kupon .fis-ust{background:var(--koyu);color:var(--koyu-y);padding:20px 22px 22px;align-items:center;position:relative}
+.tek-kupon .fis-alt,.tek-kupon .fis-oran span{color:var(--koyu-s)}
+.tek-kupon .fis-oran b{font-size:44px;color:var(--altin)}
+.tek-kupon .fis-ust::before,.tek-kupon .fis-ust::after{content:"";position:absolute;bottom:-9px;width:18px;height:18px;border-radius:50%;background:var(--zemin);z-index:1}
+.tek-kupon .fis-ust::before{left:-10px}.tek-kupon .fis-ust::after{right:-10px}
+.tek-kupon .fis-risk{padding-top:18px}
+.delik{height:0;margin:0 20px;border-top:1.5px dashed var(--cizgi-guclu)}
+/* bacaklar */
 .bacaklar,.bacaklar tbody{display:block}
 .bacaklar{margin:0}
-.fis .bacaklar{padding:0 20px}
+.bacaklar td{overflow-wrap:anywhere}
+.fis .bacaklar{padding:6px 20px 18px}
 .bacaklar tr.baslik{display:none}
-.bacaklar tr.bacak{display:grid;grid-template-columns:1fr auto auto;column-gap:14px;align-items:center;padding:16px 0 6px}
+.bacaklar tr.bacak{display:grid;grid-template-columns:1fr auto auto;column-gap:12px;align-items:center;padding:14px 14px 8px;margin-top:10px;background:var(--yuzey2);border-radius:14px 14px 0 0}
+.bacaklar tr.bacak:last-child{border-radius:14px;padding-bottom:14px}
 .bacaklar tr.bacak td{border:0;padding:0}
-.bacaklar tr.bacak td:nth-child(1){grid-column:1/4;font-size:12px;color:var(--soluk)}
+.bacaklar tr.bacak td:nth-child(1){grid-column:1/4;font-size:12.5px;color:var(--soluk)}
 .bacaklar tr.bacak td:nth-child(1) br{display:none}
 .bacaklar tr.bacak td:nth-child(1) small::before{content:" · "}
-.bacaklar tr.bacak td:nth-child(2){grid-column:1/4;font-weight:650;font-size:17px;line-height:1.3;margin:2px 0 8px;letter-spacing:-.01em}
+.bacaklar tr.bacak td:nth-child(2){grid-column:1/4;font-weight:650;font-size:17px;line-height:1.3;margin:3px 0 10px;letter-spacing:-.01em}
 .bacaklar tr.bacak td.ad{font-size:14px}
-.bacaklar tr.bacak td.ad b{display:inline-block;background:var(--vurgu-z);color:var(--vurgu);border-radius:10px;padding:5px 11px;font-weight:600}
-.bacaklar tr.bacak td.oran{text-align:right;font-weight:700;font-size:20px;line-height:1.1}
-.bacaklar tr.bacak td.oran small{display:block;font-weight:400;font-size:11px;margin-top:2px}
+.bacaklar tr.bacak td.ad>b{display:inline-block;background:var(--vurgu);color:var(--ana-yazi);border-radius:9px;padding:6px 12px;font-weight:600}
+.bacaklar tr.bacak .cip:not(.iyi):not(.kotu):not(.orta){background:var(--yuzey)}
+.bacaklar tr.bacak td.oran{text-align:right;font-weight:700;font-size:21px;line-height:1.1}
+.bacaklar tr.bacak td.oran small{display:block;font-weight:400;font-size:11.5px;margin-top:3px}
 .bacaklar tr.bacak td.oran br{display:none}
-.bacaklar tr.bacak td.risk{text-align:right;min-width:64px}
-.bacaklar tr.ayrinti td{display:block;border-bottom:1px solid var(--cizgi);padding:0 0 16px}
-.bacaklar tr.ayrinti:last-child td{border-bottom:0}
-.fis-alt-kisim{padding:14px 20px 18px;background:var(--yuzey2)}
+.bacaklar tr.bacak td.risk{text-align:right;min-width:62px}
+.bacaklar tr.ayrinti{display:block}
+.bacaklar tr.ayrinti td{display:flow-root;border:0;padding:0 14px 14px;background:var(--yuzey2);border-radius:0 0 14px 14px}
+.bacaklar tr.ayrinti details{margin-top:6px;border-radius:11px;background:var(--yuzey);padding:0 12px}
+.bacaklar tr.ayrinti details>summary{margin:0;padding:10px 0;font-size:14px}
+.bacaklar tr.ayrinti details[open]{padding-bottom:10px}
+.bacaklar tr.ayrinti>td>button,.bacaklar tr.ayrinti button{margin-top:10px;background:var(--yuzey)}
+.fis-alt-kisim{padding:14px 20px 18px;border-top:1px solid var(--cizgi)}
 .fis-alt-kisim summary{font-size:14px}
 .fis-bos{padding:0 20px 18px;color:var(--soluk)}
-.fis-not{margin:0;padding:0 20px 8px;color:var(--soluk)}
+.fis>ul.ms-liste{padding:0 20px 12px}
+.fis-dugmeler{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+button.paylas{padding:11px 18px;font-weight:600}
+.son-hali{background:var(--iyi-z);color:var(--iyi);padding:9px 14px!important;margin:0 20px 10px!important;border-radius:11px}
 .rozetler{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:6px 0;font-size:13px;color:var(--metin2)}
 .form{display:inline-flex;align-items:center;gap:3px;vertical-align:middle;max-width:111px;overflow-x:auto;direction:rtl;
  scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch;
  -webkit-mask-image:linear-gradient(90deg,transparent,#000 10px);mask-image:linear-gradient(90deg,transparent,#000 10px)}
 .form::-webkit-scrollbar{display:none}
-.form i{flex:0 0 auto;scroll-snap-align:end;direction:ltr}
-.form i{width:19px;height:19px;border-radius:6px;display:inline-grid;place-items:center;font:600 11px var(--govde);font-style:normal}
-.form .G{background:var(--iyi-z);color:var(--iyi)}.form .B{background:var(--yuzey2);color:var(--soluk)}.form .M{background:var(--kotu-z);color:var(--kotu)}
-.etiket{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:550}
-.e-iyi{color:var(--iyi);background:var(--iyi-z)}.e-orta{color:var(--orta);background:var(--orta-z)}
-.e-kotu{color:var(--kotu);background:var(--kotu-z)}.e-soluk{color:var(--soluk);background:var(--yuzey2)}
+.form i{flex:0 0 auto;scroll-snap-align:end;direction:ltr;width:19px;height:19px;border-radius:6px;display:inline-grid;place-items:center;font:600 11px var(--govde);font-style:normal}
+.form .G{background:var(--iyi-z);color:var(--iyi)}.form .B{background:var(--cizgi);color:var(--metin2)}.form .M{background:var(--kotu-z);color:var(--kotu)}
+.neden,.yorum{font-size:14px;line-height:1.6;color:var(--metin2)}
 .neden ul{margin:4px 0 6px;padding-left:18px}
-.neden li{margin:3px 0}
+.neden li{margin:4px 0}
 .neden li::marker{color:var(--vurgu)}
 .neden-yatti{color:var(--metin2)}
-.uyari-kutu{border:2px solid var(--vurgu);border-radius:16px;padding:6px 16px;background:var(--vurgu-z)}
+.neden.sade .tercih{font-weight:600;color:var(--vurgu)}
+.neden.sade ul{margin:6px 0 0;padding-left:18px}.neden.sade li{margin:4px 0;line-height:1.45}
+.kisa-neden{color:var(--metin2);font-weight:400}
+.kart-neden,.kilit{display:block;font-size:12.5px;line-height:1.4;margin-top:4px;max-width:46ch}
+.kart-neden{color:var(--soluk)}.kilit{font-weight:500}
+ul.karar{margin:6px 0 0;padding-left:18px;font-size:14px;line-height:1.45}
+ul.karar li{margin:4px 0}
+ul.kilit-liste{padding-left:18px}ul.kilit-liste li{margin:0 0 10px;line-height:1.45}
+section ul:not([class])>li{margin:5px 0}
+#s-tahmin>section:first-child>ul{list-style:none;padding:0;margin:12px 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:8px}
+#s-tahmin>section:first-child>ul>li{margin:0;padding:10px 13px;border-radius:12px;background:var(--yuzey2);line-height:1.4}
+#s-tahmin>section:first-child>ul>li small{display:block;margin-top:2px}
+.liste{max-height:420px;overflow:auto}
+.secenek{padding:12px 14px;margin-top:8px;border-radius:12px;background:var(--yuzey2)}
+.uyari-kutu{border-radius:14px;padding:8px 16px;background:var(--vurgu-z)}
 .butce{background:var(--yuzey2);border-radius:12px;padding:8px 12px;font-size:14px}
-.karne{font-size:14px;line-height:1.55;background:var(--yuzey2);border-radius:14px;padding:10px 14px;margin:10px 0}
-.karne p{margin:4px 0}.karne ul{display:flex;flex-wrap:wrap;gap:6px 14px;list-style:none;padding:0;margin:6px 0}
-.karne summary{cursor:pointer;color:var(--vurgu)}
-.senaryo{margin:8px 0 2px;padding:8px 12px;border-radius:12px;background:var(--vurgu-z);color:var(--metin2);font-size:14px;line-height:1.5}
-.uzman{margin:6px 0 2px;padding:2px 12px;border-left:3px solid var(--vurgu);color:var(--metin2);font-size:14px;line-height:1.55}
-.uzman b{color:var(--yazi)}
-.uyari-satir{margin:6px 0;padding:8px 12px;border-radius:12px;background:var(--orta-z);color:var(--metin2);font-size:14px}
-.gorus{margin:10px 0;padding:12px 14px;border-radius:14px;font-size:14px;line-height:1.55;color:var(--metin2);background:var(--yuzey2)}
-.gorus.g1{background:var(--iyi-z)}.gorus.g-1{background:var(--kotu-z)}
-.gorus b{color:var(--yazi)}
-/* karşılaştırma çubukları */
+.senaryo{margin:8px 0 2px;padding:9px 12px;border-radius:11px;background:var(--vurgu-z);color:var(--metin2);font-size:14px;line-height:1.5}
+.uzman{margin:8px 0 2px;padding:9px 12px;border-radius:11px;background:var(--yuzey);color:var(--metin2);font-size:14px;line-height:1.55}
+.uzman b,.gorus b{color:var(--yazi)}
+.uyari-satir{margin:6px 0;padding:9px 12px;border-radius:11px;background:var(--orta-z);color:var(--metin2);font-size:14px}
+.gorus,.gorus-kutu{margin:10px 0;padding:11px 14px;border-radius:12px;font-size:14px;line-height:1.55;color:var(--metin2);background:var(--yuzey)}
+.gorus.g1,.gorus-kutu.iyi{background:var(--iyi-z)}.gorus.g-1,.gorus-kutu.kotu{background:var(--kotu-z)}.gorus-kutu.orta{background:var(--orta-z)}
+.gorus-kutu .risk-not{color:var(--kotu);font-weight:500}
+section.oneri{background:var(--vurgu-z);border-color:transparent}
+section.oneri h2{color:var(--vurgu)}
+section.oneri>details{background:var(--yuzey)}
+/* karneler */
+.karne{font-size:14px;line-height:1.55;background:var(--yuzey2);border-radius:14px;padding:12px 16px;margin:10px 0}
+.liste-bolum>.karne{background:var(--yuzey);border:1px solid var(--cizgi)}
+.liste-bolum>.karne .karne{background:var(--yuzey2)}
+.karne p{margin:4px 0}
+.karne ul:not(.ms-liste){display:flex;flex-wrap:wrap;gap:6px 14px;list-style:none;padding:0;margin:6px 0}
+.karne summary{color:var(--vurgu)}
+.karne table{font-size:13.5px}
+/* karşılaştırma ve olasılık çubukları */
 .kars{margin:12px 0;display:grid;gap:9px}
 .kars-s{display:grid;grid-template-columns:46px 1fr 46px;gap:10px;align-items:center;font-size:13px}
-.kars-s b{font-weight:650;font-size:14px}
-.kars-s b:last-child{text-align:right}
+.kars-s b{font-weight:650;font-size:14px}.kars-s b:last-child{text-align:right}
 .kars-s span{display:block;text-align:center;color:var(--soluk);font-size:12px;margin-bottom:3px}
-.kars-c{display:flex;gap:3px;height:6px}
-.kars-c i{border-radius:99px}
+.kars-c{display:flex;gap:3px;height:6px}.kars-c i{border-radius:99px}
 .kars-c i:first-child{background:var(--c1)}.kars-c i:last-child{background:var(--c2)}
-/* olasılık çubuğu */
 .olas{display:flex;gap:2px;height:5px;margin-top:6px;max-width:220px}
 .olas i{border-radius:99px}
 .olas i:nth-child(1){background:var(--c1)}.olas i:nth-child(2){background:var(--cX)}.olas i:nth-child(3){background:var(--c2)}
-.cipler{display:flex;gap:6px;overflow-x:auto;padding:4px 0 6px;scrollbar-width:none}
-.cipler::-webkit-scrollbar{display:none}
-.cipler button{flex:none;font-size:13px;padding:6px 13px}
-.cipler button.secili{background:var(--yazi);color:var(--yuzey)}
-.kaydir{overflow-x:auto}
-th[data-sirala]{cursor:pointer}
-footer{margin-top:36px;padding-bottom:48px;color:var(--soluk);font-size:12px;line-height:1.6}
-td details{max-width:calc(100vw - 76px)}
-.iyi-yazi{color:var(--iyi);font-weight:600}.kotu-yazi{color:var(--kotu);font-weight:600}
-.hareket table td,.hareket table th{text-align:center}.hareket table td:first-child,.hareket table th:first-child{text-align:left}
-/* geniş ekran: boşluk kalmasın; kuponlar yan yana dizilir, yazı biraz büyür */
-@media(min-width:900px){
- body{font-size:17px}
- h2{font-size:21px}
- #s-kupon{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:0 18px;align-items:start}
- #s-kupon>*{grid-column:1/-1}
- #s-kupon>section.fis{grid-column:auto}
- #s-hareket{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:0 18px;align-items:start}
- #s-hareket>*{grid-column:1/-1}
- #s-hareket>section.hareket{grid-column:auto}
-}
-@media(min-width:1600px){body{font-size:18px}}
-@media(max-width:560px){
- body{font-size:15px}
- h3{font-size:23px}
- .imza{font-size:21px}
- section{padding:14px;border-radius:16px;margin:12px 0}
- .fis{padding:0}
- .fis-ust{padding:16px 16px 10px}.fis-risk{padding:0 16px 12px}.fis .bacaklar{padding:0 16px}.fis-alt-kisim{padding:12px 16px 16px}
- .fis-bos{padding:0 16px 16px} .fis-not{padding:0 16px 8px}
- .delik{margin:0 14px}.delik::before{left:-23px}.delik::after{right:-23px}
- .tabela-sayi{gap:6px}.tabela-sayi div{padding:12px 10px}.tabela-sayi b{font-size:24px}
- td,th{padding:9px 4px;font-size:14px}
- nav button{padding:8px 12px;font-size:13px}
-}
-/* 20.12 revizyon: okunaklı ayraçlar, saat, maç durumu, sekme geçişi, maç kartları */
-:root{--cizgi-guclu:rgba(70,52,30,.22)}
-td,th{border-bottom-color:var(--cizgi-guclu)}
-#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
-section ul:not(.cipler):not(.kilit-liste):not(.gun-liste)>li+li{border-top:1px solid var(--cizgi-guclu);padding-top:7px;margin-top:7px}
-.saat-kutu{display:flex;flex-direction:column;align-items:center;line-height:1;margin-left:auto;margin-right:14px}
-#saat{font:700 23px var(--govde);letter-spacing:.01em;color:var(--yazi);font-variant-numeric:tabular-nums}
-.saat-kutu small{font-size:10.5px;margin-top:3px}
-.durum:not(:empty){display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--orta-z);color:var(--orta);vertical-align:1px}
-tr.bitti .durum{background:var(--yuzey2);color:var(--soluk)}
-tr.bitti td{opacity:.55}
-tr.canli td:first-child{box-shadow:inset 3px 0 0 var(--orta)}
-nav button{transition:background .2s,color .2s,box-shadow .2s}
-.sekme.giris{animation:sekme-gir .26s cubic-bezier(.2,.7,.2,1)}
-@keyframes sekme-gir{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+/* günün maçları */
+.gun-not{margin:14px 2px 0}
+.lig-blok h4{margin:20px 0 0;font-size:15.5px;font-weight:650}.lig-blok:first-of-type h4{margin-top:8px}
+.lig-blok h4 small{font-weight:500;margin-left:4px}
+#s-gun>section{background:none;border:0;box-shadow:none;padding:0}
+.gun-liste{margin-top:10px}
+.gun-mac{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:start;align-content:start}
+.gun-mac .saat{font-weight:700;color:var(--vurgu);font-variant-numeric:tabular-nums;line-height:1.35}
+.gun-mac .saat .durum:not(:empty){display:block;margin:3px 0 0;width:max-content}
+.gun-mac .takimlar{font-weight:650;line-height:1.35}
+.gun-mac .takimlar small{display:block;font-weight:400;font-size:12px}
+.gun-mac .ihtimal{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+.gun-mac.bitti{opacity:.5}
+.gun-mac.canli{border-color:var(--orta);box-shadow:inset 0 0 0 1px var(--orta)}
+.ihtimal{display:inline-flex;gap:5px}
+.ihtimal .kutu{display:flex;flex-direction:column;align-items:center;min-width:46px;padding:6px;border-radius:10px;background:var(--yuzey2);font-size:14.5px;font-weight:700;line-height:1.2;color:var(--metin2)}
+.ihtimal .kutu small{font-size:11px;font-weight:500;color:var(--soluk)}
+.ihtimal .kutu.en{background:var(--vurgu);color:var(--ana-yazi)}
+.ihtimal .kutu.en small{color:var(--ana-yazi);opacity:.85}
+ul.haber-kisa{list-style:none;padding:0;margin:6px 0 0}
+ul.haber-kisa li{font-size:13px;font-weight:400;line-height:1.45;margin:3px 0;color:var(--metin2)}
+div.haber-kisa{margin:8px 0}
+.hakem-kisa{color:var(--metin2)}
+/* kuponum: lig ve maç seçimi */
+.lig-sec{display:flex;gap:4px;margin:10px 0 8px;padding:4px;border-radius:13px;background:var(--yuzey2)}
+.lig-sec button{flex:1;padding:10px;border-radius:10px;background:none;color:var(--metin2);font:600 13.5px var(--govde)}
+.lig-sec button.secili{background:var(--vurgu);color:var(--ana-yazi)}
 .gizli-secim{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;margin:0;padding:0;border:0}
 .mac-kartlar{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin:8px 0 12px;max-height:440px;overflow:auto;padding:2px}
-.mac-kartlar .gun-baslik{grid-column:1/-1;font-weight:650;font-size:13px;color:var(--soluk);margin:10px 2px 0;padding-bottom:5px;border-bottom:1px solid var(--cizgi-guclu)}
+.mac-kartlar .gun-baslik{grid-column:1/-1;font-weight:650;font-size:13px;color:var(--soluk);margin:10px 2px 0}
 .mac-kartlar .gun-baslik:first-child{margin-top:0}
 .mac-kartlar .bos{grid-column:1/-1;color:var(--soluk)}
-.mac-kart{display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:2px;text-align:left;border-radius:14px;padding:10px 12px;background:var(--yuzey2);border:1px solid var(--cizgi);color:var(--yazi)}
+.mac-kart{display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:2px;text-align:left;border-radius:14px;padding:11px 13px;background:var(--yuzey2);border:1px solid transparent;color:var(--yazi)}
 .mac-kart .saat{grid-row:1/3;align-self:center;font-weight:700;font-size:15px;color:var(--vurgu);font-variant-numeric:tabular-nums}
 .mac-kart .ad{font-weight:600;line-height:1.3}
 .mac-kart small{font-size:12px;line-height:1.35}
-.mac-kart.secili{background:var(--vurgu-z);border-color:var(--vurgu);box-shadow:inset 0 0 0 1px var(--vurgu)}
+.mac-kart.secili{background:var(--vurgu-z);border-color:var(--vurgu)}
 .ara-satir{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
 .bitti-sec{font-size:14px;color:var(--metin2);display:flex;align-items:center;gap:6px;cursor:pointer}
 .bitti-sec input{margin:0;width:18px;height:18px;accent-color:var(--vurgu)}
 .esik{color:var(--metin2)}
-section.oneri{border:2px solid var(--vurgu);background:linear-gradient(180deg,var(--vurgu-z),var(--yuzey) 70%)}
-section.oneri h2{color:var(--vurgu)}
-.gorus-kutu{margin:8px 0;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--yuzey2);border-left:4px solid var(--soluk)}
-.gorus-kutu.iyi{background:var(--iyi-z);border-left-color:var(--iyi)}
-.gorus-kutu.orta{background:var(--orta-z);border-left-color:var(--orta)}
-.gorus-kutu.kotu{background:var(--kotu-z);border-left-color:var(--kotu)}
-.gorus-kutu .risk-not{color:var(--kotu);font-weight:500}
-.kisa-neden{color:var(--metin2);font-weight:400}
-/* kutucuklar (kullanıcı isteği, 20.12: puan durumundaki G/B/M kutuları gibi) */
-.cipler-s{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.cip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;font:600 12px/1.5 var(--govde);
- background:var(--yuzey2);color:var(--metin2);border:1px solid var(--cizgi)}
-.cip.iyi{background:var(--iyi-z);color:var(--iyi);border-color:transparent}
-.cip.kotu{background:var(--kotu-z);color:var(--kotu);border-color:transparent}
-.cip.orta{background:var(--orta-z);color:var(--orta);border-color:transparent}
-.cip.soluk{font-weight:500;color:var(--soluk)}
-ul.haber-kisa{list-style:none;padding:0;margin:6px 0 0}
-ul.haber-kisa li{font-size:13px;font-weight:400;line-height:1.45;margin:3px 0;color:var(--metin2)}
-div.haber-kisa{margin:8px 0}
-.ihtimal{display:inline-flex;gap:4px}
-.ihtimal .kutu{display:inline-flex;flex-direction:column;align-items:center;min-width:46px;padding:3px 6px;border-radius:8px;
- background:var(--yuzey2);font-size:13.5px;line-height:1.2;color:var(--metin2)}
-.ihtimal .kutu small{font-size:10.5px;font-weight:600}
-.ihtimal .kutu.en{background:var(--vurgu);color:var(--ana-yazi)}
-.ihtimal .kutu.en small{color:var(--ana-yazi);opacity:.85}
-.gun-not{margin:14px 2px 0}
-.lig-blok h4{margin:18px 0 4px;font-size:15.5px;font-weight:650}.lig-blok:first-of-type h4{margin-top:6px}
-.lig-blok h4 small{font-weight:500;margin-left:4px}
-h2 small{font-weight:500;font-size:13px;margin-left:6px}
-.gun-liste{list-style:none;padding:0;margin:0}
-.gun-mac{display:grid;grid-template-columns:72px 1fr auto;column-gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--cizgi-guclu)}
-.gun-mac .saat{font-weight:700;color:var(--vurgu);font-variant-numeric:tabular-nums;line-height:1.2}
-.gun-mac .saat .durum:not(:empty){display:block;margin:3px 0 0;width:max-content}
-.gun-mac .takimlar{font-weight:600;line-height:1.35}
-.gun-mac .takimlar small{display:block;font-weight:400;font-size:12px}
-.gun-mac .ihtimal{font-size:13px;color:var(--metin2);white-space:nowrap;font-variant-numeric:tabular-nums}
-.gun-mac.bitti{opacity:.5}
-.gun-mac.canli{background:linear-gradient(90deg,var(--orta-z),transparent 60%);border-radius:10px}
-@media(max-width:560px){.gun-mac{grid-template-columns:56px 1fr}.gun-mac .ihtimal{grid-column:2;margin-top:3px}}
-.neden.sade .tercih{font-weight:600;color:var(--vurgu)}
-.neden.sade ul{margin:6px 0 0;padding-left:18px}.neden.sade li{margin:3px 0;line-height:1.45}
-.hakem-kisa{color:var(--metin2)}
-.son-hali{background:var(--iyi-z);color:var(--iyi);padding:9px 14px!important;margin:0 16px 10px;border-radius:12px}
-@media(max-width:560px){.saat-kutu{margin-right:8px}#saat{font-size:19px}.imza{font-size:21px}}
-/* gece modu ve yazı boyutu */
-html[data-tema='koyu']{color-scheme:dark;--zemin:#17130F;--yuzey:#221C16;--yuzey2:#2C251D;--cizgi:rgba(240,225,200,.10);
- --cizgi-guclu:rgba(240,225,200,.18);--yazi:#F2E9DC;--metin2:#D8CBB8;--soluk:#A6988A;--vurgu:#62B5A5;--vurgu-z:#1E3833;
- --iyi:#6CC592;--iyi-z:#1C3226;--orta:#E2AC5A;--orta-z:#3A2C17;--kotu:#E57D72;--kotu-z:#3E211D;--cX:#5A5046;
- --golge:0 1px 2px rgba(0,0,0,.35),0 10px 30px rgba(0,0,0,.3);--ust:rgba(23,19,15,.88);--ana-yazi:#0F1F1B}
-html[data-tema='koyu'] #ttablo tr[data-gun]:nth-child(even) td,html[data-tema='koyu'] .hakem-tablo tr:nth-child(even) td{background:rgba(255,240,220,.03)}
-html[data-yazi='1'] main,html[data-yazi='1'] .panel-ic{zoom:1.12}
-html[data-yazi='2'] main,html[data-yazi='2'] .panel-ic{zoom:1.25}
-.ayar{display:flex;gap:4px;margin-right:12px}
-.ayar button{width:38px;height:38px;padding:0;border-radius:12px;font:700 15px var(--govde);color:var(--metin2);background:var(--yuzey2);display:inline-flex;align-items:center;justify-content:center}
-.ayar .gunes{display:none}html[data-tema='koyu'] .ayar .gunes{display:block}html[data-tema='koyu'] .ayar .ay{display:none}
-/* paylaş */
-.fis-dugmeler{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-button.paylas{padding:10px 18px;font-weight:600}
-/* maç adı tıklanır */
+.hareket table td,.hareket table th{text-align:center}.hareket table td:first-child,.hareket table th:first-child{text-align:left}
+td details{max-width:calc(100vw - 76px)}
+footer{margin-top:36px;padding-bottom:48px;color:var(--soluk);font-size:12px;line-height:1.6}
+/* sekme geçişi */
+.sekme.giris{animation:sekme-gir .2s ease-out}
+@keyframes sekme-gir{from{opacity:0}to{opacity:1}}
+/* maç adı tıklanır, maç sayfası */
 .mac-ac{cursor:pointer;text-decoration:underline;text-decoration-color:var(--cizgi-guclu);text-underline-offset:3px}
 .mac-ac:hover{color:var(--vurgu);text-decoration-color:var(--vurgu)}
-/* maç sayfası */
 .panel:not([hidden]){position:fixed;inset:0;z-index:30;background:rgba(20,14,8,.45);display:flex;justify-content:center;align-items:flex-end}
 @media(min-width:701px){.panel:not([hidden]){align-items:center}}
 .panel-ic{position:relative;background:var(--yuzey);color:var(--yazi);width:min(720px,100%);max-height:88vh;overflow:auto;border-radius:22px 22px 0 0;
- padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:var(--golge);animation:panel-gir .24s cubic-bezier(.2,.7,.2,1)}
+ padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:var(--golge-ust);animation:panel-gir .24s cubic-bezier(.2,.7,.2,1)}
 @media(min-width:701px){.panel-ic{border-radius:22px}}
 @keyframes panel-gir{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
-.panel-ic .kapat{position:sticky;float:right;top:0;width:40px;height:40px;padding:0;border-radius:50%;font-size:24px;line-height:1;margin:-6px -6px 0 8px}
+.panel-ic .kapat{position:sticky;float:right;top:0;width:40px;height:40px;padding:0;border-radius:12px;font-size:24px;line-height:1;margin:-6px -6px 0 8px}
 body.panel-acik{overflow:hidden}
 .ms-ust{margin:2px 0 10px;color:var(--metin2)}
 .ms-sayilar{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px;margin:10px 0}
 .ms-sayilar div{background:var(--yuzey2);border-radius:12px;padding:8px 6px;text-align:center}
 .ms-sayilar b{display:block;font-size:18px}.ms-sayilar small{font-size:11.5px}
 .ms-form{margin:4px 0;display:flex;align-items:center;gap:8px}.ms-form span:first-child{min-width:9em;font-weight:600}
-.ms-h{font-size:15px;margin:16px 0 4px;font-weight:650}
-.ms-liste{list-style:none;padding:0;margin:0}
-.ms-liste li{padding:8px 0;border-top:1px solid var(--cizgi-guclu);line-height:1.4}
-.ms-o{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--vurgu-z);color:var(--vurgu);font-weight:700;font-size:13px}
+.ms-h{font-size:16px;margin:18px 0 4px;font-weight:650}
+.panel ul.ms-liste{grid-template-columns:1fr;gap:6px}
+.ms-o{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:7px;background:var(--vurgu-z);color:var(--vurgu);font-weight:700;font-size:13px}
 .ms-tablo td,.ms-tablo th{padding:7px 4px;font-size:13.5px}
-/* telefonda alt menü */
+/* gece modu ve yazı boyutu */
+html[data-tema='koyu']{color-scheme:dark;--zemin:#15120E;--yuzey:#201B15;--yuzey2:#2B241C;--cizgi:rgba(240,225,200,.11);
+ --cizgi-guclu:rgba(240,225,200,.2);--yazi:#F2E9DC;--metin2:#D8CBB8;--soluk:#A99B8B;--vurgu:#62B5A5;--vurgu-z:#1D3832;
+ --iyi:#6CC592;--iyi-z:#1C3226;--orta:#E2AC5A;--orta-z:#3A2C17;--kotu:#E57D72;--kotu-z:#3E211D;--cX:#5A5046;--c1:#62B5A5;
+ --koyu:#0F2F28;--golge:0 1px 2px rgba(0,0,0,.35);--golge-ust:0 18px 50px rgba(0,0,0,.5);--ust:rgba(21,18,14,.9);--ana-yazi:#0D1F1A}
+html[data-tema='koyu'] #ttablo tr[data-gun]:nth-child(even) td,html[data-tema='koyu'] .hakem-tablo tr:nth-child(even) td{background:rgba(255,240,220,.03)}
+html[data-yazi='1'] main,html[data-yazi='1'] .panel-ic{zoom:1.12}
+html[data-yazi='2'] main,html[data-yazi='2'] .panel-ic{zoom:1.25}
+/* geniş ekran: boşluk kalmasın, kutular yan yana */
+@media(min-width:1000px){
+ #s-kupon,.oburleri[open]{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:0 16px;align-items:start}
+ #s-kupon>*,.oburleri>*{grid-column:1/-1}
+ #s-kupon>section.fis,.oburleri>section.fis:not(.genis){grid-column:auto}
+ #s-hareket{display:grid;grid-template-columns:repeat(auto-fill,minmax(460px,1fr));gap:0 16px;align-items:start}
+ #s-hareket>*{grid-column:1/-1}
+ #s-hareket>section.hareket{grid-column:auto}
+ #s-canli>section{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:0 14px;align-items:start}
+ #s-canli>section>*:not(.karne){grid-column:1/-1}
+}
+@media(min-width:1700px){body{font-size:16.5px}}
+/* telefon: alt menü */
 .alt-menu,.diger-menu{display:none}
-@media(max-width:700px){
+@media(max-width:999px){
  nav[aria-label='Sekmeler']{display:none}
- .alt-menu{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;gap:4px;background:var(--ust);
-  backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-top:1px solid var(--cizgi-guclu);
-  padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
- .alt-menu button{flex:1;border-radius:12px;padding:10px 2px;font:600 12.5px var(--govde);color:var(--soluk);background:none;line-height:1.2}
+ .alt-menu{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;gap:4px;background:var(--yuzey);border-top:1px solid var(--cizgi-guclu);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+ .alt-menu button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:12px;padding:7px 2px 6px;font:600 11.5px var(--govde);color:var(--soluk);line-height:1.2}
+ .alt-menu button:hover{background:none}
  .alt-menu button.secili{color:var(--vurgu);background:var(--vurgu-z)}
- body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
- .diger-menu:not([hidden]){display:block;position:fixed;inset:0;z-index:19;background:rgba(20,14,8,.3)}
- .diger-ic{position:absolute;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom));background:var(--yuzey);border-radius:18px;
-  padding:8px;box-shadow:var(--golge);display:grid;gap:2px;animation:panel-gir .2s cubic-bezier(.2,.7,.2,1)}
- .diger-ic button{text-align:left;padding:13px 14px;border-radius:12px;font:600 15px var(--govde);background:none;color:var(--yazi)}
- .diger-ic button.secili{background:var(--vurgu-z);color:var(--vurgu)}
- .ayar button{width:34px;height:34px;font-size:14px}.ayar{margin-right:6px}
- .gnc{display:none} .imza{font-size:19px}
+ body{padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+ .diger-menu:not([hidden]){display:block;position:fixed;inset:0;z-index:19;background:rgba(20,14,8,.35)}
+ .diger-ic{position:absolute;left:10px;right:10px;bottom:calc(78px + env(safe-area-inset-bottom));background:var(--yuzey);border-radius:20px;padding:10px;box-shadow:var(--golge-ust);display:grid;grid-template-columns:repeat(3,1fr);gap:8px;animation:panel-gir .2s cubic-bezier(.2,.7,.2,1);max-width:560px;margin:0 auto}
+ .diger-ic button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:82px;padding:10px 6px;border-radius:14px;font:600 12.5px/1.2 var(--govde);background:var(--yuzey2);color:var(--metin2);text-align:center;white-space:normal}
+ .diger-ic button.secili{background:var(--vurgu);color:var(--ana-yazi)}
+}
+@media(max-width:700px){
+ body{font-size:15px}.gnc{display:none}
+ .ust-ic{gap:7px}.ust-ic .imza{font-size:clamp(16px,4.8vw,19px)}
+ .ozet{grid-template-columns:1fr 1fr;gap:8px}.ozet button{padding:12px 13px}.ozet b{font-size:22px;margin-top:8px}
+ section{padding:16px;border-radius:16px;margin:12px 0}
+ .fis{padding:0}
+ .fis-ust{padding:16px 16px 12px}.tek-kupon .fis-ust{padding:18px 18px 20px}.tek-kupon .fis-oran b{font-size:38px}
+ .fis-risk{padding:0 16px 12px}.fis .bacaklar{padding:4px 12px 14px}.fis-alt-kisim{padding:12px 16px 16px}
+ .fis-bos{padding:0 16px 16px}.fis-not{padding:0 16px 8px}.fis>details{margin:2px 12px 12px}.fis>ul.ms-liste{padding:0 12px 12px}.delik{margin:0 16px}
+ .son-hali{margin:0 12px 10px!important}
+ .tabela-sayi{gap:6px}.tabela-sayi div{padding:12px 10px}.tabela-sayi b{font-size:22px}
+ td,th{padding:9px 5px;font-size:13.5px}
+ .hakem-tablo tr.mac-satir{display:grid;grid-template-columns:58px 1fr;padding:12px 14px;margin-bottom:8px;border-radius:14px;background:var(--yuzey2)}
+ .hakem-tablo tr.mac-satir td{border:0;padding:0 0 3px;background:none!important}
+ .hakem-tablo tr.mac-satir td:first-child{grid-row:1/9;font-weight:700;color:var(--vurgu)}
+ .hakem-tablo tr.mac-satir td:nth-child(2){font-weight:650}
+ #kendi input,#sezgi input,#sezgi select,.ara-satir input[type=search]{width:100%;margin-right:0}
+ .hakem-tablo:has(tr.mac-satir) tr:not(.mac-satir){display:none}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.sekme.giris,.panel-ic,.diger-ic{animation:none}}
 """
@@ -20850,21 +21010,21 @@ def calistir(a):
     js = lambda ad, v: f"var {ad}=" + json.dumps(v, ensure_ascii=False).replace("<", "\\u003c") + ";"
     gecmis_html += ("<details><summary><b>Görüşlerimin karnesi</b></summary>"
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
-    icerik = {"kupon": govde, "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
+    icerik = {"kupon": ozet_kutulari(havuz, simdi) + notlari_topla(govde), "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
               "takim": takim_sekmesi(simdi), "saglam": en_saglam_sekmesi(havuz, detay, simdi), "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
               "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
-    menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
+    menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ikon(k)}<span>{ad}</span></button>"
                    for k, ad in SEKMELER)
     sekmeler = "".join(f"<div class='sekme' id='s-{k}'{'' if k == 'kupon' else ' hidden'}>{icerik[k]}</div>"
                        for k, _ in SEKMELER)
     # telefonda alt menü: üç ana sekme + "Diğer" (kullanıcı isteği, 20.12)
     ana_s = ("kupon", "gun", "kuponum")
     alt_menu = ("<nav class='alt-menu' aria-label='Ana menü'>" + "".join(
-        f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ad}</button>"
-        for k, ad in SEKMELER if k in ana_s) + "<button data-s='diger' onclick='digerAc()'>Diğer</button></nav>"
+        f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ikon(k, 22)}<span>{KISA_AD.get(k, ad)}</span></button>"
+        for k, ad in SEKMELER if k in ana_s) + f"<button data-s='diger' onclick='digerAc()'>{ikon('diger', 22)}<span>Diğer</span></button></nav>"
         "<div class='diger-menu' id='diger' hidden onclick='if(event.target===this)digerAc(0)'><div class='diger-ic'>"
-        + "".join(f"<button data-s='{k}' onclick=\"sekme('{k}')\">{ad}</button>" for k, ad in SEKMELER if k not in ana_s)
+        + "".join(f"<button data-s='{k}' onclick=\"sekme('{k}')\">{ikon(k, 24)}<span>{ad}</span></button>" for k, ad in SEKMELER if k not in ana_s)
         + "</div></div>")
     try:
         ms_sablon, ms_harita = mac_sayfalari(gosterim, detay)
@@ -20892,7 +21052,7 @@ def calistir(a):
     ek_ad_ = {s_[0] for _, sec in havuz for s_ in sec if s_[3] != "oyuncu"}
     betik_ek = js("MACSAYFA", ms_harita) + js("HAKEMLER", hakemler_) + js("KIMLIK", kimlik) + js("MACGRUP", {mac_no(m): int(m["Div"] in BUYUK) for m, _ in havuz}) + js("SONUC", sonuc_verisi(sonuc_ham, simdi.date() if not a.tarih else bugun, ek_ad_)) + SEKME_BETIK
     betik = betik_ek + f"var IDDAA_VAR={'true' if IDDAA_MAC else 'false'};" + "var VERI=" + json.dumps(veri, ensure_ascii=False).replace("<", "\\u003c") + ";var MACLAR=" + json.dumps(adlar, ensure_ascii=False).replace("<", "\\u003c") + ";" + BETIK + KENDI_BETIK + SEZGI_BETIK
-    uyari = "".join(f"<p class='hata-notu'>{html.escape(u)}</p>" for u in UYARILAR)
+    uyari = "".join(f"<p class='{'bilgi-notu' if u.startswith('Bugün (') else 'hata-notu'}'>{html.escape(u)}</p>" for u in UYARILAR)
     manifest_ = '<link rel="manifest" href="manifest.webmanifest">' if os.environ.get("GITHUB_ACTIONS") else ""  # yalnız sitede var
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
@@ -20901,10 +21061,9 @@ def calistir(a):
 {manifest_ and '<link rel="apple-touch-icon" href="apple-touch-icon.png">'}<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_){{document.documentElement.dataset.tema=T_;var c_=document.querySelector("meta[name='color-scheme']");if(c_)c_.content='dark'}}if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
-<header class='ust'><div class='ust-ic'><h1>Kupon<small>{bugun:%d.%m.%Y} · <span class='gnc'>güncelleme </span>{simdi:%H:%M}</small></h1>
-<div class='saat-kutu' aria-label='Şu anki saat'><span id='saat'>{simdi:%H:%M}</span><small>şimdi</small></div>
-<div class='ayar'><button type='button' onclick='yaziBoyu()' aria-label='Yazı boyutu' title='Yazı boyutu'>Aa</button><button type='button' onclick='temaDegis()' aria-label='Gece ve gündüz modu' title='Gece / gündüz'><svg class='ay' viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' fill='currentColor'/></svg><svg class='gunes' viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><circle cx='12' cy='12' r='4.5' fill='currentColor'/><path d='M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8' stroke='currentColor' stroke-width='2' stroke-linecap='round'/></svg></button></div>
-<div class='imza'>M.TahaUludag</div></div><nav aria-label='Sekmeler'><div class='nav-dis'><div class='nav-ic'>{menu}</div></div></nav></header>
+<header class='ust'><div class='ust-ic'><div class='marka'><span class='logo'>{ikon('kupon', 24)}</span><div><h1>Kupon</h1><div class='imza'>M.TahaUludag</div></div></div>
+<div class='saat-kutu' aria-label='Şu anki saat'><span id='saat'>{simdi:%H:%M}</span><small>güncelleme <span class='gnc'>{simdi:%d.%m} </span>{simdi:%H:%M}</small></div>
+<div class='ayar'><button type='button' onclick='yaziBoyu()' aria-label='Yazı boyutu' title='Yazı boyutu'>Aa</button><button type='button' onclick='temaDegis()' aria-label='Gece ve gündüz modu' title='Gece / gündüz'><svg class='ay' viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><path d='M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' fill='currentColor'/></svg><svg class='gunes' viewBox='0 0 24 24' width='18' height='18' aria-hidden='true'><circle cx='12' cy='12' r='4.5' fill='currentColor'/><path d='M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8' stroke='currentColor' stroke-width='2' stroke-linecap='round'/></svg></button></div></div><nav aria-label='Sekmeler'><div class='nav-ic'>{menu}</div></nav></header>
 <main>{kur_notu}{uyari}{sekmeler}</main>{alt_menu}{panel}
 <footer>Veri: github.com/oladeeayo/open-matchday, yalnızca {kod[:2]}/{kod[2:]} sezonu. Oranlar yabancı bahis şirketlerinin orta değeridir;
 İddaa oranları farklı olur. Risk, tahminin tutmama ihtimalidir; model tahminidir, gerçekte daha yüksek olabilir.
@@ -20927,7 +21086,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612311506"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612311525"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

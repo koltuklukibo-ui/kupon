@@ -224,12 +224,23 @@ def gol_oranlari(ie, sov_):
     return r
 
 
-def oran_satiri(o, az=False):
-    """'2.5 Üst 1.36 · 3.5 Üst 2.04 · KG Var 1.50 · 1.5 Üst 1.12 · maç sonucu 1: 1.28, 0: 4.07, 2: 5.16'; az: az gollü liste (2.5 Alt önde)."""
-    y = [f"{a} <b>{o[k]:.2f}</b>" for k, a in ((("a25", "2.5 Alt"), ("u25", "2.5 Üst"), ("u15", "1.5 Üst"), ("kg", "KG Var")) if az else
-                                               (("u15", "1.5 Üst"), ("u25", "2.5 Üst"), ("u35", "3.5 Üst"), ("kg", "KG Var"))) if o.get(k)]
-    ms = [f"{k}: <b>{o[k]:.2f}</b>" for k in "102" if o.get(k)]
-    return " · ".join(y + (["maç sonucu " + ", ".join(ms)] if ms else []))
+def kutu(ad_, deger):
+    return f"<span><small>{ad_}</small>{deger}</span>"
+
+
+def oran_kutulari(o, az=False):
+    """İddaa oranları kutu kutu; az: az gollü liste (2.5 Alt önde)."""
+    y = [kutu(a, f"{o[k]:.2f}") for k, a in ((("a25", "2.5 Alt"), ("u25", "2.5 Üst"), ("u15", "1.5 Üst"), ("kg", "KG Var")) if az else
+                                              (("u15", "1.5 Üst"), ("u25", "2.5 Üst"), ("u35", "3.5 Üst"), ("kg", "KG Var"))) if o.get(k)]
+    ms = [kutu(f"MS {k}", f"{o[k]:.2f}") for k in "102" if o.get(k)]
+    return "".join(f"<div class='kutular oranlar'>{''.join(v)}</div>" for v in (y, ms) if v)
+
+
+def bahis_kutusu(bahis, oran, p, mbs=1, etiket=""):
+    """Seçilen bahis, oranı ve tutma çubuğu (31.12, kullanıcı: "kutucuklu, modern")."""
+    return ((f"<div class='mk-etiket'>{etiket}</div>" if etiket else "") + f"<div class='mk-bahis'><span>{html.escape(bahis)}</span><b>{oran:.2f}</b></div>"
+            f"<div class='mk-olc'><i style='width:{100 * p:.0f}%'></i></div><div class='mk-alt'><span>tutma <b>%{100 * p:.0f}</b></span>"
+            + (f"<span>en az {mbs} maçlık kuponda</span>" if mbs > 1 else "") + "</div>")
 
 
 def gol77(a, b):
@@ -249,11 +260,15 @@ def gollu_bolumu(durum, simdi, zaman):
         b1, b2, ev_ = gol77(*x["gol"])
         ilk = f"{x['ev']} %{100 * ev_:.0f}" if ev_ >= .55 else f"{x['dep']} %{100 * (1 - ev_):.0f}" if ev_ <= .45 else "ortada"
         g = [f"{z:.1f}".replace(".", ",") for z in x["gol"]]
-        return (f"<li><b>{e(x['ev'])} - {e(x['dep'])}</b> <small>{e(x['lig'] or '')}, {zaman(x['bas']):%H:%M}</small><br>Beklenen gol {g[0]} - {g[1]} · 77'ye kadar en az 1 gol <b>%{100 * b1:.0f}</b>, "
-                f"en az 2 gol <b>%{100 * b2:.0f}</b> · ilk gol: {e(ilk)}" + (f"<br>İddaa oranları: {oran_satiri(x['oran'], az) or 'şu an hepsi kapalı'}" if "oran" in x else "") + "</li>")
+        az_ = [" class='az'" if x["gol"][i] < x["gol"][1 - i] else "" for i in (0, 1)]
+        return (f"<li class='mk'><div class='mk-ust'><b>{zaman(x['bas']):%H:%M}</b><span>{e(x['lig'] or '')}</span><span class='mk-sag'>beklenen gol</span></div>"
+                f"<div class='mk-skor'><span>{e(x['ev'])}</span><b{az_[0]}>{g[0]}</b><span>{e(x['dep'])}</span><b{az_[1]}>{g[1]}</b></div>"
+                f"<div class='kutular'>{kutu('77. dakikaya kadar 1+ gol', f'%{100 * b1:.0f}')}{kutu('77. dakikaya kadar 2+ gol', f'%{100 * b2:.0f}')}</div>"
+                + (f"<div class='mk-etiket'>İddaa oranları</div>{oran_kutulari(x['oran'], az) or '<p class=mk-not>Şu an hepsi kapalı.</p>'}" if "oran" in x else "")
+                + f"<div class='mk-alt'><span>ilk golü atması daha olası: <b>{e(ilk)}</b></span></div></li>")
     pl = [x for x in v if (x["lig"] or "").startswith("İngiltere Premier")]
     ob = sorted((x for x in v if x not in pl), key=lambda x: -sum(x["gol"]))
-    y = ["<section><h2>İki takım karşılaştırması: gol beklentisi</h2><p>Her maç için iki takımın atması beklenen gol. 15.631 maçta denendi: 77. dakikaya kadar en az 2 gol için "
+    y = ["<section class='liste-bolum'><h2>İki takım karşılaştırması: gol beklentisi</h2><p>Her maç için iki takımın atması beklenen gol. 15.631 maçta denendi: 77. dakikaya kadar en az 2 gol için "
          "%75 dediğimizde %77, %53 dediğimizde %54 çıktı.</p>"]
     if pl:
         y.append(f"<h3>Premier Lig ({bug:%d.%m})</h3><ul class='ms-liste'>{''.join(map(satir, sorted(pl, key=lambda x: -sum(x['gol']))))}</ul>")
@@ -274,7 +289,7 @@ def tek_bolumu(durum, satir, simdi, zaman):
     k = karne(durum, "tek")
     if not v and not k["n"]:
         return ""
-    y = [f"<section><h2>Her orana tek maç</h2><p>İddaa her maçta ayrı pay keser; kupona maç ekledikçe geri dönüş düşer. 447 maçta hesaplandı, <b>toplam 2.5 oranda</b> 100 TL'den ortalama dönen: "
+    y = [f"<section class='liste-bolum'><h2>Her orana tek maç</h2><p>İddaa her maçta ayrı pay keser; kupona maç ekledikçe geri dönüş düşer. 447 maçta hesaplandı, <b>toplam 2.5 oranda</b> 100 TL'den ortalama dönen: "
          "tek maç <b>88</b>, iki maç 80, üç maç 71, dört maç 63 TL. Burada her oran için payı en az kesilen, tek başına oynanabilen maçlar var.</p>"]
     if k["n"]:
         y.append(f"<p><b>Karnesi (30 Aralık'tan beri): {k['n']} maçta {k['tut']} tuttu</b>; {k["bek"]:.1f} bekliyorduk. 100 TL'den ortalama {100 * k['don'] / k['n']:.0f} TL.</p>")
@@ -284,10 +299,10 @@ def tek_bolumu(durum, satir, simdi, zaman):
         w = sorted((x for x in v if x["b"] == b), key=lambda x: -x["oran"] * x["p"])
         if w:
             o = sum(x["oran"] * x["p"] for x in w) / len(w)
-            y.append(f"<p><b>{a:.2f}-{c:.2f} oran</b> <small>100 TL'den ortalama {100 * o:.0f} TL</small></p><ul class='ms-liste'>{''.join(map(satir, w))}</ul>")
+            y.append(f"<p><b>{a:.2f} - {c:.2f} oran</b> <small>100 TL'den ortalama {100 * o:.0f} TL döner</small></p><ul class='ms-liste'>{''.join(map(satir, w))}</ul>")
     son = sorted((x for x in T.values() if x["s"] in (True, False)), key=lambda x: -x["bas"])[:30]
     if son:
-        y.append("<details><summary><b>Son sonuçlar</b></summary><ul class='ms-liste'>" + "".join(
+        y.append("<details><summary><b>Son sonuçlar</b></summary><ul class='sonuc-liste'>" + "".join(
             f"<li>{'✅' if x['s'] else '❌'} {html.escape(x['ev'])} - {html.escape(x['dep'])} {html.escape(x.get('skor', ''))}: "
             f"{html.escape(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
     return "".join(y) + "<p><small>100'ün altı uzun vadede kayıp demek. Bu liste kaybı en aza indirir, kâr ettirmez.</small></p></section>"
@@ -305,7 +320,7 @@ def sayfa(durum, D, u, simdi):
     for x in v:
         gunler[zaman(x["bas"]).date()].append(x)
     k = karne(durum)
-    top = [f"<section><h2>En sağlam</h2><p>İddaa'daki bütün liglerden, maç başına tek bahis: tutma ihtimali en yüksek olan ve oranı bunu karşılayan. "
+    top = [f"<section class='liste-bolum'><h2>En sağlam</h2><p>İddaa'daki bütün liglerden, maç başına tek bahis: tutma ihtimali en yüksek olan ve oranı bunu karşılayan. "
            f"25-29 Aralık'ta denenince {SINAMA[0]} maçta {SINAMA[1]} tuttu (%{100 * SINAMA[1] / SINAMA[0]:.0f}, ortalama oran 1.33). Uzun vadede %65-68 bekle.</p>"]
     if k["n"]:
         top.append(f"<p><b>Karnesi (30 Aralık'tan beri): {k['n']} maçta {k['tut']} tuttu (%{100 * k['tut'] / k['n']:.0f})</b>; biz %{100 * k['bek'] / k['n']:.0f} demiştik. "
@@ -314,8 +329,8 @@ def sayfa(durum, D, u, simdi):
 
     def satir(x):
         ned = neden(x, D, dz, u._benzerlik)
-        return (f"<li><b>{e(x['ev'])} - {e(x['dep'])}</b> <small>{e(x['lig'] or '')}, {zaman(x['bas']):%H:%M}</small><br><b>{e(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))}</b> · oran {x['oran']:.2f}"
-                f" · tutma %{100 * x['p']:.0f}" + (f" · en az {x['mbs']} maçlık kuponda" if x["mbs"] > 1 else "") + (f"<br><small>{e(ned)}</small>" if ned else "") + "</li>")
+        return (f"<li class='mk'><div class='mk-ust'><b>{zaman(x['bas']):%H:%M}</b><span>{e(x['lig'] or '')}</span></div><div class='mk-ad'>{e(x['ev'])} - {e(x['dep'])}</div>"
+                + bahis_kutusu(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']), x['oran'], x['p'], x["mbs"]) + (f"<p class='mk-not'>{e(ned)}</p>" if ned else "") + "</li>")
     for g in sorted(gunler)[:3]:
         w = sorted(gunler[g], key=lambda x: -x["p"])
         b = "Bugün" if g == simdi.date() else "Yarın" if g == simdi.date() + timedelta(days=1) else f"{g:%d.%m}"
@@ -326,7 +341,7 @@ def sayfa(durum, D, u, simdi):
         top.append("<p>Şu an seçim yok. Liste 09:00 ile 23:45 arasında 15 dakikada bir hazırlanır.</p>")
     son = sorted((x for x in durum.get("saglam", {}).values() if x["s"] in (True, False)), key=lambda x: -x["bas"])[:40]
     if son:
-        top.append("<details><summary><b>Son sonuçlar</b></summary><ul class='ms-liste'>" + "".join(
+        top.append("<details><summary><b>Son sonuçlar</b></summary><ul class='sonuc-liste'>" + "".join(
             f"<li>{'✅' if x['s'] else '❌'} {e(x['ev'])} - {e(x['dep'])} {e(x.get('skor', ''))}: {e(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
     if D:
         top.append("<p><small>Takım verisi: <a href='https://sportscore.com' rel='nofollow noopener' target='_blank'>Powered by SportScore</a></small></p>")
