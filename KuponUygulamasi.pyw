@@ -13115,7 +13115,7 @@ def canli_html(simdi):
     satir_ = lambda v: "".join(
         f"<li class='canli-oneri'><span class='cip {'iyi' if o.get('sonuc') else 'kotu' if o.get('sonuc') is False else ''}'>"
         f"{isaret[o.get('sonuc')]}</span> <b>{e(o['mac'])}</b> <small>{datetime.fromtimestamp(o['t'], TR):{'%H:%M' if o.get('gun') == gun else '%d.%m %H:%M'}} · dk {o['dk']}, "
-        f"skor {o['skor'][0]}-{o['skor'][1]}</small><br>{e(bas_harf(o['ad']))} · İddaa <b>{o['oran']:.2f}</b> "
+        f"skor {o['skor'][0]}-{o['skor'][1]}{' → maç %s-%s bitti' % tuple(o['son_skor'][:2]) if o.get('son_skor') and o.get('sonuc') is not None else ''}</small><br>{e(bas_harf(o['ad']))} · İddaa <b>{o['oran']:.2f}</b> "
         f"<small>(hesap %{100 * o['p']:.0f}, İddaa'nın oranı %{100 * o.get('iddaa_p', 0):.0f})</small>"
         + ("" if o.get("dayanak") is None else "<br>" + "<br>".join(
             [f"<small>✔ {e(bas_harf(y))}</small>" for y in o.get("arti") or []] + [f"<small>✖ {e(bas_harf(y))}</small>" for y in o.get("eksi") or []]
@@ -20927,7 +20927,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612301822"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612310625"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():

@@ -1854,7 +1854,9 @@ def dusuk_mesaj(durum, simdi, konu, gun=None):
         if v:
             b_ = bit(v)
             baslik = f"Düşük oran özeti: {len(v)} öneri, {sum(x['sonuc'] for x in b_)} tuttu"
-            metin = "\n".join(f"{ {True: '✅', False: '❌'}.get(x.get('sonuc'), '⏳')} {x['mac']} ({x['dk']}') {x['ad']} · {x['oran']:.2f}" for x in sorted(v, key=lambda x: x["t"])[:30])
+            # 31.12 (kullanıcı: "başka gol olmaz dediği zaman skorun kaç kaç olduğu da yazsın ki doğrulayabileyim"): verildiği andaki skor ve bitiş skoru.
+            # Eskiden 30'dan sonrası sessizce kesiliyordu (59 öneri yazıp 30'unu gösterdi); şimdi hepsi yazılır, sığmayan ikinci mesaja geçer
+            metin = "\n".join(ozet_satiri(x) for x in sorted(v, key=lambda x: x["t"]))
             if b_:
                 metin += "\n\nGün: " + don(b_) + "."
         else:
@@ -1862,15 +1864,37 @@ def dusuk_mesaj(durum, simdi, konu, gun=None):
             if not v:
                 return
             baslik = f"Düşük oran: dün telefona öneri gitmedi; izlenen {len(v)}, tutan {sum(x['sonuc'] for x in v)}"
-            metin = "\n".join(f"{'✅' if x['sonuc'] else '❌'} {x['mac']} ({x['dk']}') {x['ad']} · {x['oran']:.2f}" for x in v[:8])
+            metin = "\n".join(ozet_satiri(x) for x in v[:8])
         if len({x.get("gun") for x in bit(giden)}) > 1:
             metin += "\nBaşından beri: " + don(bit(giden)) + "."
         metin += "\n100'ün altı zarar demek. Bu bir karne, oyna çağrısı değil."
     try:
-        u.bildirim_gonder(dusuk_konu(konu), baslik, metin, 3, "seedling")
+        parca = mesaj_bol(metin)
+        for i, p_ in enumerate(parca):
+            u.bildirim_gonder(dusuk_konu(konu), baslik + (f" ({i + 1}/{len(parca)})" if len(parca) > 1 else ""), p_, 3, "seedling")
         durum["dusuk_selam"] = 2
     except Exception as h:
         print(f"Düşük oran mesajı gönderilemedi: {type(h).__name__}")
+
+
+def ozet_satiri(x):
+    """Özetteki bir öneri: verildiği dakika ve o andaki skor, bitince maçın skoru. "Başka gol olmaz" gibi bahis ancak ikisi yan yana görülünce doğrulanır."""
+    sk, son = x.get("skor"), x.get("son_skor")
+    return (f"{ {True: '✅', False: '❌'}.get(x.get('sonuc'), '⏳')} {x['mac']} ({x['dk']}'" + (f", {sk[0]}-{sk[1]} iken" if sk else "") + f") {x['ad']} · {x['oran']:.2f}"
+            + (f" → {son[0]}-{son[1]} bitti" if son and x.get("sonuc") in (True, False) else ""))
+
+
+def mesaj_bol(metin, sinir=3600):
+    """ntfy bir mesajda 4.096 bayt gösterir, uzununu dosya eki yapar. Satır ortasından kesmeden parçalara ayırır."""
+    parca, boy = [[]], 0
+    for s_ in metin.split("\n"):
+        b_ = len(s_.encode()) + 1
+        if parca[-1] and boy + b_ > sinir:
+            parca.append([])
+            boy = 0
+        parca[-1].append(s_)
+        boy += b_
+    return ["\n".join(p_).strip("\n") for p_ in parca]
 
 
 def bas_harf(x):
@@ -5311,11 +5335,11 @@ def gunluk_ozet(durum, simdi, konu):
     if not yk and not any(kup.values()):
         durum["ozet_gun"] = gun
         return False
-    isaret, tut = {True: "✅", False: "❌"}, lambda v: sum(x.get("sonuc") is True for x in v)
+    tut = lambda v: sum(x.get("sonuc") is True for x in v)
     satir = []
     if yk:
         satir.append(f"3.00 ve üstü: {len(yk)} öneri ({len({o.get('canli') for o in yk})} ayrı maç), {tut(yk)} tuttu; hesap {sum(o['p'] for o in yk):.1f} bekliyordu.")
-        satir += [f"{isaret.get(o.get('sonuc'), '⏳')} {o['mac']}: {o['ad']} · {o['oran']:.2f}" for o in sorted(yk, key=lambda o: (o.get("sonuc") is not True, -o["oran"]))[:8]]
+        satir += [ozet_satiri(o) for o in sorted(yk, key=lambda o: (o.get("sonuc") is not True, -o["oran"]))[:8]]
         if len(yk) > 8:
             satir.append(f"… ve {len(yk) - 8} öneri daha (sayfada)")
     satir += [f"{a_}: {len(v)} kupon, {tut(v)} tuttu" + (f" (oranı {', '.join(f'{k_:.2f}' for k_ in [k['oran'] for k in v if k.get('sonuc')])})" if tut(v) else "") + "."
