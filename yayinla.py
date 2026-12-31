@@ -4,12 +4,13 @@ from pathlib import Path
 
 KILIT = """<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
-<title>Kupon</title><meta name="theme-color" content="#EFE6D4"><meta name="color-scheme" content="only light"><meta name="darkreader-lock"><link rel="manifest" href="manifest.webmanifest">
+<title>Kupon</title><meta name="theme-color" content="#F8F3EE"><meta name="color-scheme" content="only light"><meta name="darkreader-lock"><link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'">
 <link rel="apple-touch-icon" href="apple-touch-icon.png"><link rel="icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Kupon">
 <style>
-:root{color-scheme:only light;--zemin:#EFE6D4;--yuzey:#FBF7EF;--yuzey2:#F3EBDC;--yazi:#2A2219;--soluk:#6F6253;--vurgu:#24675C;--ana:#fff;--kotu:#B83A32;--cizgi:rgba(70,52,30,.14)}
+:root{color-scheme:only light;--zemin:#F8F3EE;--yuzey:#FFFFFF;--yuzey2:#F8F1EB;--yazi:#231416;--soluk:#75605F;--vurgu:#9B1B30;--ana:#fff;--kotu:#B5420F;--cizgi:rgba(90,20,30,.18)}
+html[data-tema='koyu']{color-scheme:dark;--zemin:#120D0E;--yuzey:#1D1617;--yuzey2:#2A2022;--yazi:#F6EDEA;--soluk:#A99896;--vurgu:#FBC23C;--ana:#2B1206;--kotu:#F58D6E;--cizgi:rgba(255,230,220,.18)}
 body{margin:0;font-family:'Onest',system-ui,-apple-system,sans-serif;background:var(--zemin);color:var(--yazi);min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
 .kart{width:100%;max-width:360px;background:var(--yuzey);border-radius:24px;overflow:hidden;box-shadow:0 1px 2px rgba(20,22,40,.04),0 16px 40px rgba(20,22,40,.08)}
 .kart-ust{padding:24px 24px 18px;display:flex;justify-content:space-between;align-items:baseline}
@@ -28,6 +29,7 @@ label{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:14px;col
 <form id="f"><input id="s" type="password" placeholder="Şifre" autocomplete="current-password" aria-label="Şifre">
 <label><input type="checkbox" id="h" checked> Bu telefonda hatırla</label><button>Kuponları aç</button><p id="m" role="status"></p></form></div>
 <script>
+try{if(localStorage.getItem('tema')==='koyu'){document.documentElement.dataset.tema='koyu';document.querySelector("meta[name='theme-color']").content='#120D0E';document.querySelector("meta[name='color-scheme']").content='dark'}}catch(e){}
 var VERI_S="__VERI__";
 async function ac(sifre){
  var ham=Uint8Array.from(atob(VERI_S),function(c){return c.charCodeAt(0)});
@@ -102,7 +104,7 @@ def main():
     # telefonda "Ana ekrana ekle" ile uygulama gibi açılsın
     Path("site/manifest.webmanifest").write_text(
         '{"name":"Kupon","short_name":"Kupon","start_url":"./","scope":"./","display":"standalone",'
-        '"background_color":"#EFE6D4","theme_color":"#EFE6D4","lang":"tr",'
+        '"background_color":"#F8F3EE","theme_color":"#F8F3EE","lang":"tr",'
         '"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},'
         '{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}', encoding="utf-8")
     for ad in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):

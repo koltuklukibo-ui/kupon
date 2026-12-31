@@ -9610,7 +9610,7 @@ function sekme(ad){
 function digerAc(ac){var d=document.getElementById('diger'); if(!d)return; d.hidden=ac===0?true:!d.hidden}
 // gece modu ve yazı boyutu: tarayıcıda saklanır
 function temaDegis(){var h=document.documentElement, y=h.dataset.tema==='koyu'?'':'koyu'; if(y)h.dataset.tema=y; else delete h.dataset.tema;
- try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#17130F':'#EFE6D4';
+ try{localStorage.setItem('tema',y)}catch(e){} var mt=document.querySelector("meta[name='theme-color']"); if(mt)mt.content=y?'#120D0E':'#F8F3EE';
  var cs=document.querySelector("meta[name='color-scheme']"); if(cs)cs.content=y?'dark':'only light'}
 addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.classList.contains('bacaklar')||t.closest('.kaydir,.bacaklar')||/auto|scroll/.test(getComputedStyle(t.parentElement).overflowX))return;var d=document.createElement('div');d.className='kaydir';t.parentNode.insertBefore(d,t);d.appendChild(t)})});
 function yaziBoyu(){var h=document.documentElement, y=String(((+(h.dataset.yazi||0))+1)%3); if(y!=='0')h.dataset.yazi=y; else delete h.dataset.yazi;
@@ -13489,11 +13489,11 @@ def sonuc_verisi(ham, bugun, ek_adlar=()):
 
 STIL = """
 :root{color-scheme:only light;
- --zemin:#EFE6D4;--yuzey:#FFFBF3;--yuzey2:#F6EEDF;--cizgi:rgba(70,52,30,.13);--cizgi-guclu:rgba(70,52,30,.2);--yazi:#241D14;--metin2:#4A3F33;--soluk:#6F6150;
- --vurgu:#1F6153;--vurgu-z:#DDECE4;--iyi:#1B7347;--iyi-z:#DFF0E0;--orta:#8A5209;--orta-z:#F8E8C9;--kotu:#B2352D;--kotu-z:#F8DFD9;
- --koyu:#173F36;--koyu-y:#F8F1E2;--koyu-s:#B4CDC2;--altin:#E3B457;
- --golge:0 1px 2px rgba(60,40,20,.05);--golge-ust:0 18px 50px rgba(50,35,15,.22);--ust:rgba(239,230,212,.9);
- --c1:#1F6153;--cX:#CFC3AE;--c2:#D9A441;--ana-yazi:#fff;--yan:232px;
+ --zemin:#F8F3EE;--yuzey:#FFFFFF;--yuzey2:#F8F1EB;--cizgi:rgba(90,20,30,.12);--cizgi-guclu:rgba(90,20,30,.22);--yazi:#231416;--metin2:#4C383A;--soluk:#75605F;
+ --vurgu:#9B1B30;--vurgu-z:#FBEBD0;--iyi:#1B7347;--iyi-z:#DFF0E0;--orta:#8A5209;--orta-z:#F8E8C9;--kotu:#B5420F;--kotu-z:#FBE2D3;--yatti:#5F5A5A;--yatti-z:#E9E5E3;
+ --koyu:#7C1225;--koyu-y:#FFF6E8;--koyu-s:#EBBFC1;--altin:#FDB912;
+ --golge:0 1px 2px rgba(60,20,20,.05);--golge-ust:0 18px 50px rgba(60,15,20,.22);--ust:rgba(248,243,238,.9);
+ --c1:#9B1B30;--cX:#D8CBC4;--c2:#EFA90F;--ana-yazi:#fff;--yan:232px;
  --govde:'Onest','Segoe UI',system-ui,-apple-system,sans-serif}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -13590,7 +13590,7 @@ section:not(.liste-bolum) .mk-olc{background:var(--cizgi)}
 .kutular.oranlar>span{background:var(--vurgu-z);color:var(--vurgu)}
 .kutular.oranlar>span small{color:var(--vurgu);opacity:.85}
 .hal{display:inline-block;border-radius:7px;padding:2px 9px;font-weight:650;font-size:12px;background:var(--orta-z);color:var(--orta)}
-.hal.iyi{background:var(--iyi-z);color:var(--iyi)}.hal.kotu{background:var(--kotu-z);color:var(--kotu)}
+.hal.iyi{background:var(--iyi-z);color:var(--iyi)}.hal.kotu{background:var(--yatti-z);color:var(--yatti)}
 /* sonuç listeleri: ince satırlar */
 ul.sonuc-liste{list-style:none;padding:0;margin:8px 0 0;columns:340px;column-gap:28px;font-size:14px}
 ul.sonuc-liste>li{break-inside:avoid;padding:7px 0;border-bottom:1px solid var(--cizgi);line-height:1.4}
@@ -13600,7 +13600,7 @@ table{width:100%;border-collapse:collapse;margin-top:10px}
 th{font-weight:600;font-size:12px;color:var(--soluk);text-align:left}
 td,th{padding:10px 8px;border-bottom:1px solid var(--cizgi);text-align:left;vertical-align:top}
 tr:last-child>td{border-bottom:0}
-#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,95,60,.045)}
+#ttablo tr[data-gun]:nth-child(even) td,.hakem-tablo tr:nth-child(even) td{background:rgba(120,40,40,.035)}
 th[data-sirala]{cursor:pointer}
 select,input{font:inherit;font-size:16px;padding:11px 14px;border-radius:12px;border:1px solid var(--cizgi-guclu);background:var(--yuzey2);color:inherit;margin:4px 8px 4px 0;max-width:100%}
 input::placeholder{color:var(--soluk)}
@@ -13831,10 +13831,10 @@ body.panel-acik{overflow:hidden}
 .ms-o{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:7px;background:var(--vurgu-z);color:var(--vurgu);font-weight:700;font-size:13px}
 .ms-tablo td,.ms-tablo th{padding:7px 4px;font-size:13.5px}
 /* gece modu ve yazı boyutu */
-html[data-tema='koyu']{color-scheme:dark;--zemin:#15120E;--yuzey:#201B15;--yuzey2:#2B241C;--cizgi:rgba(240,225,200,.11);
- --cizgi-guclu:rgba(240,225,200,.2);--yazi:#F2E9DC;--metin2:#D8CBB8;--soluk:#A99B8B;--vurgu:#62B5A5;--vurgu-z:#1D3832;
- --iyi:#6CC592;--iyi-z:#1C3226;--orta:#E2AC5A;--orta-z:#3A2C17;--kotu:#E57D72;--kotu-z:#3E211D;--cX:#5A5046;--c1:#62B5A5;
- --koyu:#0F2F28;--golge:0 1px 2px rgba(0,0,0,.35);--golge-ust:0 18px 50px rgba(0,0,0,.5);--ust:rgba(21,18,14,.9);--ana-yazi:#0D1F1A}
+html[data-tema='koyu']{color-scheme:dark;--zemin:#120D0E;--yuzey:#1D1617;--yuzey2:#2A2022;--cizgi:rgba(255,230,220,.1);
+ --cizgi-guclu:rgba(255,230,220,.2);--yazi:#F6EDEA;--metin2:#D9CAC7;--soluk:#A99896;--vurgu:#FBC23C;--vurgu-z:#3B1820;
+ --iyi:#6CC592;--iyi-z:#1A3325;--orta:#F2A65A;--orta-z:#3A2613;--kotu:#F58D6E;--kotu-z:#40211A;--yatti:#BDB0AE;--yatti-z:#352B2C;--cX:#5C4E4E;--c1:#D8475E;--c2:#FBC23C;
+ --koyu:#8E1730;--koyu-y:#FFF3E6;--koyu-s:#F0C3C5;--altin:#FFCB45;--golge:0 1px 2px rgba(0,0,0,.35);--golge-ust:0 18px 50px rgba(0,0,0,.5);--ust:rgba(18,13,14,.9);--ana-yazi:#2B1206}
 html[data-tema='koyu'] #ttablo tr[data-gun]:nth-child(even) td,html[data-tema='koyu'] .hakem-tablo tr:nth-child(even) td{background:rgba(255,240,220,.03)}
 html[data-yazi='1'] main,html[data-yazi='1'] .panel-ic{zoom:1.12}
 html[data-yazi='2'] main,html[data-yazi='2'] .panel-ic{zoom:1.25}
@@ -21057,7 +21057,7 @@ def calistir(a):
     kur_notu = f"<p class='duyuru'>{html.escape(kurulum)}</p>" if kurulum else ""
     sayfa = f"""<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Kupon</title>
-<meta name="theme-color" content="#EFE6D4"><meta name="color-scheme" content="only light"><meta name="darkreader-lock"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'">{manifest_}
+<meta name="theme-color" content="#F8F3EE"><meta name="color-scheme" content="only light"><meta name="darkreader-lock"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Dancing+Script:wght@700&display=swap" media="print" onload="this.media='all'">{manifest_}
 {manifest_ and '<link rel="apple-touch-icon" href="apple-touch-icon.png">'}<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>{STIL}</style><script>try{{var T_=localStorage.getItem('tema'),Y_=localStorage.getItem('yazi');if(T_){{document.documentElement.dataset.tema=T_;var c_=document.querySelector("meta[name='color-scheme']");if(c_)c_.content='dark'}}if(Y_)document.documentElement.dataset.yazi=Y_}}catch(e){{}}</script>{TASARIM_YUKLEYICI}
@@ -21086,7 +21086,7 @@ fetch('https://api.github.com/repos/koltuklukibo-ui/kupon/commits?path=tasarim&p
 .then(function(r){return r.ok?r.json():null}).then(function(v){var s=v&&v[0]&&v[0].sha;if(!s)return;
 try{localStorage.setItem(K,JSON.stringify({s:s,t:Date.now()}))}catch(e){}yukle(s)}).catch(function(){})})();</script>"""
 SITE_ADRESI = "https://koltuklukibo-ui.github.io/kupon/"
-SURUM = "202612311525"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
+SURUM = "202612312053"  # yayınlarken tarih-saatle (UTC, yyyymmddhhmm) güncellenir; yalnız daha yeni sürüme geçilir
 
 
 def kendini_guncelle():
