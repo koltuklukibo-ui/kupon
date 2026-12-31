@@ -3094,7 +3094,7 @@ ORTA_BASLA = 1798642800  # 30.12 18.00 (TR): kendi karnesi buradan başlar
 
 
 def orta_oran_mi(od, p):
-    """30.12 17.41 (kullanıcı: "hep 1.40 geliyor, 1.90-2.30 gibi oranlar da gelir"): ihtimali %55'in altında ama payı az kesilen 1.60-2.35 oran da telefona gider.
+    """31.12'de tek başına telefona gitmesi kapandı (orta_tek_acik). 30.12 17.41 (kullanıcı: "hep 1.40 geliyor, 1.90-2.30 gibi oranlar da gelir"): ihtimali %55'in altında ama payı az kesilen 1.60-2.35 oran da telefona gider.
     425 maçta oynatınca: tek başına 82 maçta 45 (%55, ort. oran 1.83, dönüş 99 ± 10; iki yarıda 12/25 ve 33/57); sağlamlarla karışık 207'de 135 (%65, dönüş 98), sağlamlar tek
     başına 200'de 136 (%68, 98). Değer sınırı .83'e inerse karışık %61'e, 93'e düşüyor"""
     return ORTA_ALT <= od < ORTA_UST and ORTA_P <= p < TABLO_TELEFON and p * od >= ORTA_DEGER
@@ -3129,10 +3129,21 @@ def yukselt(durum, yeni, tablolu, yorumlar):
     return son
 
 
+ORTA_SINAV = 40
+
+
+def orta_tek_acik(durum):
+    """İhtimali %55'in altındaki öneri TEK BAŞINA telefona gidebilir mi. 31.12 17.55 (kullanıcı: "son düşük canlılardan çok yatan olmuş, kötü tercihse daha iyisini yap"): 30.12'de
+    82 maçla açılmıştı; üç ayrı dönemde (21-26, 27-30 ve hiç görmediği 30-31 Aralık) yeniden oynatınca 48'de 21, 88'de 41, 28'de 13: 164'te 75 (%46, dönüş 81). Aynı günlerde geri
+    kalanlar 389'da 236 (%61, 92). 1.90 ve üstü 52'de 18 (%35, 70). Artık yalnız sessiz ölçülür (risk_sessiz); son 40 sonucu başa başı bulursa kendiliğinden açılır."""
+    v = sorted((o for o in durum.get("oneriler", []) + durum.get("risk_sessiz", []) if o.get("sonuc") in (True, False) and o["t"] >= ORTA_BASLA and not o.get("alt")
+                and orta_oran_mi(o["oran"], o.get("p") or 0) and (o.get("kural") == TABLO_AD or "kural" not in o)), key=lambda o: o["t"])[-ORTA_SINAV:]
+    return len(v) >= ORTA_SINAV and sum(bool(o["sonuc"]) for o in v) >= sum(1 / o["oran"] for o in v)
+
+
 def orta_oran_acik(durum):
-    """Kendi kaydı kötüyse kendini durdurur: son 40 sonuçta, en az 20 iken, başa baş için gerekenin %70'inden azı tuttuysa."""
-    v = sorted((o for o in durum.get("oneriler", []) + durum.get("risk_sessiz", []) if o.get("sonuc") in (True, False) and o["t"] >= ORTA_BASLA and ORTA_ALT <= o["oran"] < ORTA_UST and ORTA_P <= (o.get("p") or 0) < TABLO_TELEFON
-                and (o.get("kural") == TABLO_AD or "kural" not in o)), key=lambda o: o["t"])[-40:]
+    """Yükseltmenin (yukselt) freni: son 40 yükseltilmiş öneride, en az 20 iken, başa baş için gerekenin %70'inden azı tuttuysa durur."""
+    v = sorted((o for o in durum.get("oneriler", []) if o.get("sonuc") in (True, False) and o["t"] >= ORTA_BASLA and o.get("alt")), key=lambda o: o["t"])[-40:]
     return len(v) < 20 or sum(bool(o["sonuc"]) for o in v) >= 0.7 * sum(1 / o["oran"] for o in v)
 
 
@@ -3231,7 +3242,7 @@ def sessiz_kayit(x, simdi, **ek_):
 def secici_ayir(durum, yeni, tablolu, simdi):
     """3.00 altında telefona yalnız yeni seçici gider. Eski kuralın seçtikleri durum["fark_sessiz"]e, seçici kendini durdurduysa onunkiler durum["tablo_sessiz"]e yazılır
     (maç ve fikir başına bir; en az 40 sn arayla iki okumada). İddaa geç kaldı kuralının (PIYASA_AD) kendi sınavı var, ona karışmaz."""
-    bek, kalan, an, ta, fa, oa = durum.setdefault("fsbek", {}), [], simdi.timestamp(), tablo_acik(durum), fark_acik(durum), orta_oran_acik(durum)
+    bek, kalan, an, ta, fa, oa = durum.setdefault("fsbek", {}), [], simdi.timestamp(), tablo_acik(durum), fark_acik(durum), orta_tek_acik(durum)
     for x in yeni:
         g, e, m, n, od, p, ipi, (h, a, dk) = *x[:7], x[7][:3]
         kid, st, sov = str(e.get("i")), m.get("st"), m.get("sov")
@@ -5405,7 +5416,7 @@ def main():
         kt_ = tablo_karne(durum)
         print(f"Yeni seçici: {'kendi tablosu' if t_['T'] else 'ilk tablo'} ({t_['mac']} maç), {'açık' if tablo_acik(durum) else 'DURDU'}; {kt_[0]} sonuçta {kt_[1]} tuttu, gereken {kt_[2]:.1f}; "
               f"eski kural {'açık' if fark_acik(durum) else 'sessiz'}: {sum(o.get('sonuc') is not None for o in durum.get('fark_sessiz', []))} sonuçta {sum(o.get('sonuc') is True for o in durum.get('fark_sessiz', []))} tuttu; ihtimali %{100 * TABLO_TELEFON:.0f} altı (telefona gitmeyen): "
-              f"{sum(o.get('sonuc') is not None for o in durum.get('risk_sessiz', []))} sonuçta {sum(o.get('sonuc') is True for o in durum.get('risk_sessiz', []))} tuttu")
+              f"{'orta oran tek başına AÇIK, ' if orta_tek_acik(durum) else ''}{'' if orta_oran_acik(durum) else 'yükseltme DURDU, '}{sum(o.get('sonuc') is not None for o in durum.get('risk_sessiz', []))} sonuçta {sum(o.get('sonuc') is True for o in durum.get('risk_sessiz', []))} tuttu")
         print(f"Hesabın İddaa'dan ayrıldığı farkın doğru çıkan payı: {g_['ham']} ± {g_['sapma']} ({g_['mac']} maç), kullanılan {g_['w']}; türler [kullanılan, ham, sapma, maç] {g_['tur']}; {giden_karne(durum, True)} {giden_karne(durum, False)}")
         print("Düşük oran aileleri: " + "; ".join(f"{a_}: {'AÇIK' if x['acik'] else 'kapalı'} ({x['mac']} maçta {x['tuttu']} tuttu, İddaa {x['iddaa']}, "
               f"100 TL'den {x['don']})" for a_, x in dusuk_ogren(durum).items())
