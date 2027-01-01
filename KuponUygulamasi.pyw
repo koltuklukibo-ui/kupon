@@ -13124,7 +13124,90 @@ def en_saglam_sec(satir):
     return max(v, key=lambda x: (x[2], x[1])) if v else None
 
 
-def en_saglam_sekmesi(havuz, detay, simdi):
+# İddaa'nın lig adı -> ESPN kodu (korner geçmişi). Listede olmayan lig için ana kaynağımıza ya da takım dosyalarına bakılır
+ESPN_KORNER_LIG = {"İngiltere Premier Lig": "eng.1", "İngiltere Championship": "eng.2", "İngiltere 1. Lig": "eng.3", "İngiltere 2. Lig": "eng.4", "İngiltere Ulusal Lig": "eng.5",
+                   "İspanya La Liga": "esp.1", "İspanya La Liga 2": "esp.2", "İtalya Serie A": "ita.1", "İtalya Serie B": "ita.2", "Almanya Bundesliga": "ger.1",
+                   "Almanya Bundesliga 2": "ger.2", "Almanya 2. Bundesliga": "ger.2", "Fransa Ligue 1": "fra.1", "Fransa Ligue 2": "fra.2", "Türkiye Süper Lig": "tur.1",
+                   "Hollanda Eredivisie": "ned.1", "Hollanda Eerste Divisie": "ned.2", "Portekiz Premier Lig": "por.1", "Belçika Pro Lig": "bel.1", "Yunanistan Süper Lig": "gre.1",
+                   "İskoçya Premier Ligi": "sco.1", "İskoçya Championship": "sco.2", "Suudi Arabistan Pro Lig": "ksa.1", "Avustralya A-Ligi": "aus.1", "Hindistan Süper Ligi": "ind.1",
+                   "Galler Premier Lig": "wal.1", "Kuzey İrlanda Premiership": "nir.1", "Brezilya Serie A": "bra.1", "Arjantin Premier Lig": "arg.1", "ABD MLS": "usa.1"}
+KORNER_ISTEK = 160  # bir sayfa kurulumunda en çok bu kadar yeni maç; kalanı sonraki yenilemede
+
+
+def espn_mac_korneri(kod_, eid, ev, dep):
+    """Biten maç -> [korner ev, dep, ilk yarı ev, ilk yarı dep]. Devre, anlatımdaki "Corner, takım." satırlarından sayılır; iki takımın sayısı resmi toplamla
+    birebir tutmazsa devre None (Championship, La Liga, Portekiz, Avustralya'da tutuyor; Suudi, Türkiye, İskoçya'da anlatım yok, yalnız toplam var)."""
+    j = _espn_al(kod_, f"summary?event={eid}")
+    res = {}
+    for q in (j.get("boxscore") or {}).get("teams") or []:
+        for w in q.get("statistics") or []:
+            if w.get("name") == "wonCorners":
+                res[str((q.get("team") or {}).get("id"))] = sayi(w.get("displayValue"))
+    a, b = res.get(str(ev)), res.get(str(dep))
+    if a is None or b is None or a + b == 0:
+        return None
+    adlar = {str((q.get("team") or {}).get("id")): (q.get("team") or {}).get("displayName") or "" for q in (j.get("boxscore") or {}).get("teams") or []}
+    n = [[0, 0], [0, 0]]
+    for x in j.get("commentary") or []:
+        m = re.match(r"Corner, (.+?)\.(?: Conceded|\s*$)", x.get("text") or "")
+        if m:
+            i = int(_benzerlik(m[1], adlar.get(str(dep), "")) > _benzerlik(m[1], adlar.get(str(ev), "")))
+            d_ = ((x.get("play") or {}).get("period") or {}).get("number")
+            n[i][0 if d_ == 1 else 1] += 1
+    return [int(a), int(b)] + ([n[0][0], n[1][0]] if (sum(n[0]), sum(n[1])) == (a, b) else [None, None])
+
+
+def espn_korner_gecmisi(secimler):
+    """01.01.2027 (kullanıcı: "hangi takımın kaç korner kullandığı yazsın, ilk yarı, ikinci yarı, tüm maç"). secimler: korner bahsi olan seçimler ->
+    {(ev, dep): ([(kendi, rakip, kendi ilk yarı, rakip ilk yarı)] ev sahibinin bu sezon evindeki, aynı liste deplasmanın dışarıdaki maçları)}. Biten maç bir kez okunur, saklanır."""
+    dosya = veri_klasoru() / "korner_gecmis.json"
+    try:
+        D = json.loads(dosya.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        D = {}
+    M, T, simdi_, out = D.setdefault("mac", {}), D.setdefault("takim", {}), time.time(), {}
+    plan, eksik = {}, {}
+    for x in secimler:
+        kod_ = ESPN_KORNER_LIG.get((x.get("lig") or "").split(",")[0])
+        if not kod_:
+            continue
+        try:
+            if simdi_ - (T.get(kod_) or {}).get("t", 0) > 7 * 86400:
+                T[kod_] = {"t": simdi_, "v": [[str(t["team"]["id"]), t["team"]["displayName"]] for t in _espn_al(kod_, "teams")["sports"][0]["leagues"][0]["teams"]]}
+            A, B = (max((_benzerlik(x[k], ad), tid) for tid, ad in T[kod_]["v"]) for k in ("ev", "dep"))
+            if min(A[0], B[0]) < 0.6 or A[1] == B[1]:
+                continue
+            p = []
+            for tid, yan in ((A[1], "ev"), (B[1], "dep")):
+                p.append([m for m in espn_program(kod_, tid, {}) if m["bitti"] and m[yan][0] == tid])
+            plan[x["ev"], x["dep"]] = p
+            for m in p[0] + p[1]:
+                if m["id"] not in M:
+                    eksik[m["id"]] = (kod_, m["id"], m["ev"][0], m["dep"][0])
+        except Exception as h:
+            print(f"Korner geçmişi alınamadı ({kod_}): {type(h).__name__}")
+
+    def al(z):
+        try:
+            return z[1], espn_mac_korneri(*z), True
+        except Exception:
+            return z[1], None, False
+    with ThreadPoolExecutor(6) as h_:
+        for eid, v, oldu in h_.map(al, list(eksik.values())[:KORNER_ISTEK]):
+            if oldu:
+                M[eid] = v
+    for k, p in plan.items():
+        out[k] = ([tuple(M[m["id"]]) for m in p[0] if M.get(m["id"])], [(v[1], v[0], v[3], v[2]) for v in (M.get(m["id"]) for m in p[1]) if v])
+    if plan:
+        try:
+            dosya.write_text(json.dumps(D, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        except OSError:
+            pass
+        print(f"Korner geçmişi: {len(secimler)} bahsin {len(out)}'i ESPN'de, {min(len(eksik), KORNER_ISTEK)} yeni maç okundu")
+    return out
+
+
+def en_saglam_sekmesi(havuz, detay, simdi, ham=None):
     """30.12 (kullanıcı: "gerekirse %61-63'e çıkacak, ya da daha fazla"): bütün liglerde maç başına en sağlam tek bahis. Kayıttaki 17.917 sonuçlanan bahiste
     ihtimalimiz söylediği kadar tutuyor (%58 dediği 58, %66 dediği 67); bu seçimle 134 maçta 88 tuttu (%66, biz de %66 demiştik), ortalama oran 1.35,
     100 TL'den 88. Nöbet bütün dünya liglerini taradığından (saglam.py) sayfada onun listesi durur; bu, nöbet kaydı olmayan yerde (bilgisayar) çalışır. Korner önce ayrı bölüm yapılmıştı: kayıttaki 21'de 16'nın eski, fazla emin hesabın şansı olduğu çıktı (düzeltilmiş hesapla 183 maçta
@@ -13139,7 +13222,12 @@ def en_saglam_sekmesi(havuz, detay, simdi):
                 dosya_ = takim.oku()
             except Exception:
                 dosya_ = None
-            return saglam.sayfa(durum_, dosya_, sys.modules[__name__], simdi)
+            try:
+                korner_ = espn_korner_gecmisi([x for d_ in ("tek", "saglam") for x in durum_.get(d_, {}).values() if x["kod"] in saglam.KORNER_KOD and x["s"] is None and x["bas"] > simdi.timestamp()])
+            except Exception as h:
+                korner_ = {}
+                print(f"Korner geçmişi kurulamadı: {type(h).__name__}: {str(h)[:100]}")
+            return saglam.sayfa(durum_, dosya_, sys.modules[__name__], simdi, ham, korner_)
     except (OSError, ValueError, ImportError):
         pass
     except Exception as h:
@@ -13589,6 +13677,13 @@ section:not(.liste-bolum) .mk-olc{background:var(--cizgi)}
 .kutular>span small{font-weight:500;font-size:11.5px;line-height:1.25;color:var(--soluk)}
 .kutular.oranlar>span{background:var(--vurgu-z);color:var(--vurgu)}
 .kutular.oranlar>span small{color:var(--vurgu);opacity:.85}
+.korner{display:grid;gap:5px 6px;align-items:center;margin-top:12px}
+.korner>small{text-align:center;font-size:11.5px}
+.korner>span{font-weight:600;font-size:14px;line-height:1.25;min-width:0}
+.korner>span small{display:block;font-weight:400;font-size:12px;line-height:1.3}
+.korner>span.top{font-weight:500;font-size:13px;color:var(--soluk)}
+.korner>b{text-align:center;border-radius:9px;padding:7px 4px;background:var(--yuzey2);font-size:15px;font-variant-numeric:tabular-nums}
+.korner>b.en{background:var(--vurgu-z);color:var(--vurgu)}
 .hal{display:inline-block;border-radius:7px;padding:2px 9px;font-weight:650;font-size:12px;background:var(--orta-z);color:var(--orta)}
 .hal.iyi{background:var(--iyi-z);color:var(--iyi)}.hal.kotu{background:var(--yatti-z);color:var(--yatti)}
 /* sonuç listeleri: ince satırlar */
@@ -20917,7 +21012,7 @@ def calistir(a):
     n_ober -= pl_acik
     pl_ += premier_bolumu(simdi) if not a.klasor else ""
     if not a.klasor:
-        print(f"Premier Lig açıkta: kombine {'yukarı alındı' if pl_acik else 'YERİNDE KALDI' if PL_PARCA else 'bugün yok'}, maç maç {pl_.count('<br>Sağlam')} maç")
+        print(f"Premier Lig açıkta: kombine {'yukarı alındı' if pl_acik else 'YERİNDE KALDI' if PL_PARCA else 'bugün yok'}, maç maç {pl_.count('>Sağlam</div>')} maç")
     if tekk_:
         ober_ = ("<details class='oburleri'><summary><b>Öbür kuponlar ve seçenekler</b>" + (f" <small>({n_ober} kupon, daha riskli)</small>" if n_ober else "")
                  + "</summary>" + gunun_onerisi([x for x in kayit if not x[0].endswith((TEKK_BASLIK, BES_BASLIK))]) + ober_ + "</details>")
@@ -21011,7 +21106,7 @@ def calistir(a):
     gecmis_html += ("<details><summary><b>Görüşlerimin karnesi</b></summary>"
                     + gorus_karnesi(ham, kod, a.klasor, simdi) + "</details>")
     icerik = {"kupon": ozet_kutulari(havuz, simdi) + notlari_topla(govde), "gun": gunun_maclari(havuz, detay, simdi), "canli": canli_html(simdi), "kuponum": KENDI + gecmis_html, "oyuncu": oyuncu_sekmesi(havuz, stats, detay),
-              "takim": takim_sekmesi(simdi), "saglam": en_saglam_sekmesi(havuz, detay, simdi), "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
+              "takim": takim_sekmesi(simdi), "saglam": en_saglam_sekmesi(havuz, detay, simdi, ham), "hakem": hakem_sekmesi(havuz, detay), "puan": puan_sekmesi(ham),
               "tahmin": tahmin_sekmesi(havuz, stats, detay),
               "hareket": nobet_html(simdi) + kilit_html(havuz, detay) + hareket_sekmesi(havuz, simdi if not a.tarih else datetime.strptime(f"{a.tarih} 12:00", "%Y-%m-%d %H:%M").replace(tzinfo=TR))}
     menu = "".join(f"<button data-s='{k}' class='{'secili' if k == 'kupon' else ''}' onclick=\"sekme('{k}')\">{ikon(k)}<span>{ad}</span></button>"
