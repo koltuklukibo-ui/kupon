@@ -134,19 +134,23 @@ def sonuclandir(durum, u, simdi):
     acik = defaultdict(list)
     for d_ in ("saglam", "tek"):
         for k, v in durum.get(d_, {}).items():
-            if v["s"] is None and v["bas"] < an - 110 * 60:
+            if v["bas"] < an - 110 * 60 and (v["s"] is None or v["s"] != "yok" and v["kod"] in KORNER_KOD and "kor" not in v and v["bas"] > an - 5 * 86400):
                 acik[k.split("|")[0]].append(v)
     hepsi = [v for w in acik.values() for v in w]
     yeni = 0
     for g in sorted({datetime.fromtimestamp(v["bas"], u.TR).date() for v in hepsi}):
         u._IDDAA_SONUC.pop(f"{g:%Y%m%d}", None)
         for _, _, sc in u._iddaa_gun_sonuclari(g):
-            w = [v for v in acik.get(str(sc.get("id")), []) if v["s"] is None]
+            w = [v for v in acik.get(str(sc.get("id")), []) if v["s"] is None or "kor" not in v]
             if not w or not u.iddaa_bitti(sc):
                 continue
             h, a = sc.get("ht") or {}, sc.get("at") or {}
             top = lambda z: h[z] + a[z] if h.get(z) is not None and a.get(z) is not None and (h.get("co") or 0) + (a.get("co") or 0) else None
             for v in w:
+                if v["kod"] in KORNER_KOD:
+                    v["kor"] = [h["co"], a["co"], h.get("hco"), a.get("hco")] if top("co") is not None else None
+                if v["s"] is not None:
+                    continue
                 r = tut(v["kod"], v["c"], v["n"], [h.get("r"), a.get("r"), h.get("ht"), a.get("ht"), top("co"), top("hco")])
                 if r is not None:
                     v["s"], v["skor"], yeni = bool(r), f"{h['r']}-{a['r']}", yeni + 1
@@ -192,6 +196,93 @@ def neden(x, D, dizin, benzerlik):
                     c_.append(f"Bu bahis bu sezon {x['ev']} evindeyken {n1} maçta {t1} kez, {x['dep']} deplasmandayken {n2} maçta {t2} kez tuttu.")
                 break
     return " ".join(c_)
+
+
+KORNER_KOD = ("2_48", "2_49")
+_s1 = lambda z: f"{z:.1f}".replace(".", ",")
+
+
+def _korner_ort(v):
+    """v: [(takımın korneri, rakibinki, takımın ilk yarı korneri, rakibinki)] -> {"n", "y1", "y2", "mac", "rakip", "top", "top1"}; üç maçtan azsa None.
+    İlk yarısı bilinen maçlar yetiyorsa bütün sayılar yalnız onlardan (1. yarı + 2. yarı = maç tutsun)."""
+    y = [x for x in v if x[2] is not None and x[3] is not None and x[2] <= x[0] and x[3] <= x[1]]
+    v, iki = (y, True) if len(y) >= 3 and len(y) >= 0.6 * len(v) else (v, False)
+    if len(v) < 3:
+        return None
+    o = lambda f: sum(map(f, v)) / len(v)
+    return {"n": len(v), "mac": o(lambda x: x[0]), "rakip": o(lambda x: x[1]), "y1": o(lambda x: x[2]) if iki else None, "y2": o(lambda x: x[0] - x[2]) if iki else None,
+            "top": [x[0] + x[1] for x in v], "top1": [x[2] + x[3] for x in v] if iki else []}
+
+
+def korner_gecmisi(x, ham, D, dizin, benzerlik, dis=None):
+    """Korner bahsinin altına (01.01.2027 10.36, kullanıcı: "hangi takımın kaç korner kullandığı yazsın, ilk yarı, ikinci yarı, tüm maç"): ev sahibinin bu sezon evinde, deplasmanın dışarıda
+    kullandığı korner. dis: u.espn_korner_gecmisi (devresiyle); yoksa ham: {lig: maç satırları}, o da yoksa takım dosyaları (yalnız tüm maç). Dönüş: (ev, dep) ya da None."""
+    say = lambda z: int(float(z)) if z not in (None, "") else None
+    d_ = tuple(map(_korner_ort, (dis or {}).get((x["ev"], x["dep"])) or ([], [])))  # ESPN: devresi de var
+    if all(d_) and all(z["y1"] is not None for z in d_):
+        return d_
+    en = None
+    for maclar in (ham or {}).values():
+        ad_ = {m.get("HomeTeam") for m in maclar if m.get("HC") not in (None, "")} - {None}
+        if len(ad_) < 4:
+            continue
+        (b1, A), (b2, B) = (max((benzerlik(x[k], t), t) for t in ad_) for k in ("ev", "dep"))
+        if A != B and min(b1, b2) >= 0.6 and (en is None or (b1 + b2, len(maclar)) > en[0]):
+            en = ((b1 + b2, len(maclar)), A, B, maclar)
+    if en:
+        r = [[], []]
+        for m in en[3]:
+            for i, t in ((0, "HomeTeam"), (1, "AwayTeam")):
+                if m.get(t) == en[1 + i]:
+                    try:
+                        k = [say(m.get(z)) for z in ("HC", "AC", "HC1", "AC1")]
+                    except (TypeError, ValueError):
+                        continue
+                    if k[0] is not None and k[1] is not None and k[0] + k[1] > 0:
+                        r[i].append((k[0], k[1], k[2], k[3]) if i == 0 else (k[1], k[0], k[3], k[2]))
+        o = tuple(map(_korner_ort, r))
+        if all(o) and (all(z["y1"] is not None for z in o) or not all(d_) or min(z["n"] for z in o) >= min(z["n"] for z in d_)):
+            return o
+    if all(d_):
+        return d_
+    for f in (D or {}).get("fik", []):
+        if abs(f[0] - x["bas"]) <= 1800 and min(benzerlik(x[k], D.get("ad", {}).get(z) or z) for k, z in (("ev", f[1]), ("dep", f[2]))) >= 0.5:
+            r = []
+            for i, tk in enumerate(f[1:3]):
+                s0 = next((L.get("s0") for L in D.get("lig", {}).values() if any(q[0] == tk for q in L.get("tab") or [])), None) or "9999"
+                w = [m[6] for m in dizin.get(tk, []) if m[0] >= s0 and m[1 + i] == tk and len(m) > 6 and m[6] and m[6][2] is not None and m[6][3] is not None and m[6][2] + m[6][3] > 0]
+                r.append(_korner_ort([(y[2 + i], y[3 - i], None, None) for y in w]))
+            return tuple(r) if all(r) else None
+    return None
+
+
+def korner_kutusu(x, g):
+    """Korner bahsinin altındaki tablo: takım takım 1. yarı, 2. yarı, maç; bahsin baktığı sütun renkli. Altında aynı bahsin bu maçlarda kaç kez tuttuğu."""
+    if not g:
+        return "<p class='mk-not'>Bu ligde takım takım korner verimiz yok.</p>"
+    e, ilk = html.escape, x["kod"] == "2_49"
+    sut = [("1. yarı", "y1"), ("2. yarı", "y2"), ("maç", "mac")] if all(z["y1"] is not None for z in g) else [("maç", "mac")]
+    renk = "y1" if ilk else "mac"
+    hucre = lambda d, k: f"<b{' class=en' if k == renk else ''}>{_s1(d)}</b>"
+    y = [f"<div class='mk-etiket'>Bu sezon kullandığı korner, maç başına</div><div class='korner' style='grid-template-columns:1fr repeat({len(sut)},minmax(46px,auto))'><span></span>"
+         + "".join(f"<small>{a}</small>" for a, _ in sut)]
+    for k, z, yer in (("ev", g[0], "evinde"), ("dep", g[1], "deplasmanda")):
+        y.append(f"<span>{e(x[k])}<small>{yer} {z['n']} maç, rakipleri {_s1(z['rakip'])}</small></span>" + "".join(hucre(z[a], a) for _, a in sut))
+    y.append("<span class='top'>İkisinin toplamı</span>" + "".join(hucre(g[0][a] + g[1][a], a) for _, a in sut) + "</div>")
+    v = [[tut("2_48", x["c"], x["n"], [0, 0, None, None, t, None]) for t in z["top1" if ilk else "top"]] for z in g]
+    if all(v):
+        y.append(f"<p class='mk-not'>Bu bahis bu sezon {e(x['ev'])} evindeyken {len(v[0])} maçta {sum(map(bool, v[0]))} kez, {e(x['dep'])} deplasmandayken {len(v[1])} maçta {sum(map(bool, v[1]))} kez tuttu.</p>")
+    elif ilk:
+        y.append("<p class='mk-not'>Bu ligin kaynağı korneri yarı yarı vermiyor, yalnız tüm maç sayısı var.</p>")
+    return "".join(y)
+
+
+def skor_yazisi(x):
+    """Son sonuçlarda skor; korner bahsinde korner sayıları da (bahis ancak onunla doğrulanır)."""
+    k = x.get("kor")
+    if x["kod"] not in KORNER_KOD or not k:
+        return x.get("skor", "")
+    return f"{x.get('skor', '')}, korner {k[0]}-{k[1]}" + (f" (ilk yarı {k[2]}-{k[3]})" if k[2] is not None and k[3] is not None else "")
 
 
 PAY77 = 0.782  # 77. dakikaya kadar atılan gollerin payı (207 bin gol)
@@ -303,12 +394,12 @@ def tek_bolumu(durum, satir, simdi, zaman):
     son = sorted((x for x in T.values() if x["s"] in (True, False)), key=lambda x: -x["bas"])[:30]
     if son:
         y.append("<details><summary><b>Son sonuçlar</b></summary><ul class='sonuc-liste'>" + "".join(
-            f"<li>{'✅' if x['s'] else '❌'} {html.escape(x['ev'])} - {html.escape(x['dep'])} {html.escape(x.get('skor', ''))}: "
+            f"<li>{'✅' if x['s'] else '❌'} {html.escape(x['ev'])} - {html.escape(x['dep'])} {html.escape(skor_yazisi(x))}: "
             f"{html.escape(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
     return "".join(y) + "<p><small>100'ün altı uzun vadede kayıp demek. Bu liste kaybı en aza indirir, kâr ettirmez.</small></p></section>"
 
 
-def sayfa(durum, D, u, simdi):
+def sayfa(durum, D, u, simdi, ham=None, korner=None):
     e, an = html.escape, simdi.timestamp()
     v = [x for x in durum.get("saglam", {}).values() if x["bas"] > an and x["s"] is None]
     dz = {}
@@ -328,9 +419,10 @@ def sayfa(durum, D, u, simdi):
     top.append("<p><small>Seçimler maç başlayana dek yenilenir, maça yakın bak. Çok tutar ama oranı düşüktür, tek başına kâr ettirmez.</small></p>")
 
     def satir(x):
-        ned = neden(x, D, dz, u._benzerlik)
+        kor = korner_kutusu(x, korner_gecmisi(x, ham, D, dz, u._benzerlik, korner)) if x["kod"] in KORNER_KOD else ""
+        ned = neden(x, None if kor else D, dz, u._benzerlik)
         return (f"<li class='mk'><div class='mk-ust'><b>{zaman(x['bas']):%H:%M}</b><span>{e(x['lig'] or '')}</span></div><div class='mk-ad'>{e(x['ev'])} - {e(x['dep'])}</div>"
-                + bahis_kutusu(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']), x['oran'], x['p'], x["mbs"]) + (f"<p class='mk-not'>{e(ned)}</p>" if ned else "") + "</li>")
+                + bahis_kutusu(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']), x['oran'], x['p'], x["mbs"]) + kor + (f"<p class='mk-not'>{e(ned)}</p>" if ned else "") + "</li>")
     for g in sorted(gunler)[:3]:
         w = sorted(gunler[g], key=lambda x: -x["p"])
         b = "Bugün" if g == simdi.date() else "Yarın" if g == simdi.date() + timedelta(days=1) else f"{g:%d.%m}"
@@ -342,7 +434,7 @@ def sayfa(durum, D, u, simdi):
     son = sorted((x for x in durum.get("saglam", {}).values() if x["s"] in (True, False)), key=lambda x: -x["bas"])[:40]
     if son:
         top.append("<details><summary><b>Son sonuçlar</b></summary><ul class='sonuc-liste'>" + "".join(
-            f"<li>{'✅' if x['s'] else '❌'} {e(x['ev'])} - {e(x['dep'])} {e(x.get('skor', ''))}: {e(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
+            f"<li>{'✅' if x['s'] else '❌'} {e(x['ev'])} - {e(x['dep'])} {e(skor_yazisi(x))}: {e(ad(x['kod'], x['c'], x['n'], x['ev'], x['dep']))} · {x['oran']:.2f}</li>" for x in son) + "</ul></details>")
     if D:
         top.append("<p><small>Takım verisi: <a href='https://sportscore.com' rel='nofollow noopener' target='_blank'>Powered by SportScore</a></small></p>")
     return gollu_bolumu(durum, simdi, zaman) + tek_bolumu(durum, satir, simdi, zaman) + "".join(top) + "</section>"
